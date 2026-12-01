@@ -70,6 +70,15 @@ class AcceptInviteRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=128)
 
 
+class ForgotPasswordRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=255)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=16)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
 class ChurchSignupRequest(BaseModel):
     church_name: str = Field(..., min_length=2, max_length=200)
     currency: str = Field(default="GHS", min_length=3, max_length=10)
@@ -261,6 +270,87 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
     return response
 
 
+@router.post("/forgot-password")
+def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)) -> dict:
+    identifier = payload.identifier.strip()
+    user = db.scalar(
+        select(User).where(
+            or_(User.email == identifier.lower(), User.phone == identifier)
+        )
+    )
+    reset_token: Optional[str] = None
+    if user is not None and user.status == "active":
+        raw_reset, token_hash = generate_opaque_token()
+        now = datetime.now(timezone.utc)
+        db.add(
+            AuthToken(
+                church_id=user.church_id,
+                user_id=user.id,
+                purpose="password_reset",
+                token_hash=token_hash,
+                expires_at=now + timedelta(hours=1),
+                revoked_at=None,
+            )
+        )
+        db.add(
+            AuditLog(
+                church_id=user.church_id,
+                branch_id=user.branch_id,
+                user_id=user.id,
+                action="auth.password_reset_requested",
+                table_name="users",
+                record_id=user.id,
+            )
+        )
+        db.commit()
+        reset_token = raw_reset
+
+    return {
+        "message": "If an active account matches that email or phone, a password reset token has been generated.",
+        "reset_token": reset_token,
+    }
+
+
+@router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)) -> None:
+    token_hash = hash_opaque_token(payload.token.strip())
+    now = datetime.now(timezone.utc)
+    stored_token = db.scalar(
+        select(AuthToken).where(
+            AuthToken.token_hash == token_hash,
+            AuthToken.purpose == "password_reset",
+            AuthToken.revoked_at.is_(None),
+        )
+    )
+    if stored_token is None or stored_token.expires_at <= now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired reset token",
+        )
+
+    user = db.scalar(select(User).where(User.id == stored_token.user_id))
+    if user is None or user.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User account is inactive or not found",
+        )
+
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    stored_token.revoked_at = now
+    db.add(
+        AuditLog(
+            church_id=user.church_id,
+            branch_id=user.branch_id,
+            user_id=user.id,
+            action="auth.password_reset_completed",
+            table_name="users",
+            record_id=user.id,
+        )
+    )
+    db.commit()
+
+
 @router.post("/refresh")
 def refresh_tokens(payload: RefreshTokenRequest, db: Session = Depends(get_db)) -> dict:
     token_hash = hash_opaque_token(payload.refresh_token)
@@ -289,7 +379,6 @@ def refresh_tokens(payload: RefreshTokenRequest, db: Session = Depends(get_db)) 
             detail="User account is inactive or not found",
         )
 
-    # Rotate refresh token
     stored_token.revoked_at = now
     response = _issue_session_tokens(db, user)
     db.commit()

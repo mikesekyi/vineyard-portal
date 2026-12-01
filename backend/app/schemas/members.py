@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Optional
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class DepartmentCreate(BaseModel):
@@ -70,6 +70,12 @@ class MemberResponse(BaseModel):
     qr_token: Optional[str] = None
     qr_payload: Optional[str] = None
     invite_url: Optional[str] = None
+
+    @model_validator(mode="after")
+    def populate_qr_payload(self) -> "MemberResponse":
+        if not self.qr_payload and self.qr_token:
+            self.qr_payload = f"VY-MEM:{self.id}:{self.qr_token}"
+        return self
 
 
 class MemberDepartmentAssign(BaseModel):

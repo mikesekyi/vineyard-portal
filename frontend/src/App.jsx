@@ -120,12 +120,23 @@ export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem("vy_access_token") || "");
   const [refreshToken, setRefreshToken] = useState(() => localStorage.getItem("vy_refresh_token") || "");
 
-  // Auth & Church Signup state
-  const [authMode, setAuthMode] = useState("login"); // "login" | "signup"
+  // Auth & Church Signup & Password Reset state
+  const [authMode, setAuthMode] = useState("login"); // "login" | "signup" | "forgot"
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [signupForm, setSignupForm] = useState(EMPTY_SIGNUP_FORM);
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [resetTokenInput, setResetTokenInput] = useState("");
+  const [resetNewPassword, setResetNewPassword] = useState("");
+  const [forgotMsg, setForgotMsg] = useState("");
   const [authError, setAuthError] = useState("");
+
+  // Change Password modal state
+  const [changePwOpen, setChangePwOpen] = useState(false);
+  const [currentPasswordInput, setCurrentPasswordInput] = useState("");
+  const [newPasswordInput, setNewPasswordInput] = useState("");
+  const [changePwMsg, setChangePwMsg] = useState("");
+  const [changePwError, setChangePwError] = useState("");
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("overview");
@@ -221,15 +232,18 @@ export default function App() {
   const [churchPhoneInput, setChurchPhoneInput] = useState("");
   const [branchSettingsMsg, setBranchSettingsMsg] = useState("");
 
-  // Contributions & Categories state
+  // Contributions & Categories & My Contributions state
   const [contributions, setContributions] = useState([]);
+  const [myContributions, setMyContributions] = useState([]);
+  const [myReceipts, setMyReceipts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [contribModalMode, setContribModalMode] = useState(null); // null | "record" | "category"
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryDesc, setNewCategoryDesc] = useState("");
   const [contribBranchId, setContribBranchId] = useState("");
   const [contribCategoryId, setContribCategoryId] = useState("");
-  const [contribMemberId, setContribMemberId] = useState("");
+  const [contribMemberId, setContribMemberId] = useState(""); // "" = Whole Church
+  const [memberDropdownSearch, setMemberDropdownSearch] = useState("");
   const [contributorName, setContributorName] = useState("");
   const [contribAmount, setContribAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
@@ -323,6 +337,9 @@ export default function App() {
   const canWriteContributions =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.write");
 
+  const canViewAllContributions =
+    canWriteContributions || roleName === "auditor" || hasPermission("contributions.view");
+
   const canManageCategories =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("categories.manage");
 
@@ -333,6 +350,17 @@ export default function App() {
     () => departments.find((d) => String(d.id) === String(workspaceDeptId)) || null,
     [departments, workspaceDeptId]
   );
+
+  const filteredDropdownMembers = useMemo(() => {
+    const q = memberDropdownSearch.trim().toLowerCase();
+    if (!q) return members;
+    return members.filter((m) => {
+      const fullName = `${m.first_name || ""} ${m.last_name || ""}`.toLowerCase();
+      const phone = (m.phone || "").toLowerCase();
+      const email = (m.email || "").toLowerCase();
+      return fullName.includes(q) || phone.includes(q) || email.includes(q);
+    });
+  }, [members, memberDropdownSearch]);
 
   const branchNameById = useMemo(() => {
     const map = {};
@@ -546,17 +574,27 @@ export default function App() {
     }
   }
 
+  async function fetchCategoriesWithFallback() {
+    const primary = await apiFetch("/api/contributions/categories").catch(() => null);
+    if (Array.isArray(primary)) return primary;
+    const fallback = await apiFetch("/api/categories").catch(() => []);
+    return Array.isArray(fallback) ? fallback : [];
+  }
+
   async function loadContributionsData() {
     if (!token) return;
-    const [contribRows, catRows] = await Promise.all([
-      apiFetch("/api/contributions").catch(() => []),
-      apiFetch("/api/categories").catch(() => []),
+    const [contribRows, catList, myContribRows, myReceiptRows] = await Promise.all([
+      canViewAllContributions ? apiFetch("/api/contributions").catch(() => []) : Promise.resolve([]),
+      fetchCategoriesWithFallback(),
+      apiFetch("/api/me/contributions").catch(() => []),
+      apiFetch("/api/me/receipts").catch(() => []),
     ]);
     const cList = Array.isArray(contribRows) ? contribRows : [];
-    const catList = Array.isArray(catRows) ? catRows : [];
     setContributions(cList);
     setRecentContributions(cList.slice(0, 8));
     setCategories(catList);
+    setMyContributions(Array.isArray(myContribRows) ? myContribRows : []);
+    setMyReceipts(Array.isArray(myReceiptRows) ? myReceiptRows : []);
     if (!contribCategoryId && catList.length > 0) {
       setContribCategoryId(String(catList[0].id));
     }
@@ -568,7 +606,7 @@ export default function App() {
       apiFetch("/api/reports/contributions-summary").catch(() => null),
       apiFetch("/api/departments").catch(() => []),
       apiFetch("/api/members").catch(() => []),
-      apiFetch("/api/contributions").catch(() => []),
+      canViewAllContributions ? apiFetch("/api/contributions").catch(() => []) : apiFetch("/api/me/contributions").catch(() => []),
       apiFetch("/api/announcements?category=all").catch(() => []),
     ]);
     const deptList = Array.isArray(deptRows) ? deptRows : [];
@@ -681,7 +719,7 @@ export default function App() {
       loadWelfare();
     } else if (activeTab === "branches") {
       loadBranchesAndChurch();
-    } else if (activeTab === "contributions") {
+    } else if (activeTab === "contributions" || activeTab === "my_contributions") {
       loadMembers();
       loadContributionsData();
     } else if (activeTab === "overview") loadOverviewData();
@@ -737,6 +775,84 @@ export default function App() {
     }
   }
 
+  async function handleRequestPasswordReset(e) {
+    e.preventDefault();
+    setAuthError("");
+    setForgotMsg("");
+    try {
+      const data = await fetch(`${API_BASE}/api/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: forgotIdentifier.trim() }),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Could not request password reset");
+        return d;
+      });
+      if (data.reset_token) {
+        setResetTokenInput(data.reset_token);
+      }
+      setForgotMsg(
+        data.message || "If an active account matches that email or phone, a reset token has been generated."
+      );
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleResetPassword(e) {
+    e.preventDefault();
+    setAuthError("");
+    setForgotMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: resetTokenInput.trim(),
+          new_password: resetNewPassword,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.detail || "Password reset failed");
+      }
+      setResetTokenInput("");
+      setResetNewPassword("");
+      setForgotIdentifier("");
+      setAuthMode("login");
+      setAuthError("");
+      setForgotMsg("");
+      setMemberMsg("Password reset complete. You can now sign in with your new password.");
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleChangePassword(e) {
+    e.preventDefault();
+    setChangePwError("");
+    setChangePwMsg("");
+    try {
+      await apiFetch("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          current_password: currentPasswordInput,
+          new_password: newPasswordInput,
+        }),
+      });
+      setCurrentPasswordInput("");
+      setNewPasswordInput("");
+      setChangePwMsg("Password changed successfully.");
+      setTimeout(() => {
+        setChangePwOpen(false);
+        setChangePwMsg("");
+      }, 1000);
+    } catch (err) {
+      setChangePwError(err.message);
+    }
+  }
+
   async function handleLogout() {
     try {
       if (refreshToken) {
@@ -756,6 +872,113 @@ export default function App() {
     setMe(null);
     setLeaderDeptIds(new Set());
     setWorkspaceDeptId("");
+  }
+
+  async function handleCopyText(text, label = "Link") {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setMemberMsg(`${label} copied to clipboard.`);
+    } catch {
+      setMemberMsg(`Copy manually: ${text}`);
+    }
+  }
+
+  function handlePrintMemberPass(member) {
+    if (!member) return;
+    const qrPayload =
+      member.qr_payload || (member.qr_token ? `VY-MEM:${member.id}:${member.qr_token}` : "");
+    if (!qrPayload) {
+      setMemberMsg("No QR pass payload available for this member.");
+      return;
+    }
+
+    const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+    const branchLabel = branchNameById[String(member.branch_id)] || "";
+    const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+      qrPayload
+    )}`;
+
+    const printWin = window.open("", "_blank", "width=420,height=560");
+    if (!printWin) {
+      setMemberMsg("Pop-up blocked. Allow pop-ups to print the member QR pass.");
+      return;
+    }
+
+    printWin.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>Member QR Pass - ${fullName}</title>
+          <style>
+            body {
+              font-family: system-ui, -apple-system, sans-serif;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              min-height: 100vh;
+              margin: 0;
+              background: #f8fafc;
+              color: #064e3b;
+            }
+            .pass-card {
+              width: 320px;
+              background: #ffffff;
+              border: 2px solid #10b981;
+              border-radius: 16px;
+              padding: 24px;
+              text-align: center;
+            }
+            .church {
+              font-size: 12px;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.06em;
+              color: #047857;
+            }
+            .name {
+              font-size: 20px;
+              font-weight: 700;
+              margin: 8px 0 4px;
+              color: #022c22;
+            }
+            .meta {
+              font-size: 12px;
+              color: #475569;
+              margin-bottom: 16px;
+            }
+            img {
+              width: 200px;
+              height: 200px;
+              border: 1px solid #d1fae5;
+              border-radius: 10px;
+              padding: 8px;
+              background: #fff;
+            }
+            .payload {
+              margin-top: 12px;
+              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+              font-size: 11px;
+              word-break: break-all;
+              background: #ecfdf5;
+              padding: 8px;
+              border-radius: 8px;
+              color: #064e3b;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="pass-card">
+            <div class="church">${church?.name || "VineYard Church"}</div>
+            <div class="name">${fullName}</div>
+            <div class="meta">${branchLabel ? `Branch: ${branchLabel}` : "Check-In Pass"}</div>
+            <img src="${qrImgUrl}" alt="QR Code for ${fullName}" onload="window.print();" />
+            <div class="payload">${qrPayload}</div>
+          </div>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
   }
 
   function closeMemberModal() {
@@ -811,6 +1034,30 @@ export default function App() {
       }
       setViewedMember(merged);
       setViewedMemberDepts(Array.isArray(depts) ? depts : []);
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
+  async function handleGenerateInviteLink(member) {
+    if (!member?.id) return;
+    setMemberMsg("");
+    try {
+      const res = await apiFetch(`/api/members/${member.id}/invite`, {
+        method: "POST",
+      });
+      const inviteLink = res?.invite_url || "";
+      const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+      if (inviteLink) {
+        setMemberInviteLinks((prev) => ({ ...prev, [String(member.id)]: inviteLink }));
+        setLatestCreatedInvite({ memberName: fullName, inviteUrl: inviteLink });
+        if (viewedMember && String(viewedMember.id) === String(member.id)) {
+          setViewedMember((prev) => (prev ? { ...prev, invite_url: inviteLink } : prev));
+        }
+        setMemberMsg(`Generated new invite link for ${fullName}.`);
+      } else {
+        setMemberMsg(`Invite sent for ${fullName}.`);
+      }
     } catch (err) {
       setMemberMsg(err.message);
     }
@@ -1134,18 +1381,31 @@ export default function App() {
   async function handleCreateCategory(e) {
     e.preventDefault();
     setContribMsg("");
+    const bodyPayload = JSON.stringify({
+      name: newCategoryName.trim(),
+      description: newCategoryDesc.trim() || null,
+    });
     try {
-      const created = await apiFetch("/api/categories", {
-        method: "POST",
-        body: JSON.stringify({
-          name: newCategoryName.trim(),
-          description: newCategoryDesc.trim() || null,
-        }),
-      });
+      let created = null;
+      try {
+        created = await apiFetch("/api/contributions/categories", {
+          method: "POST",
+          body: bodyPayload,
+        });
+      } catch (primaryErr) {
+        if (String(primaryErr.message).includes("404") || String(primaryErr.message).toLowerCase().includes("not found")) {
+          created = await apiFetch("/api/categories", {
+            method: "POST",
+            body: bodyPayload,
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
       setNewCategoryName("");
       setNewCategoryDesc("");
       setContribModalMode(null);
-      setContribMsg(`Added category "${created.name}".`);
+      setContribMsg(`Added category "${created?.name || "New Category"}".`);
       await loadContributionsData();
       if (created?.id) setContribCategoryId(String(created.id));
     } catch (err) {
@@ -1153,9 +1413,25 @@ export default function App() {
     }
   }
 
+  function handleOpenRecordContributionModal() {
+    setContribMsg("");
+    setContribMemberId("");
+    setMemberDropdownSearch("");
+    setContributorName("");
+    setContribModalMode("record");
+  }
+
   async function handleCreateContribution(e) {
     e.preventDefault();
     setContribMsg("");
+    const selectedMem = contribMemberId
+      ? members.find((m) => String(m.id) === String(contribMemberId))
+      : null;
+    const resolvedContributorName = contribMemberId
+      ? contributorName.trim() ||
+        (selectedMem ? `${selectedMem.first_name} ${selectedMem.last_name}`.trim() : null)
+      : contributorName.trim() || "Whole Church";
+
     try {
       await apiFetch("/api/contributions", {
         method: "POST",
@@ -1163,7 +1439,7 @@ export default function App() {
           branch_id: contribBranchId,
           category_id: contribCategoryId,
           member_id: contribMemberId || null,
-          contributor_name: contributorName.trim() || null,
+          contributor_name: resolvedContributorName,
           amount: Number(contribAmount),
           payment_method: paymentMethod,
           transaction_date: transactionDate,
@@ -1172,6 +1448,9 @@ export default function App() {
         }),
       });
       setContribAmount("");
+      setContribMemberId("");
+      setMemberDropdownSearch("");
+      setContributorName("");
       setReferenceNumber("");
       setContribNotes("");
       setContribModalMode(null);
@@ -1393,7 +1672,16 @@ export default function App() {
       { key: "departments", label: "Departments & Projects", allowed: canViewDepartments },
       { key: "events", label: "Events & Attendance", allowed: true },
       { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
-      { key: "contributions", label: "Contributions", allowed: hasPermission("contributions.view") },
+      {
+        key: "my_contributions",
+        label: "My Contributions",
+        allowed: !canViewAllContributions || roleName === "member",
+      },
+      {
+        key: "contributions",
+        label: "Contributions",
+        allowed: canViewAllContributions,
+      },
       {
         key: "reports",
         label: "Reports & Audits",
@@ -1403,13 +1691,20 @@ export default function App() {
       { key: "roles", label: "Roles & Permissions", allowed: canManageRoles },
     ];
     return items.filter((item) => item.allowed);
-  }, [permissions, canViewDepartments, canManageRoles, canManageBranchesAndChurch]);
+  }, [
+    permissions,
+    canViewDepartments,
+    canViewAllContributions,
+    roleName,
+    canManageRoles,
+    canManageBranchesAndChurch,
+  ]);
 
   if (!token) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-emerald-50/50 p-4">
         <div className="w-full max-w-lg bg-white rounded-xl border border-emerald-100 shadow-sm p-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
+          <div className="flex items-center justify-between border-b border-emerald-100 pb-3 gap-2">
             <h1 className="text-xl font-bold text-emerald-950">VineYard Church Portal</h1>
             <div className="flex gap-1 bg-emerald-50 p-1 rounded-lg text-xs font-medium">
               <button
@@ -1439,9 +1734,14 @@ export default function App() {
             </div>
           </div>
 
+          {memberMsg && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+              {memberMsg}
+            </div>
+          )}
           {authError && <p className="text-sm text-rose-600">{authError}</p>}
 
-          {authMode === "login" ? (
+          {authMode === "login" && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-emerald-950">Email or Phone</label>
@@ -1454,7 +1754,21 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-emerald-950">Password</label>
+                <div className="flex items-center justify-between">
+                  <label className="block text-sm font-medium text-emerald-950">Password</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("forgot");
+                      setAuthError("");
+                      setForgotMsg("");
+                      setForgotIdentifier(identifier);
+                    }}
+                    className="text-xs font-medium text-emerald-700 hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
                 <input
                   type="password"
                   required
@@ -1470,7 +1784,85 @@ export default function App() {
                 Sign In
               </button>
             </form>
-          ) : (
+          )}
+
+          {authMode === "forgot" && (
+            <div className="space-y-4">
+              <form onSubmit={handleRequestPasswordReset} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">
+                    Account Email or Phone
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={forgotIdentifier}
+                    onChange={(e) => setForgotIdentifier(e.target.value)}
+                    placeholder="Enter your email or phone number"
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full bg-emerald-700 text-white rounded-lg py-2 text-xs font-medium hover:bg-emerald-800"
+                >
+                  Request Reset Token
+                </button>
+              </form>
+
+              {forgotMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs">
+                  {forgotMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleResetPassword} className="space-y-3 pt-3 border-t border-emerald-100">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">Reset Token</label>
+                  <input
+                    type="text"
+                    required
+                    value={resetTokenInput}
+                    onChange={(e) => setResetTokenInput(e.target.value)}
+                    placeholder="Paste reset token"
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">New Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder="At least 8 characters"
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("login");
+                      setAuthError("");
+                    }}
+                    className="text-xs text-emerald-700 underline"
+                  >
+                    Back to Sign In
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    Reset Password
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {authMode === "signup" && (
             <form onSubmit={handleChurchSignup} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1562,20 +1954,20 @@ export default function App() {
   return (
     <div className="min-h-screen bg-emerald-50/30 text-emerald-950">
       {/* Top Bar */}
-      <header className="bg-white border-b border-emerald-100 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header className="bg-white border-b border-emerald-100 px-4 py-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
-            className="px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-800 text-sm font-medium hover:bg-emerald-50"
+            className="px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-800 text-sm font-medium hover:bg-emerald-50 shrink-0"
           >
             Menu
           </button>
-          <span className="font-semibold text-base text-emerald-950">
+          <span className="font-semibold text-base text-emerald-950 truncate">
             {church?.name || "VineYard Church Management"}
           </span>
         </div>
-        <div className="flex items-center gap-3 text-sm">
+        <div className="flex items-center gap-3 text-sm shrink-0">
           <span className="text-emerald-800">
             {me?.full_name || "User"} ({roleName || "role"})
           </span>
@@ -1589,27 +1981,106 @@ export default function App() {
         </div>
       </header>
 
+      {/* Change Password Modal */}
+      {changePwOpen && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleChangePassword}
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-base text-emerald-950">Change Password</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setChangePwOpen(false);
+                  setChangePwError("");
+                  setChangePwMsg("");
+                }}
+                className="text-xs text-emerald-700 underline"
+              >
+                Close
+              </button>
+            </div>
+            {changePwError && <p className="text-xs text-rose-600">{changePwError}</p>}
+            {changePwMsg && <p className="text-xs text-emerald-700 font-medium">{changePwMsg}</p>}
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">Current Password</label>
+              <input
+                type="password"
+                required
+                value={currentPasswordInput}
+                onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">New Password</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={newPasswordInput}
+                onChange={(e) => setNewPasswordInput(e.target.value)}
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setChangePwOpen(false)}
+                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                Update Password
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       <div className="flex">
         {/* Side Drawer */}
         {drawerOpen && (
-          <aside className="w-64 bg-white border-r border-emerald-100 min-h-[calc(100vh-57px)] p-3 space-y-1">
-            {navItems.map((item) => (
+          <aside className="w-64 bg-white border-r border-emerald-100 min-h-[calc(100vh-57px)] p-3 flex flex-col justify-between">
+            <div className="space-y-1">
+              {navItems.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.key);
+                    setDrawerOpen(false);
+                  }}
+                  className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium ${
+                    activeTab === item.key
+                      ? "bg-emerald-50 text-emerald-800 font-semibold"
+                      : "text-emerald-950 hover:bg-emerald-50/60"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <div className="pt-3 border-t border-emerald-100">
               <button
-                key={item.key}
                 type="button"
                 onClick={() => {
-                  setActiveTab(item.key);
                   setDrawerOpen(false);
+                  setChangePwError("");
+                  setChangePwMsg("");
+                  setChangePwOpen(true);
                 }}
-                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium ${
-                  activeTab === item.key
-                    ? "bg-emerald-50 text-emerald-800 font-semibold"
-                    : "text-emerald-950 hover:bg-emerald-50/60"
-                }`}
+                className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-emerald-800 hover:bg-emerald-50"
               >
-                {item.label}
+                Change Password
               </button>
-            ))}
+            </div>
           </aside>
         )}
 
@@ -1655,19 +2126,85 @@ export default function App() {
                       <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
                         <div>
                           <span className="font-medium text-emerald-950">
-                            {c.contributor_name || c.member_name || "Contributor"}
+                            {c.contributor_name || c.member_name || "Whole Church"}
                           </span>
                           <span className="text-xs text-emerald-700 ml-2">
                             {c.transaction_date} • {c.payment_method}
                           </span>
                         </div>
-                        <div className="font-semibold text-emerald-900">
+                        <div className="font-semibold text-emerald-900 whitespace-nowrap">
                           {c.amount} ({c.status})
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
+              </div>
+            </section>
+          )}
+
+          {activeTab === "my_contributions" && (
+            <section className="space-y-6">
+              <div>
+                <h2 className="text-xl font-bold text-emerald-950">My Contributions</h2>
+                <p className="text-sm text-emerald-800/80">
+                  Your personal giving history and receipts.
+                </p>
+              </div>
+
+              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                    <tr>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Category</th>
+                      <th className="py-3 px-4">Method</th>
+                      <th className="py-3 px-4">Amount</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Receipt</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-50">
+                    {myContributions.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 px-4 text-center text-emerald-800/70">
+                          No personal contributions found yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      myContributions.map((c) => {
+                        const matchedReceipt =
+                          c.receipt ||
+                          myReceipts.find((r) => String(r.contribution_id) === String(c.id));
+                        return (
+                          <tr key={c.id} className="hover:bg-emerald-50/40">
+                            <td className="py-3 px-4">{c.transaction_date}</td>
+                            <td className="py-3 px-4">
+                              {c.category_name || categoryNameById[String(c.category_id)] || "—"}
+                            </td>
+                            <td className="py-3 px-4">{c.payment_method}</td>
+                            <td className="py-3 px-4 font-medium">{c.amount}</td>
+                            <td className="py-3 px-4">{c.status}</td>
+                            <td className="py-3 px-4 text-right">
+                              {matchedReceipt ? (
+                                <a
+                                  href={`${API_BASE}/api/contributions/${c.id}/receipt`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium inline-block hover:bg-emerald-50"
+                                >
+                                  {matchedReceipt.receipt_number || "View Receipt"}
+                                </a>
+                              ) : (
+                                <span className="text-xs text-emerald-700/70">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
               </div>
             </section>
           )}
@@ -1830,7 +2367,6 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Existing Departments List */}
                   <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
@@ -1877,7 +2413,6 @@ export default function App() {
                     </table>
                   </div>
 
-                  {/* Department Projects / Causes List */}
                   <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
                     <h3 className="font-semibold text-base text-emerald-950">Department Projects & Causes</h3>
                     {deptCauses.length === 0 ? (
@@ -2198,7 +2733,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Existing Events List */}
               <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
@@ -2240,7 +2774,6 @@ export default function App() {
                 </table>
               </div>
 
-              {/* Selected Event Check-In & Attendance Records */}
               {selectedEventId && (
                 <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2345,7 +2878,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Create Event Modal */}
               {eventModalOpen && canWriteEvents && (
                 <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
                   <form
@@ -2481,7 +3013,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Existing Welfare Reports List */}
               <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
                 {welfareReports.length === 0 ? (
                   <p className="text-sm text-emerald-800/70">No welfare reports recorded yet.</p>
@@ -2502,7 +3033,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* New Welfare Report Modal */}
               {welfareModalOpen && (
                 <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
                   <form
@@ -2749,7 +3279,7 @@ export default function App() {
             </section>
           )}
 
-          {activeTab === "contributions" && (
+          {activeTab === "contributions" && canViewAllContributions && (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -2771,7 +3301,7 @@ export default function App() {
                   {canWriteContributions && (
                     <button
                       type="button"
-                      onClick={() => setContribModalMode("record")}
+                      onClick={handleOpenRecordContributionModal}
                       className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                     >
                       Record Contribution
@@ -2786,7 +3316,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Categories Pills */}
               {categories.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {categories.map((cat) => (
@@ -2800,7 +3329,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Contributions List */}
               <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
@@ -2825,7 +3353,7 @@ export default function App() {
                       contributions.map((c) => (
                         <tr key={c.id} className="hover:bg-emerald-50/40">
                           <td className="py-3 px-4">{c.transaction_date}</td>
-                          <td className="py-3 px-4">{c.contributor_name || c.member_name || "—"}</td>
+                          <td className="py-3 px-4">{c.contributor_name || c.member_name || "Whole Church"}</td>
                           <td className="py-3 px-4">
                             {c.category_name || categoryNameById[String(c.category_id)] || "—"}
                           </td>
@@ -2877,7 +3405,7 @@ export default function App() {
                         Cancel
                       </button>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-medium text-emerald-800">Branch</label>
                         <select
@@ -2908,17 +3436,34 @@ export default function App() {
                           ))}
                         </select>
                       </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">Member (Optional)</label>
+                        <label className="block text-xs font-medium text-emerald-800">
+                          Search Member
+                        </label>
+                        <input
+                          type="text"
+                          value={memberDropdownSearch}
+                          onChange={(e) => setMemberDropdownSearch(e.target.value)}
+                          placeholder="Filter members by name, phone, or email..."
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">
+                          Member or Whole Church
+                        </label>
                         <select
                           value={contribMemberId}
                           onChange={(e) => setContribMemberId(e.target.value)}
                           className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                         >
-                          <option value="">Visitor / Walk-In</option>
-                          {members.map((m) => (
+                          <option value="">Whole Church</option>
+                          {filteredDropdownMembers.map((m) => (
                             <option key={m.id} value={m.id}>
-                              {m.first_name} {m.last_name}
+                              {m.first_name} {m.last_name} {m.phone ? `(${m.phone})` : ""}
                             </option>
                           ))}
                         </select>
@@ -2927,12 +3472,12 @@ export default function App() {
 
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">Contributor Name</label>
+                        <label className="block text-xs font-medium text-emerald-800">Contributor Label</label>
                         <input
                           type="text"
                           value={contributorName}
                           onChange={(e) => setContributorName(e.target.value)}
-                          placeholder="Optional if member selected"
+                          placeholder={contribMemberId ? "Optional override" : "Defaults to Whole Church"}
                           className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                         />
                       </div>
@@ -3243,7 +3788,7 @@ export default function App() {
 
               {latestCreatedInvite && (
                 <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <span className="font-semibold text-emerald-950">
                       Member Login Link ({latestCreatedInvite.memberName}):{" "}
                     </span>
@@ -3256,13 +3801,22 @@ export default function App() {
                       {latestCreatedInvite.inviteUrl}
                     </a>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setLatestCreatedInvite(null)}
-                    className="text-xs text-emerald-800 underline"
-                  >
-                    Dismiss
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText(latestCreatedInvite.inviteUrl, "Invite link")}
+                      className="px-2.5 py-1 rounded border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                    >
+                      Copy Link
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLatestCreatedInvite(null)}
+                      className="text-xs text-emerald-800 underline"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -3342,6 +3896,13 @@ export default function App() {
                                   >
                                     Edit
                                   </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleGenerateInviteLink(m)}
+                                    className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium hover:bg-emerald-100"
+                                  >
+                                    Resend Invite
+                                  </button>
                                   {m.membership_status !== "inactive" && (
                                     <button
                                       type="button"
@@ -3364,7 +3925,7 @@ export default function App() {
 
               {viewedMember && (
                 <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-                  <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4">
+                  <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <h3 className="text-lg font-bold text-emerald-950">
@@ -3373,6 +3934,24 @@ export default function App() {
                         <p className="text-xs text-emerald-700">Member Details & Vital Information</p>
                       </div>
                       <div className="flex flex-wrap gap-2">
+                        {(viewedMember.qr_payload || viewedMember.qr_token) && (
+                          <button
+                            type="button"
+                            onClick={() => handlePrintMemberPass(viewedMember)}
+                            className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                          >
+                            Print QR Pass
+                          </button>
+                        )}
+                        {canWriteMembers && (
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateInviteLink(viewedMember)}
+                            className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                          >
+                            Resend Invite Link
+                          </button>
+                        )}
                         {canWriteMembers && viewedMember.membership_status !== "inactive" && (
                           <button
                             type="button"
@@ -3455,28 +4034,62 @@ export default function App() {
                             : "No departments assigned"}
                         </span>
                       </div>
-                      <div className="sm:col-span-2 md:col-span-3">
-                        <span className="text-xs text-emerald-700 block">Member QR Pass Payload</span>
-                        <code className="text-xs bg-emerald-50 text-emerald-950 px-2 py-1 rounded inline-block mt-0.5">
-                          {viewedMember.qr_payload ||
-                            (viewedMember.qr_token
-                              ? `VY-MEM:${viewedMember.id}:${viewedMember.qr_token}`
-                              : "—")}
-                        </code>
-                      </div>
-                      {(viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]) && (
-                        <div className="sm:col-span-2 md:col-span-3">
-                          <span className="text-xs text-emerald-700 block">Member Login Link</span>
-                          <a
-                            href={viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs text-emerald-700 underline break-all"
-                          >
-                            {viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]}
-                          </a>
+
+                      <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-emerald-100 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                        {(viewedMember.qr_payload || viewedMember.qr_token) && (
+                          <img
+                            src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
+                              viewedMember.qr_payload ||
+                                `VY-MEM:${viewedMember.id}:${viewedMember.qr_token}`
+                            )}`}
+                            alt={`QR pass for ${viewedMember.first_name} ${viewedMember.last_name}`}
+                            className="w-36 h-36 rounded-lg border border-emerald-200 bg-white p-1.5 shrink-0"
+                          />
+                        )}
+                        <div className="space-y-2 flex-1 min-w-0">
+                          <div>
+                            <span className="text-xs text-emerald-700 block">Member QR Pass Payload</span>
+                            <code className="text-xs bg-emerald-50 text-emerald-950 px-2 py-1 rounded inline-block mt-0.5 break-all">
+                              {viewedMember.qr_payload ||
+                                (viewedMember.qr_token
+                                  ? `VY-MEM:${viewedMember.id}:${viewedMember.qr_token}`
+                                  : "—")}
+                            </code>
+                          </div>
+                          {(viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]) && (
+                            <div>
+                              <span className="text-xs text-emerald-700 block">
+                                Member Invite / Set-Password Link
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2 mt-1">
+                                <a
+                                  href={
+                                    viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]
+                                  }
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-xs text-emerald-700 underline break-all"
+                                >
+                                  {viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopyText(
+                                      viewedMember.invite_url ||
+                                        memberInviteLinks[String(viewedMember.id)],
+                                      "Invite link"
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                                >
+                                  Copy Link
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -3736,7 +4349,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Create / Edit Post Modal */}
               {postModalOpen && canEditAnnouncements && (
                 <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
                   <form
@@ -3871,7 +4483,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Existing Announcements Feed */}
               <div className="space-y-4">
                 {announcements.length === 0 ? (
                   <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/70">

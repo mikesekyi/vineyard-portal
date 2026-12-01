@@ -450,6 +450,105 @@ def update_member(
     return member
 
 
+@router.post("/members/{member_id}/invite")
+def regenerate_member_invite(
+    member_id: uuid.UUID,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    member = db.scalar(
+        select(Member).where(
+            Member.id == member_id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
+    linked_user: User | None = None
+    if member.user_id is not None:
+        linked_user = db.scalar(
+            select(User).where(
+                User.id == member.user_id,
+                User.church_id == current_user.church_id,
+            )
+        )
+
+    if linked_user is None and (member.email or member.phone):
+        conditions = []
+        if member.email:
+            conditions.append(User.email == member.email.lower().strip())
+        if member.phone:
+            conditions.append(User.phone == member.phone.strip())
+        linked_user = db.scalar(
+            select(User).where(
+                User.church_id == current_user.church_id,
+                or_(*conditions),
+            )
+        )
+
+    if linked_user is None:
+        member_role = db.scalar(select(Role).where(Role.name == "member"))
+        if member_role is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Default 'member' role not found",
+            )
+        linked_user = User(
+            church_id=current_user.church_id,
+            branch_id=member.branch_id,
+            role_id=member_role.id,
+            full_name=f"{member.first_name} {member.last_name}".strip(),
+            email=member.email.lower().strip() if member.email else None,
+            phone=member.phone.strip() if member.phone else None,
+            password_hash=hash_password(secrets.token_urlsafe(24)),
+            status="active",
+            must_change_password=True,
+        )
+        db.add(linked_user)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A user account with this email or phone already exists",
+            )
+        member.user_id = linked_user.id
+
+    invite_url = create_member_invite_link(
+        db,
+        church_id=current_user.church_id,
+        user_id=linked_user.id,
+        member_id=member.id,
+    )
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=member.branch_id,
+            user_id=current_user.id,
+            action="member.invite_regenerated",
+            table_name="member_invites",
+            record_id=member.id,
+            new_value={"member_id": str(member.id), "user_id": str(linked_user.id)},
+        )
+    )
+    db.commit()
+
+    send_member_invite_via_brevo(
+        member_name=f"{member.first_name} {member.last_name}",
+        invite_url=invite_url,
+        email=member.email,
+        phone=member.phone,
+    )
+
+    return {
+        "member_id": str(member.id),
+        "invite_url": invite_url,
+    }
+
+
 # --- Member Departments ---
 
 @router.get("/members/{member_id}/departments", response_model=list[MemberDepartmentResponse])
