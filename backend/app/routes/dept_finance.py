@@ -7,13 +7,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.models.church import Role
 from app.models.dept_finance import DepartmentCause, DepartmentContribution
-from app.models.member import Department, Member
-from app.security.dependencies import get_current_user, require_roles
+from app.models.member import Department, Member, MemberDepartment
+from app.security.dependencies import get_current_user
 
 router = APIRouter(prefix="/api/department-finance", tags=["Departmental Contributions"])
 
-CAUSE_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "hod")
+STAFF_CAUSE_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer")
+DEPT_LEADER_ROLES = ("hod", "assistant_hod")
 
 
 class CauseCreate(BaseModel):
@@ -38,6 +40,39 @@ class DeptContributionCreate(BaseModel):
 
 class VoidRequest(BaseModel):
     void_reason: str = Field(..., min_length=3)
+
+
+def _get_user_role_name(db: Session, current_user) -> str:
+    role_obj = getattr(current_user, "role", None)
+    if role_obj and getattr(role_obj, "name", None):
+        return role_obj.name.strip().lower()
+    role_row = db.query(Role).filter(Role.id == current_user.role_id).first()
+    return role_row.name.strip().lower() if role_row and role_row.name else ""
+
+
+def _can_write_for_department(db: Session, current_user, department_id: UUID) -> bool:
+    if _get_user_role_name(db, current_user) in STAFF_CAUSE_WRITE_ROLES:
+        return True
+    member = (
+        db.query(Member)
+        .filter(
+            Member.user_id == current_user.id,
+            Member.church_id == current_user.church_id,
+        )
+        .first()
+    )
+    if not member:
+        return False
+    membership = (
+        db.query(MemberDepartment)
+        .filter(
+            MemberDepartment.member_id == member.id,
+            MemberDepartment.department_id == department_id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+        .first()
+    )
+    return bool(membership and (membership.role or "").strip().lower() in DEPT_LEADER_ROLES)
 
 
 def _serialize_cause(c: DepartmentCause, dept: Department | None, db: Session) -> dict:
@@ -82,7 +117,7 @@ def list_causes(
 def create_cause(
     payload: CauseCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles(*CAUSE_WRITE_ROLES)),
+    current_user=Depends(get_current_user),
 ):
     dept = (
         db.query(Department)
@@ -91,6 +126,12 @@ def create_cause(
     )
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found.")
+
+    if not _can_write_for_department(db, current_user, dept.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions for this action",
+        )
 
     c = DepartmentCause(
         church_id=current_user.church_id,
@@ -151,7 +192,7 @@ def list_dept_contributions(
 def record_dept_contribution(
     payload: DeptContributionCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles(*CAUSE_WRITE_ROLES)),
+    current_user=Depends(get_current_user),
 ):
     cause = (
         db.query(DepartmentCause)
@@ -160,6 +201,12 @@ def record_dept_contribution(
     )
     if not cause:
         raise HTTPException(status_code=404, detail="Department cause not found.")
+
+    if not _can_write_for_department(db, current_user, cause.department_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions for this action",
+        )
 
     mem = None
     if payload.member_id:
@@ -204,7 +251,7 @@ def void_dept_contribution(
     contribution_id: UUID,
     payload: VoidRequest,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles("super_admin", "church_admin", "treasurer")),
+    current_user=Depends(get_current_user),
 ):
     rec = (
         db.query(DepartmentContribution)
@@ -213,6 +260,11 @@ def void_dept_contribution(
     )
     if not rec:
         raise HTTPException(status_code=404, detail="Department contribution not found.")
+    if not _can_write_for_department(db, current_user, rec.department_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions for this action",
+        )
     if rec.status == "voided":
         raise HTTPException(status_code=409, detail="Already voided.")
 

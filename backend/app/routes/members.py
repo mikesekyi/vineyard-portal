@@ -84,15 +84,48 @@ def _ensure_user_in_church(db: Session, user_id: uuid.UUID, church_id: uuid.UUID
     return user
 
 
+def _user_has_staff_role(db: Session, current_user: User) -> bool:
+    role_obj = getattr(current_user, "role", None)
+    if role_obj and getattr(role_obj, "name", None):
+        if role_obj.name.strip().lower() in STAFF_ROLES:
+            return True
+    role_row = db.scalar(select(Role).where(Role.id == current_user.role_id))
+    return bool(role_row and (role_row.name or "").strip().lower() in STAFF_ROLES)
+
+
 # --- Departments ---
 
 @router.get("/departments", response_model=list[DepartmentResponse])
 def list_departments(
     branch_id: uuid.UUID | None = Query(default=None),
-    current_user: User = Depends(require_roles(*STAFF_ROLES)),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Department]:
-    stmt = select(Department).where(Department.church_id == current_user.church_id)
+    if _user_has_staff_role(db, current_user):
+        stmt = select(Department).where(Department.church_id == current_user.church_id)
+        if branch_id is not None:
+            stmt = stmt.where(Department.branch_id == branch_id)
+        stmt = stmt.order_by(Department.name.asc())
+        return list(db.scalars(stmt).all())
+
+    member = db.scalar(
+        select(Member).where(
+            Member.user_id == current_user.id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        return []
+
+    stmt = (
+        select(Department)
+        .join(MemberDepartment, MemberDepartment.department_id == Department.id)
+        .where(
+            MemberDepartment.member_id == member.id,
+            MemberDepartment.church_id == current_user.church_id,
+            Department.church_id == current_user.church_id,
+        )
+    )
     if branch_id is not None:
         stmt = stmt.where(Department.branch_id == branch_id)
     stmt = stmt.order_by(Department.name.asc())
