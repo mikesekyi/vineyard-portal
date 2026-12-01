@@ -1,4 +1,10 @@
 const STORAGE_KEY = 'vineyard_session';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+function buildApiUrl(path) {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE_URL}${normalizedPath}`;
+}
 
 export function getSession() {
   try {
@@ -21,7 +27,7 @@ async function refreshAccessToken() {
   const session = getSession();
   if (!session?.refresh_token) return null;
 
-  const res = await fetch('/api/auth/refresh', {
+  const res = await fetch(buildApiUrl('/api/auth/refresh'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refresh_token: session.refresh_token }),
@@ -48,7 +54,7 @@ export async function apiFetch(path, options = {}, retry = true) {
     headers.Authorization = `Bearer ${session.access_token}`;
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(buildApiUrl(path), { ...options, headers });
 
   if (res.status === 401 && retry && session?.refresh_token) {
     const newToken = await refreshAccessToken();
@@ -75,7 +81,7 @@ export async function apiFetch(path, options = {}, retry = true) {
 
 export async function downloadCsv(path, fallbackFilename) {
   const session = getSession();
-  const res = await fetch(path, {
+  const res = await fetch(buildApiUrl(path), {
     headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
   });
   if (!res.ok) throw new Error(`Export failed (${res.status})`);
