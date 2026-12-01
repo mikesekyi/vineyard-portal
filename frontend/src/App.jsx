@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 
@@ -243,7 +243,9 @@ export default function App() {
   const [contribBranchId, setContribBranchId] = useState("");
   const [contribCategoryId, setContribCategoryId] = useState("");
   const [contribMemberId, setContribMemberId] = useState(""); // "" = Whole Church
+  const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
   const [memberDropdownSearch, setMemberDropdownSearch] = useState("");
+  const memberDropdownRef = useRef(null);
   const [contributorName, setContributorName] = useState("");
   const [contribAmount, setContribAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
@@ -351,6 +353,11 @@ export default function App() {
     [departments, workspaceDeptId]
   );
 
+  const selectedContribMember = useMemo(
+    () => members.find((m) => String(m.id) === String(contribMemberId)) || null,
+    [members, contribMemberId]
+  );
+
   const filteredDropdownMembers = useMemo(() => {
     const q = memberDropdownSearch.trim().toLowerCase();
     if (!q) return members;
@@ -361,6 +368,18 @@ export default function App() {
       return fullName.includes(q) || phone.includes(q) || email.includes(q);
     });
   }, [members, memberDropdownSearch]);
+
+  useEffect(() => {
+    function handleOutsideClick(e) {
+      if (memberDropdownRef.current && !memberDropdownRef.current.contains(e.target)) {
+        setMemberDropdownOpen(false);
+      }
+    }
+    if (memberDropdownOpen) {
+      document.addEventListener("mousedown", handleOutsideClick);
+    }
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [memberDropdownOpen]);
 
   const branchNameById = useMemo(() => {
     const map = {};
@@ -575,7 +594,7 @@ export default function App() {
   }
 
   async function fetchCategoriesWithFallback() {
-    const primary = await apiFetch("/api/contributions/categories").catch(() => null);
+    const primary = await apiFetch("/api/contribution-categories").catch(() => null);
     if (Array.isArray(primary)) return primary;
     const fallback = await apiFetch("/api/categories").catch(() => []);
     return Array.isArray(fallback) ? fallback : [];
@@ -606,7 +625,9 @@ export default function App() {
       apiFetch("/api/reports/contributions-summary").catch(() => null),
       apiFetch("/api/departments").catch(() => []),
       apiFetch("/api/members").catch(() => []),
-      canViewAllContributions ? apiFetch("/api/contributions").catch(() => []) : apiFetch("/api/me/contributions").catch(() => []),
+      canViewAllContributions
+        ? apiFetch("/api/contributions").catch(() => [])
+        : apiFetch("/api/me/contributions").catch(() => []),
       apiFetch("/api/announcements?category=all").catch(() => []),
     ]);
     const deptList = Array.isArray(deptRows) ? deptRows : [];
@@ -1384,16 +1405,20 @@ export default function App() {
     const bodyPayload = JSON.stringify({
       name: newCategoryName.trim(),
       description: newCategoryDesc.trim() || null,
+      is_active: true,
     });
     try {
       let created = null;
       try {
-        created = await apiFetch("/api/contributions/categories", {
+        created = await apiFetch("/api/contribution-categories", {
           method: "POST",
           body: bodyPayload,
         });
       } catch (primaryErr) {
-        if (String(primaryErr.message).includes("404") || String(primaryErr.message).toLowerCase().includes("not found")) {
+        if (
+          String(primaryErr.message).includes("404") ||
+          String(primaryErr.message).toLowerCase().includes("not found")
+        ) {
           created = await apiFetch("/api/categories", {
             method: "POST",
             body: bodyPayload,
@@ -1416,6 +1441,7 @@ export default function App() {
   function handleOpenRecordContributionModal() {
     setContribMsg("");
     setContribMemberId("");
+    setMemberDropdownOpen(false);
     setMemberDropdownSearch("");
     setContributorName("");
     setContribModalMode("record");
@@ -1424,12 +1450,12 @@ export default function App() {
   async function handleCreateContribution(e) {
     e.preventDefault();
     setContribMsg("");
-    const selectedMem = contribMemberId
-      ? members.find((m) => String(m.id) === String(contribMemberId))
-      : null;
+    const contributorType = contribMemberId ? "member" : "anonymous";
     const resolvedContributorName = contribMemberId
       ? contributorName.trim() ||
-        (selectedMem ? `${selectedMem.first_name} ${selectedMem.last_name}`.trim() : null)
+        (selectedContribMember
+          ? `${selectedContribMember.first_name} ${selectedContribMember.last_name}`.trim()
+          : null)
       : contributorName.trim() || "Whole Church";
 
     try {
@@ -1438,6 +1464,7 @@ export default function App() {
         body: JSON.stringify({
           branch_id: contribBranchId,
           category_id: contribCategoryId,
+          contributor_type: contributorType,
           member_id: contribMemberId || null,
           contributor_name: resolvedContributorName,
           amount: Number(contribAmount),
@@ -1449,6 +1476,7 @@ export default function App() {
       });
       setContribAmount("");
       setContribMemberId("");
+      setMemberDropdownOpen(false);
       setMemberDropdownSearch("");
       setContributorName("");
       setReferenceNumber("");
@@ -1954,27 +1982,28 @@ export default function App() {
   return (
     <div className="min-h-screen bg-emerald-50/30 text-emerald-950">
       {/* Top Bar */}
-      <header className="bg-white border-b border-emerald-100 px-4 py-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
-            className="px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-800 text-sm font-medium hover:bg-emerald-50 shrink-0"
+            className="px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium hover:bg-emerald-50 shrink-0"
           >
             Menu
           </button>
-          <span className="font-semibold text-base text-emerald-950 truncate">
+          <span className="font-semibold text-sm sm:text-base text-emerald-950 truncate">
             {church?.name || "VineYard Church Management"}
           </span>
         </div>
-        <div className="flex items-center gap-3 text-sm shrink-0">
-          <span className="text-emerald-800">
-            {me?.full_name || "User"} ({roleName || "role"})
+        <div className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm shrink-0">
+          <span className="text-emerald-800 max-w-[120px] sm:max-w-none truncate">
+            {me?.full_name || "User"}{" "}
+            <span className="hidden sm:inline">({roleName || "role"})</span>
           </span>
           <button
             type="button"
             onClick={handleLogout}
-            className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+            className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
           >
             Sign Out
           </button>
@@ -2085,7 +2114,7 @@ export default function App() {
         )}
 
         {/* Main Content */}
-        <main className="flex-1 max-w-5xl mx-auto p-6 space-y-6">
+        <main className="flex-1 max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
           {activeTab === "overview" && (
             <section className="space-y-6">
               <div>
@@ -2116,23 +2145,26 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+              <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
                 <h3 className="font-semibold text-base text-emerald-950">Recent Contributions</h3>
                 {recentContributions.length === 0 ? (
                   <p className="text-sm text-emerald-800/70">No recent contributions to display.</p>
                 ) : (
                   <div className="divide-y divide-emerald-50 text-sm">
                     {recentContributions.map((c) => (
-                      <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
-                        <div>
-                          <span className="font-medium text-emerald-950">
+                      <div
+                        key={c.id}
+                        className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-emerald-950 block sm:inline">
                             {c.contributor_name || c.member_name || "Whole Church"}
                           </span>
-                          <span className="text-xs text-emerald-700 ml-2">
+                          <span className="text-xs text-emerald-700 sm:ml-2">
                             {c.transaction_date} • {c.payment_method}
                           </span>
                         </div>
-                        <div className="font-semibold text-emerald-900 whitespace-nowrap">
+                        <div className="font-semibold text-emerald-900 whitespace-nowrap shrink-0">
                           {c.amount} ({c.status})
                         </div>
                       </div>
@@ -3399,13 +3431,16 @@ export default function App() {
                       <h3 className="font-semibold text-base text-emerald-950">Record Contribution</h3>
                       <button
                         type="button"
-                        onClick={() => setContribModalMode(null)}
+                        onClick={() => {
+                          setMemberDropdownOpen(false);
+                          setContribModalMode(null);
+                        }}
                         className="text-xs text-emerald-700 underline"
                       >
                         Cancel
                       </button>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-medium text-emerald-800">Branch</label>
                         <select
@@ -3436,37 +3471,76 @@ export default function App() {
                           ))}
                         </select>
                       </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div>
+                      <div ref={memberDropdownRef} className="relative">
                         <label className="block text-xs font-medium text-emerald-800">
-                          Search Member
+                          Member / Whole Church
                         </label>
-                        <input
-                          type="text"
-                          value={memberDropdownSearch}
-                          onChange={(e) => setMemberDropdownSearch(e.target.value)}
-                          placeholder="Filter members by name, phone, or email..."
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-800">
-                          Member or Whole Church
-                        </label>
-                        <select
-                          value={contribMemberId}
-                          onChange={(e) => setContribMemberId(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        <button
+                          type="button"
+                          onClick={() => setMemberDropdownOpen((open) => !open)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-left flex items-center justify-between gap-2"
                         >
-                          <option value="">Whole Church</option>
-                          {filteredDropdownMembers.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.first_name} {m.last_name} {m.phone ? `(${m.phone})` : ""}
-                            </option>
-                          ))}
-                        </select>
+                          <span className="truncate">
+                            {selectedContribMember
+                              ? `${selectedContribMember.first_name} ${selectedContribMember.last_name}`
+                              : "Whole Church"}
+                          </span>
+                          <span className="text-xs text-emerald-700">▾</span>
+                        </button>
+
+                        {memberDropdownOpen && (
+                          <div className="absolute z-30 mt-1 w-full bg-white border border-emerald-200 rounded-lg shadow-lg p-2 space-y-1.5">
+                            <input
+                              type="text"
+                              value={memberDropdownSearch}
+                              onChange={(e) => setMemberDropdownSearch(e.target.value)}
+                              placeholder="Type to search member..."
+                              autoFocus
+                              className="w-full border border-emerald-200 rounded-md px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-500"
+                            />
+                            <div className="max-h-44 overflow-y-auto divide-y divide-emerald-50 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setContribMemberId("");
+                                  setMemberDropdownOpen(false);
+                                }}
+                                className={`w-full text-left px-2.5 py-1.5 rounded font-medium hover:bg-emerald-50 ${
+                                  !contribMemberId ? "bg-emerald-50 text-emerald-900" : "text-emerald-950"
+                                }`}
+                              >
+                                Whole Church
+                              </button>
+                              {filteredDropdownMembers.length === 0 ? (
+                                <div className="px-2.5 py-2 text-emerald-700/70">No matching members</div>
+                              ) : (
+                                filteredDropdownMembers.map((m) => {
+                                  const isSelected = String(m.id) === String(contribMemberId);
+                                  return (
+                                    <button
+                                      key={m.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setContribMemberId(String(m.id));
+                                        setMemberDropdownOpen(false);
+                                      }}
+                                      className={`w-full text-left px-2.5 py-1.5 rounded hover:bg-emerald-50 ${
+                                        isSelected ? "bg-emerald-50 font-semibold text-emerald-900" : "text-emerald-950"
+                                      }`}
+                                    >
+                                      <div>
+                                        {m.first_name} {m.last_name}
+                                      </div>
+                                      {m.phone && (
+                                        <div className="text-[11px] text-emerald-700">{m.phone}</div>
+                                      )}
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -3543,7 +3617,10 @@ export default function App() {
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
-                        onClick={() => setContribModalMode(null)}
+                        onClick={() => {
+                          setMemberDropdownOpen(false);
+                          setContribModalMode(null);
+                        }}
                         className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
                       >
                         Cancel
@@ -3735,49 +3812,51 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleOpenCreateMember}
-                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                    className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
                   >
                     Create Member
                   </button>
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-col sm:flex-row flex-wrap gap-2">
                 <input
                   type="text"
                   value={memberSearch}
                   onChange={(e) => setMemberSearch(e.target.value)}
                   placeholder="Search name, phone, email..."
-                  className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                  className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
                 />
-                <select
-                  value={memberBranchFilter}
-                  onChange={(e) => setMemberBranchFilter(e.target.value)}
-                  className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
-                >
-                  <option value="">All Branches</option>
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={memberStatusFilter}
-                  onChange={(e) => setMemberStatusFilter(e.target.value)}
-                  className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
-                >
-                  <option value="">All Statuses</option>
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={loadMembers}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
-                >
-                  Search
-                </button>
+                <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+                  <select
+                    value={memberBranchFilter}
+                    onChange={(e) => setMemberBranchFilter(e.target.value)}
+                    className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                  >
+                    <option value="">All Branches</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={memberStatusFilter}
+                    onChange={(e) => setMemberStatusFilter(e.target.value)}
+                    className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={loadMembers}
+                    className="w-full sm:w-auto px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 shrink-0"
+                  >
+                    Search
+                  </button>
+                </div>
               </div>
 
               {memberMsg && (
@@ -3820,7 +3899,107 @@ export default function App() {
                 </div>
               )}
 
-              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+              {/* Mobile Card List (< md) */}
+              <div className="md:hidden space-y-3">
+                {members.length === 0 ? (
+                  <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+                    No members found.
+                  </div>
+                ) : (
+                  members.map((m) => {
+                    const reason = m.inactive_reason || inactiveReasons[String(m.id)] || "";
+                    const inviteLink = m.invite_url || memberInviteLinks[String(m.id)] || "";
+                    return (
+                      <div
+                        key={m.id}
+                        className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2.5 text-sm"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-emerald-950">
+                              {m.first_name} {m.last_name}
+                            </div>
+                            <div className="text-xs text-emerald-800 mt-0.5">{m.phone}</div>
+                            {m.email && (
+                              <div className="text-xs text-emerald-700 break-all">{m.email}</div>
+                            )}
+                          </div>
+                          <span
+                            className={`inline-block text-xs font-medium px-2 py-0.5 rounded shrink-0 ${
+                              m.membership_status === "inactive"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-emerald-100 text-emerald-800"
+                            }`}
+                          >
+                            {m.membership_status}
+                          </span>
+                        </div>
+
+                        {m.address && (
+                          <div className="text-xs text-emerald-800/80">{m.address}</div>
+                        )}
+
+                        {m.membership_status === "inactive" && reason && (
+                          <div className="text-xs text-amber-800">Reason: {reason}</div>
+                        )}
+
+                        {inviteLink && (
+                          <div>
+                            <a
+                              href={inviteLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs text-emerald-700 underline break-all"
+                            >
+                              Member Login Link
+                            </a>
+                          </div>
+                        )}
+
+                        <div className="pt-2 border-t border-emerald-50 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleViewMemberDetails(m)}
+                            className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                          >
+                            View
+                          </button>
+                          {canWriteMembers && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditMember(m)}
+                                className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium hover:bg-emerald-100"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleGenerateInviteLink(m)}
+                                className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium hover:bg-emerald-100"
+                              >
+                                Resend Invite
+                              </button>
+                              {m.membership_status !== "inactive" && (
+                                <button
+                                  type="button"
+                                  onClick={() => openMarkInactiveModal(m)}
+                                  className="px-2.5 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium hover:bg-amber-100"
+                                >
+                                  Mark Inactive
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Desktop / Tablet Table (>= md) */}
+              <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
                     <tr>
