@@ -1,0 +1,3987 @@
+import React, { useEffect, useMemo, useState } from "react";
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+
+const ALL_PERMISSIONS = [
+  "dashboard.view",
+  "reports.view",
+  "exports.download",
+  "members.view",
+  "members.write",
+  "departments.view",
+  "departments.write",
+  "departments.assign_roles",
+  "contributions.view",
+  "contributions.write",
+  "contributions.void",
+  "receipts.view",
+  "events.view",
+  "events.write",
+  "attendance.checkin",
+  "welfare.view",
+  "welfare.escalate",
+  "users.manage",
+  "roles.manage",
+  "branches.manage",
+  "categories.manage",
+  "audit.view",
+];
+
+const FALLBACK_PERMS_BY_ROLE = {
+  super_admin: ALL_PERMISSIONS,
+  church_admin: ALL_PERMISSIONS,
+  branch_admin: [
+    "dashboard.view",
+    "reports.view",
+    "exports.download",
+    "members.view",
+    "members.write",
+    "departments.view",
+    "departments.write",
+    "departments.assign_roles",
+    "contributions.view",
+    "contributions.write",
+    "contributions.void",
+    "receipts.view",
+    "events.view",
+    "events.write",
+    "attendance.checkin",
+    "welfare.view",
+    "welfare.escalate",
+    "users.manage",
+  ],
+  treasurer: [
+    "dashboard.view",
+    "reports.view",
+    "exports.download",
+    "members.view",
+    "contributions.view",
+    "contributions.write",
+    "contributions.void",
+    "receipts.view",
+  ],
+  auditor: [
+    "dashboard.view",
+    "reports.view",
+    "exports.download",
+    "members.view",
+    "contributions.view",
+    "receipts.view",
+    "audit.view",
+  ],
+  member: [
+    "dashboard.view",
+    "receipts.view",
+    "events.view",
+    "attendance.checkin",
+    "welfare.view",
+  ],
+};
+
+const EMPTY_MEMBER_FORM = {
+  branch_id: "",
+  first_name: "",
+  last_name: "",
+  phone: "",
+  email: "",
+  gender: "",
+  date_of_birth: "",
+  address: "",
+  membership_status: "active",
+  inactive_reason: "",
+};
+
+const EMPTY_SIGNUP_FORM = {
+  church_name: "",
+  currency: "GHS",
+  main_branch_name: "Main Branch",
+  branch_address: "",
+  branch_phone: "",
+  admin_full_name: "",
+  admin_email: "",
+  admin_phone: "",
+  password: "",
+};
+
+function decodeJwtPayload(token) {
+  try {
+    const part = token.split(".")[1];
+    if (!part) return {};
+    const normalized = part.replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(normalized));
+  } catch {
+    return {};
+  }
+}
+
+export default function App() {
+  const [token, setToken] = useState(() => localStorage.getItem("vy_access_token") || "");
+  const [refreshToken, setRefreshToken] = useState(() => localStorage.getItem("vy_refresh_token") || "");
+
+  // Auth & Church Signup state
+  const [authMode, setAuthMode] = useState("login"); // "login" | "signup"
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [signupForm, setSignupForm] = useState(EMPTY_SIGNUP_FORM);
+  const [authError, setAuthError] = useState("");
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState("overview");
+
+  const [me, setMe] = useState(null);
+  const [roles, setRoles] = useState([]);
+  const [branches, setBranches] = useState([]);
+  const [church, setChurch] = useState(null);
+
+  // Overview state
+  const [summary, setSummary] = useState(null);
+  const [recentContributions, setRecentContributions] = useState([]);
+
+  // Members & Directory state
+  const [members, setMembers] = useState([]);
+  const [inactiveReasons, setInactiveReasons] = useState({});
+  const [memberInviteLinks, setMemberInviteLinks] = useState({});
+  const [latestCreatedInvite, setLatestCreatedInvite] = useState(null);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [memberBranchFilter, setMemberBranchFilter] = useState("");
+  const [memberStatusFilter, setMemberStatusFilter] = useState("");
+  const [memberForm, setMemberForm] = useState(EMPTY_MEMBER_FORM);
+  const [memberModalMode, setMemberModalMode] = useState(null); // null | "create" | "edit"
+  const [editingMemberId, setEditingMemberId] = useState(null);
+  const [viewedMember, setViewedMember] = useState(null);
+  const [viewedMemberDepts, setViewedMemberDepts] = useState([]);
+  const [inactiveTargetMember, setInactiveTargetMember] = useState(null);
+  const [inactiveReasonInput, setInactiveReasonInput] = useState("");
+  const [inactiveError, setInactiveError] = useState("");
+  const [memberMsg, setMemberMsg] = useState("");
+
+  // Departments & Roles + Projects/Causes state
+  const [departments, setDepartments] = useState([]);
+  const [deptCauses, setDeptCauses] = useState([]);
+  const [deptModalMode, setDeptModalMode] = useState(null); // null | "create" | "assign" | "project" | "view"
+  const [newDeptBranchId, setNewDeptBranchId] = useState("");
+  const [newDeptName, setNewDeptName] = useState("");
+  const [newDeptDesc, setNewDeptDesc] = useState("");
+  const [assignMemberId, setAssignMemberId] = useState("");
+  const [assignDeptId, setAssignDeptId] = useState("");
+  const [assignDeptRole, setAssignDeptRole] = useState("hod");
+  const [assignPrimary, setAssignPrimary] = useState(true);
+  const [projectBranchId, setProjectBranchId] = useState("");
+  const [projectDeptId, setProjectDeptId] = useState("");
+  const [projectTitle, setProjectTitle] = useState("");
+  const [projectDesc, setProjectDesc] = useState("");
+  const [projectTarget, setProjectTarget] = useState("0.00");
+  const [selectedDeptId, setSelectedDeptId] = useState("");
+  const [deptWorkspace, setDeptWorkspace] = useState(null);
+  const [viewedDeptDetail, setViewedDeptDetail] = useState(null);
+  const [deptMsg, setDeptMsg] = useState("");
+
+  // Events & Attendance state
+  const [events, setEvents] = useState([]);
+  const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [eventBranchId, setEventBranchId] = useState("");
+  const [eventTitle, setEventTitle] = useState("");
+  const [eventType, setEventType] = useState("service");
+  const [eventDeptId, setEventDeptId] = useState("");
+  const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [eventStartTime, setEventStartTime] = useState("");
+  const [eventNotes, setEventNotes] = useState("");
+  const [selectedEventId, setSelectedEventId] = useState("");
+  const [eventAttendance, setEventAttendance] = useState([]);
+  const [manualMemberId, setManualMemberId] = useState("");
+  const [manualStatus, setManualStatus] = useState("present");
+  const [memberQrPayloadInput, setMemberQrPayloadInput] = useState("");
+  const [scanStatus, setScanStatus] = useState("present");
+  const [attendanceMsg, setAttendanceMsg] = useState("");
+
+  // Welfare state
+  const [welfareReports, setWelfareReports] = useState([]);
+  const [welfareModalOpen, setWelfareModalOpen] = useState(false);
+  const [welfareBranchId, setWelfareBranchId] = useState("");
+  const [welfareDeptId, setWelfareDeptId] = useState("");
+  const [welfareMemberId, setWelfareMemberId] = useState("");
+  const [welfareSummary, setWelfareSummary] = useState("");
+  const [welfareCategory, setWelfareCategory] = useState("general_care");
+  const [wellbeingStatus, setWellbeingStatus] = useState("needs_support");
+  const [welfareDetails, setWelfareDetails] = useState("");
+  const [welfareMsg, setWelfareMsg] = useState("");
+
+  // Branches & Organization Settings state
+  const [newBranchName, setNewBranchName] = useState("");
+  const [newBranchAddress, setNewBranchAddress] = useState("");
+  const [newBranchPhone, setNewBranchPhone] = useState("");
+  const [newBranchIsMain, setNewBranchIsMain] = useState(false);
+  const [churchNameInput, setChurchNameInput] = useState("");
+  const [churchCurrencyInput, setChurchCurrencyInput] = useState("GHS");
+  const [churchTimezoneInput, setChurchTimezoneInput] = useState("Africa/Accra");
+  const [churchAddressInput, setChurchAddressInput] = useState("");
+  const [churchPhoneInput, setChurchPhoneInput] = useState("");
+  const [branchSettingsMsg, setBranchSettingsMsg] = useState("");
+
+  // Contributions & Categories state
+  const [contributions, setContributions] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [contribModalMode, setContribModalMode] = useState(null); // null | "record" | "category"
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newCategoryDesc, setNewCategoryDesc] = useState("");
+  const [contribBranchId, setContribBranchId] = useState("");
+  const [contribCategoryId, setContribCategoryId] = useState("");
+  const [contribMemberId, setContribMemberId] = useState("");
+  const [contributorName, setContributorName] = useState("");
+  const [contribAmount, setContribAmount] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("cash");
+  const [transactionDate, setTransactionDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [referenceNumber, setReferenceNumber] = useState("");
+  const [contribNotes, setContribNotes] = useState("");
+  const [contribMsg, setContribMsg] = useState("");
+
+  // Reports & Audits state
+  const [reportType, setReportType] = useState("monthly");
+  const [reportResult, setReportResult] = useState(null);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditFilter, setAuditFilter] = useState("");
+  const [reportMsg, setReportMsg] = useState("");
+
+  // Custom Role Creator & Permission Editor state
+  const [newRoleName, setNewRoleName] = useState("");
+  const [newRoleDesc, setNewRoleDesc] = useState("");
+  const [newRolePerms, setNewRolePerms] = useState(["dashboard.view", "welfare.view"]);
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [editRolePerms, setEditRolePerms] = useState([]);
+  const [editRoleDesc, setEditRoleDesc] = useState("");
+  const [roleStatusMsg, setRoleStatusMsg] = useState("");
+
+  // Newsletter / Announcements state
+  const [announcements, setAnnouncements] = useState([]);
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [postModalOpen, setPostModalOpen] = useState(false);
+  const [postBranchId, setPostBranchId] = useState("");
+  const [postCategory, setPostCategory] = useState("announcement");
+  const [postTitle, setPostTitle] = useState("");
+  const [scriptureRef, setScriptureRef] = useState("");
+  const [scriptureText, setScriptureText] = useState("");
+  const [flierUrl, setFlierUrl] = useState("");
+  const [postBody, setPostBody] = useState("");
+  const [editingPostId, setEditingPostId] = useState(null);
+  const [commentDrafts, setCommentDrafts] = useState({});
+  const [feedMsg, setFeedMsg] = useState("");
+
+  const jwtClaims = useMemo(() => decodeJwtPayload(token), [token]);
+
+  const roleName = useMemo(() => {
+    const fromMe = (me?.role_name || me?.role || "").toString().trim().toLowerCase();
+    if (fromMe) return fromMe;
+    const matched = roles.find((r) => String(r.id) === String(me?.role_id || jwtClaims.role_id));
+    return (matched?.name || "").toString().trim().toLowerCase();
+  }, [me, roles, jwtClaims]);
+
+  const permissions = useMemo(() => {
+    if (Array.isArray(me?.permissions) && me.permissions.length > 0) {
+      return new Set(me.permissions);
+    }
+    return new Set(FALLBACK_PERMS_BY_ROLE[roleName] || ["dashboard.view"]);
+  }, [me, roleName]);
+
+  const hasPermission = (perm) => permissions.has(perm);
+
+  const canManageRoles =
+    roleName === "super_admin" || roleName === "church_admin" || hasPermission("roles.manage");
+
+  const canManageBranchesAndChurch =
+    roleName === "super_admin" ||
+    roleName === "church_admin" ||
+    hasPermission("branches.manage") ||
+    hasPermission("roles.manage");
+
+  const canEditAnnouncements =
+    roleName === "super_admin" || roleName === "church_admin" || roleName === "branch_admin";
+
+  const canWriteMembers =
+    roleName === "super_admin" ||
+    roleName === "church_admin" ||
+    roleName === "branch_admin" ||
+    hasPermission("members.write");
+
+  const canWriteDepartments =
+    roleName === "super_admin" ||
+    roleName === "church_admin" ||
+    roleName === "branch_admin" ||
+    hasPermission("departments.write");
+
+  const canAssignDeptRoles =
+    roleName === "super_admin" ||
+    roleName === "church_admin" ||
+    roleName === "branch_admin" ||
+    hasPermission("departments.assign_roles");
+
+  const canWriteEvents =
+    roleName === "super_admin" ||
+    roleName === "church_admin" ||
+    roleName === "branch_admin" ||
+    roleName === "treasurer" ||
+    hasPermission("events.write");
+
+  const canWriteContributions =
+    roleName === "super_admin" ||
+    roleName === "church_admin" ||
+    roleName === "branch_admin" ||
+    roleName === "treasurer" ||
+    hasPermission("contributions.write");
+
+  const canManageCategories =
+    roleName === "super_admin" ||
+    roleName === "church_admin" ||
+    roleName === "branch_admin" ||
+    roleName === "treasurer" ||
+    hasPermission("categories.manage");
+
+  const canVoidContributions =
+    roleName === "super_admin" ||
+    roleName === "church_admin" ||
+    roleName === "branch_admin" ||
+    roleName === "treasurer" ||
+    hasPermission("contributions.void");
+
+  const branchNameById = useMemo(() => {
+    const map = {};
+    for (const b of branches) {
+      map[String(b.id)] = b.name;
+    }
+    return map;
+  }, [branches]);
+
+  const categoryNameById = useMemo(() => {
+    const map = {};
+    for (const c of categories) {
+      map[String(c.id)] = c.name;
+    }
+    return map;
+  }, [categories]);
+
+  const authHeaders = useMemo(
+    () => ({
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    }),
+    [token]
+  );
+
+  async function apiFetch(path, options = {}) {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: {
+        ...authHeaders,
+        ...(options.headers || {}),
+      },
+    });
+    if (res.status === 204) return null;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  function applySessionTokens(data) {
+    localStorage.setItem("vy_access_token", data.access_token);
+    if (data.refresh_token) localStorage.setItem("vy_refresh_token", data.refresh_token);
+    setToken(data.access_token);
+    setRefreshToken(data.refresh_token || "");
+    if (data.user) setMe(data.user);
+    setActiveTab("overview");
+  }
+
+  async function loadMembers() {
+    if (!token || !hasPermission("members.view")) return;
+    const params = new URLSearchParams();
+    if (memberBranchFilter) params.set("branch_id", memberBranchFilter);
+    if (memberStatusFilter) params.set("membership_status", memberStatusFilter);
+    if (memberSearch.trim()) params.set("q", memberSearch.trim());
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    const rows = await apiFetch(`/api/members${qs}`).catch(() => []);
+    const list = Array.isArray(rows) ? rows : [];
+    setMembers(list);
+    if (!assignMemberId && list.length > 0) setAssignMemberId(String(list[0].id));
+    if (!manualMemberId && list.length > 0) setManualMemberId(String(list[0].id));
+    if (!welfareMemberId && list.length > 0) setWelfareMemberId(String(list[0].id));
+
+    setInactiveReasons((prev) => {
+      const next = { ...prev };
+      for (const m of list) {
+        if (m.inactive_reason && !next[String(m.id)]) {
+          next[String(m.id)] = m.inactive_reason;
+        }
+      }
+      return next;
+    });
+
+    setMemberInviteLinks((prev) => {
+      const next = { ...prev };
+      for (const m of list) {
+        if (m.invite_url && !next[String(m.id)]) {
+          next[String(m.id)] = m.invite_url;
+        }
+      }
+      return next;
+    });
+  }
+
+  async function loadDepartmentsAndWorkspace(deptIdOverride = null) {
+    if (!token) return;
+    const [deptRows, causeRows] = await Promise.all([
+      apiFetch("/api/departments").catch(() => []),
+      apiFetch("/api/department-finance/causes").catch(() => []),
+    ]);
+    const list = Array.isArray(deptRows) ? deptRows : [];
+    const causes = Array.isArray(causeRows) ? causeRows : [];
+    setDepartments(list);
+    setDeptCauses(causes);
+    if (list.length > 0) {
+      if (!assignDeptId) setAssignDeptId(String(list[0].id));
+      if (!eventDeptId) setEventDeptId(String(list[0].id));
+      if (!welfareDeptId) setWelfareDeptId(String(list[0].id));
+      if (!projectDeptId) setProjectDeptId(String(list[0].id));
+      const targetId = deptIdOverride || selectedDeptId || String(list[0].id);
+      setSelectedDeptId(targetId);
+      const ws = await apiFetch(`/api/departments/${targetId}/workspace`).catch(() => null);
+      setDeptWorkspace(ws);
+    }
+  }
+
+  async function handleOpenViewDepartment(dept) {
+    setDeptMsg("");
+    setViewedDeptDetail({ department: dept, workspace: null });
+    try {
+      const ws = await apiFetch(`/api/departments/${dept.id}/workspace`).catch(() => null);
+      setViewedDeptDetail({ department: dept, workspace: ws });
+      setDeptModalMode("view");
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function loadEventsAndAttendance(eventIdOverride = null) {
+    if (!token) return;
+    const evRows = await apiFetch("/api/events").catch(() => []);
+    const list = Array.isArray(evRows) ? evRows : [];
+    setEvents(list);
+    const activeEvId = eventIdOverride || selectedEventId || (list[0] ? String(list[0].id) : "");
+    if (activeEvId) {
+      setSelectedEventId(activeEvId);
+      const attRows = await apiFetch(`/api/events/${activeEvId}/attendance`).catch(() => []);
+      setEventAttendance(Array.isArray(attRows) ? attRows : []);
+    } else {
+      setEventAttendance([]);
+    }
+  }
+
+  async function loadWelfare() {
+    if (!token) return;
+    const rows = await apiFetch("/api/welfare").catch(() => []);
+    setWelfareReports(Array.isArray(rows) ? rows : []);
+  }
+
+  async function loadBranchesAndChurch() {
+    if (!token) return;
+    const [bRows, cData] = await Promise.all([
+      apiFetch("/api/branches").catch(() => []),
+      apiFetch("/api/church").catch(() => null),
+    ]);
+    const bList = Array.isArray(bRows) ? bRows : [];
+    setBranches(bList);
+    if (cData) {
+      setChurch(cData);
+      setChurchNameInput(cData.name || "");
+      setChurchCurrencyInput(cData.currency || "GHS");
+      setChurchTimezoneInput(cData.timezone || "Africa/Accra");
+      setChurchAddressInput(cData.address || "");
+      setChurchPhoneInput(cData.phone || "");
+    }
+  }
+
+  async function loadContributionsData() {
+    if (!token) return;
+    const [contribRows, catRows] = await Promise.all([
+      apiFetch("/api/contributions").catch(() => []),
+      apiFetch("/api/categories").catch(() => []),
+    ]);
+    const cList = Array.isArray(contribRows) ? contribRows : [];
+    const catList = Array.isArray(catRows) ? catRows : [];
+    setContributions(cList);
+    setRecentContributions(cList.slice(0, 8));
+    setCategories(catList);
+    if (!contribCategoryId && catList.length > 0) {
+      setContribCategoryId(String(catList[0].id));
+    }
+  }
+
+  async function loadOverviewData() {
+    if (!token) return;
+    const [sumData, deptRows, memRows, contribRows, postsData] = await Promise.all([
+      apiFetch("/api/reports/contributions-summary").catch(() => null),
+      apiFetch("/api/departments").catch(() => []),
+      apiFetch("/api/members").catch(() => []),
+      apiFetch("/api/contributions").catch(() => []),
+      apiFetch("/api/announcements?category=all").catch(() => []),
+    ]);
+    setSummary(sumData);
+    setDepartments(Array.isArray(deptRows) ? deptRows : []);
+    if (Array.isArray(memRows)) setMembers(memRows);
+    const cList = Array.isArray(contribRows) ? contribRows : [];
+    setContributions(cList);
+    setRecentContributions(cList.slice(0, 8));
+    if (Array.isArray(postsData)) setAnnouncements(postsData);
+  }
+
+  async function loadReportsAndAudits() {
+    if (!token) return;
+    const endpointMap = {
+      daily: "/api/reports/daily",
+      weekly: "/api/reports/weekly",
+      monthly: "/api/reports/monthly",
+      yearly: "/api/reports/yearly",
+      categories: "/api/reports/categories",
+      departments: "/api/reports/departments",
+      voided: "/api/reports/voided",
+    };
+    const qs = auditFilter.trim() ? `?action=${encodeURIComponent(auditFilter.trim())}` : "";
+    const [repData, logsData] = await Promise.all([
+      apiFetch(endpointMap[reportType] || "/api/reports/monthly").catch(() => null),
+      apiFetch(`/api/audit-logs${qs}`).catch(() => []),
+    ]);
+    setReportResult(repData);
+    setAuditLogs(Array.isArray(logsData) ? logsData : []);
+  }
+
+  async function loadSessionAndData() {
+    if (!token) return;
+    try {
+      const profile = await apiFetch("/api/auth/me");
+      setMe(profile);
+
+      const [rolesData, branchesData, churchData, postsData] = await Promise.all([
+        apiFetch("/api/roles").catch(() => []),
+        apiFetch("/api/branches").catch(() => []),
+        apiFetch("/api/church").catch(() => null),
+        apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(() => []),
+      ]);
+
+      const branchList = Array.isArray(branchesData) ? branchesData : [];
+      setRoles(Array.isArray(rolesData) ? rolesData : []);
+      setBranches(branchList);
+      setAnnouncements(Array.isArray(postsData) ? postsData : []);
+
+      if (churchData) {
+        setChurch(churchData);
+        setChurchNameInput(churchData.name || "");
+        setChurchCurrencyInput(churchData.currency || "GHS");
+        setChurchTimezoneInput(churchData.timezone || "Africa/Accra");
+        setChurchAddressInput(churchData.address || "");
+        setChurchPhoneInput(churchData.phone || "");
+      }
+
+      if (branchList.length > 0) {
+        const firstBranchId = String(branchList[0].id);
+        setMemberForm((prev) => ({
+          ...prev,
+          branch_id: prev.branch_id || firstBranchId,
+        }));
+        setNewDeptBranchId((prev) => prev || firstBranchId);
+        setProjectBranchId((prev) => prev || firstBranchId);
+        setEventBranchId((prev) => prev || firstBranchId);
+        setWelfareBranchId((prev) => prev || firstBranchId);
+        setContribBranchId((prev) => prev || firstBranchId);
+      }
+
+      if (Array.isArray(rolesData) && rolesData.length > 0) {
+        const currentSel = selectedRoleId || String(rolesData[0].id);
+        const found = rolesData.find((r) => String(r.id) === String(currentSel)) || rolesData[0];
+        setSelectedRoleId(String(found.id));
+        setEditRolePerms(Array.isArray(found.permissions) ? found.permissions : []);
+        setEditRoleDesc(found.description || "");
+      }
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  useEffect(() => {
+    loadSessionAndData();
+  }, [token, categoryFilter]);
+
+  useEffect(() => {
+    if (!token) return;
+    if (activeTab === "members") loadMembers();
+    else if (activeTab === "departments") {
+      loadMembers();
+      loadDepartmentsAndWorkspace();
+    } else if (activeTab === "events") {
+      loadMembers();
+      loadDepartmentsAndWorkspace();
+      loadEventsAndAttendance();
+    } else if (activeTab === "welfare") {
+      loadMembers();
+      loadDepartmentsAndWorkspace();
+      loadWelfare();
+    } else if (activeTab === "branches") {
+      loadBranchesAndChurch();
+    } else if (activeTab === "contributions") {
+      loadMembers();
+      loadContributionsData();
+    } else if (activeTab === "overview") loadOverviewData();
+    else if (activeTab === "reports") loadReportsAndAudits();
+  }, [token, activeTab, me, memberBranchFilter, memberStatusFilter, reportType]);
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    setAuthError("");
+    try {
+      const data = await fetch(`${API_BASE}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier, password }),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Login failed");
+        return d;
+      });
+      applySessionTokens(data);
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleChurchSignup(e) {
+    e.preventDefault();
+    setAuthError("");
+    try {
+      const payload = {
+        church_name: signupForm.church_name.trim(),
+        currency: signupForm.currency.trim().toUpperCase() || "GHS",
+        main_branch_name: signupForm.main_branch_name.trim() || "Main Branch",
+        branch_address: signupForm.branch_address.trim() || null,
+        branch_phone: signupForm.branch_phone.trim() || null,
+        admin_full_name: signupForm.admin_full_name.trim(),
+        admin_email: signupForm.admin_email.trim() || null,
+        admin_phone: signupForm.admin_phone.trim() || null,
+        password: signupForm.password,
+      };
+      const data = await fetch(`${API_BASE}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Church signup failed");
+        return d;
+      });
+      applySessionTokens(data);
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      if (refreshToken) {
+        await fetch(`${API_BASE}/api/auth/logout`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+      }
+    } catch {
+      // ignore network logout error
+    }
+    localStorage.removeItem("vy_access_token");
+    localStorage.removeItem("vy_refresh_token");
+    setToken("");
+    setRefreshToken("");
+    setMe(null);
+  }
+
+  function closeMemberModal() {
+    setMemberModalMode(null);
+    setEditingMemberId(null);
+    setMemberForm({
+      ...EMPTY_MEMBER_FORM,
+      branch_id: branches[0] ? String(branches[0].id) : "",
+    });
+  }
+
+  function handleOpenCreateMember() {
+    setMemberMsg("");
+    setEditingMemberId(null);
+    setMemberForm({
+      ...EMPTY_MEMBER_FORM,
+      branch_id: branches[0] ? String(branches[0].id) : "",
+    });
+    setMemberModalMode("create");
+  }
+
+  function handleStartEditMember(member) {
+    setMemberMsg("");
+    setViewedMember(null);
+    setEditingMemberId(member.id);
+    setMemberForm({
+      branch_id: member.branch_id ? String(member.branch_id) : "",
+      first_name: member.first_name || "",
+      last_name: member.last_name || "",
+      phone: member.phone || "",
+      email: member.email || "",
+      gender: member.gender || "",
+      date_of_birth: member.date_of_birth ? String(member.date_of_birth).slice(0, 10) : "",
+      address: member.address || "",
+      membership_status: member.membership_status || "active",
+      inactive_reason: member.inactive_reason || inactiveReasons[String(member.id)] || "",
+    });
+    setMemberModalMode("edit");
+  }
+
+  async function handleViewMemberDetails(member) {
+    setMemberMsg("");
+    setViewedMember(member);
+    setViewedMemberDepts([]);
+    try {
+      const [detail, depts] = await Promise.all([
+        apiFetch(`/api/members/${member.id}`).catch(() => member),
+        apiFetch(`/api/members/${member.id}/departments`).catch(() => []),
+      ]);
+      const merged = { ...(member || {}), ...(detail || {}) };
+      if (!merged.qr_payload && merged.id && merged.qr_token) {
+        merged.qr_payload = `VY-MEM:${merged.id}:${merged.qr_token}`;
+      }
+      setViewedMember(merged);
+      setViewedMemberDepts(Array.isArray(depts) ? depts : []);
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
+  function openMarkInactiveModal(member) {
+    setInactiveTargetMember(member);
+    setInactiveReasonInput(member.inactive_reason || inactiveReasons[String(member.id)] || "");
+    setInactiveError("");
+  }
+
+  async function handleConfirmMarkInactive(e) {
+    e.preventDefault();
+    if (!inactiveTargetMember) return;
+    const reason = inactiveReasonInput.trim();
+    if (!reason) {
+      setInactiveError("Please provide a reason for marking this member as inactive.");
+      return;
+    }
+    setInactiveError("");
+    setMemberMsg("");
+    try {
+      const updated = await apiFetch(`/api/members/${inactiveTargetMember.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          membership_status: "inactive",
+          inactive_reason: reason,
+        }),
+      });
+      const memberIdStr = String(inactiveTargetMember.id);
+      setInactiveReasons((prev) => ({ ...prev, [memberIdStr]: reason }));
+      if (viewedMember && String(viewedMember.id) === memberIdStr) {
+        setViewedMember({
+          ...(updated || inactiveTargetMember),
+          membership_status: "inactive",
+          inactive_reason: reason,
+        });
+      }
+      setMemberMsg(
+        `Marked ${inactiveTargetMember.first_name} ${inactiveTargetMember.last_name} as inactive (${reason}).`
+      );
+      setInactiveTargetMember(null);
+      setInactiveReasonInput("");
+      await loadMembers();
+    } catch (err) {
+      setInactiveError(err.message);
+    }
+  }
+
+  async function handleSaveMember(e) {
+    e.preventDefault();
+    setMemberMsg("");
+    const payload = {
+      branch_id: memberForm.branch_id || null,
+      first_name: memberForm.first_name.trim(),
+      last_name: memberForm.last_name.trim(),
+      phone: memberForm.phone.trim(),
+      email: memberForm.email.trim() || null,
+      gender: memberForm.gender.trim() || null,
+      date_of_birth: memberForm.date_of_birth || null,
+      address: memberForm.address.trim() || null,
+      membership_status: memberForm.membership_status || "active",
+      ...(memberForm.membership_status === "inactive" && memberForm.inactive_reason.trim()
+        ? { inactive_reason: memberForm.inactive_reason.trim() }
+        : {}),
+    };
+    try {
+      if (memberModalMode === "edit" && editingMemberId) {
+        const updated = await apiFetch(`/api/members/${editingMemberId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        if (memberForm.membership_status === "inactive" && memberForm.inactive_reason.trim()) {
+          setInactiveReasons((prev) => ({
+            ...prev,
+            [String(editingMemberId)]: memberForm.inactive_reason.trim(),
+          }));
+        }
+        setMemberMsg("Member information updated.");
+        setViewedMember(updated);
+      } else {
+        const created = await apiFetch("/api/members", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        const inviteLink = created?.invite_url || "";
+        const fullName = `${created?.first_name || payload.first_name} ${created?.last_name || payload.last_name}`.trim();
+        if (created?.id && inviteLink) {
+          setMemberInviteLinks((prev) => ({ ...prev, [String(created.id)]: inviteLink }));
+          setLatestCreatedInvite({
+            memberName: fullName,
+            inviteUrl: inviteLink,
+          });
+          setMemberMsg(`Member "${fullName}" created. Login invite link ready below.`);
+        } else {
+          setMemberMsg(`Member "${fullName}" created.`);
+        }
+      }
+      closeMemberModal();
+      await loadMembers();
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
+  async function handleCreateDepartment(e) {
+    e.preventDefault();
+    setDeptMsg("");
+    try {
+      const created = await apiFetch("/api/departments", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: newDeptBranchId,
+          name: newDeptName.trim(),
+          description: newDeptDesc.trim() || null,
+        }),
+      });
+      setNewDeptName("");
+      setNewDeptDesc("");
+      setDeptModalMode(null);
+      setDeptMsg(`Created department "${created.name}".`);
+      await loadDepartmentsAndWorkspace(String(created.id));
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleAssignDeptRole(e) {
+    e.preventDefault();
+    if (!assignMemberId || !assignDeptId) return;
+    setDeptMsg("");
+    try {
+      await apiFetch(`/api/members/${assignMemberId}/departments`, {
+        method: "POST",
+        body: JSON.stringify({
+          department_id: assignDeptId,
+          role: assignDeptRole,
+          is_primary: assignPrimary,
+        }),
+      });
+      setDeptModalMode(null);
+      setDeptMsg(`Assigned ${assignDeptRole} role.`);
+      await loadDepartmentsAndWorkspace(assignDeptId);
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleCreateDepartmentProject(e) {
+    e.preventDefault();
+    if (!projectDeptId) return;
+    setDeptMsg("");
+    try {
+      await apiFetch("/api/department-finance/causes", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: projectBranchId,
+          department_id: projectDeptId,
+          title: projectTitle.trim(),
+          description: projectDesc.trim() || null,
+          target_amount: Number(projectTarget || 0),
+          currency: church?.currency || "GHS",
+        }),
+      });
+      setProjectTitle("");
+      setProjectDesc("");
+      setProjectTarget("0.00");
+      setDeptModalMode(null);
+      setDeptMsg("Department project created.");
+      await loadDepartmentsAndWorkspace(projectDeptId);
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleCreateEvent(e) {
+    e.preventDefault();
+    setAttendanceMsg("");
+    try {
+      const created = await apiFetch("/api/events", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: eventBranchId,
+          title: eventTitle.trim(),
+          event_type: eventType.trim() || "service",
+          department_id: eventDeptId || null,
+          event_date: eventDate,
+          start_time: eventStartTime.trim() || null,
+          notes: eventNotes.trim() || null,
+        }),
+      });
+      setEventTitle("");
+      setEventStartTime("");
+      setEventNotes("");
+      setEventModalOpen(false);
+      setAttendanceMsg(`Created event "${created.title}".`);
+      await loadEventsAndAttendance(String(created.id));
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
+  }
+
+  async function handleRecordManualAttendance(e) {
+    e.preventDefault();
+    if (!selectedEventId || !manualMemberId) return;
+    setAttendanceMsg("");
+    try {
+      await apiFetch(`/api/events/${selectedEventId}/attendance`, {
+        method: "POST",
+        body: JSON.stringify({
+          member_id: manualMemberId,
+          status: manualStatus,
+        }),
+      });
+      setAttendanceMsg("Manual attendance recorded.");
+      await loadEventsAndAttendance(selectedEventId);
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
+  }
+
+  async function handleScanMemberQr(e) {
+    e.preventDefault();
+    if (!selectedEventId || !memberQrPayloadInput.trim()) return;
+    setAttendanceMsg("");
+    try {
+      const res = await apiFetch("/api/attendance/scan-member", {
+        method: "POST",
+        body: JSON.stringify({
+          event_id: selectedEventId,
+          member_qr_payload: memberQrPayloadInput.trim(),
+          status: scanStatus,
+        }),
+      });
+      setMemberQrPayloadInput("");
+      setAttendanceMsg(`Checked in ${res.member_name} via QR.`);
+      await loadEventsAndAttendance(selectedEventId);
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
+  }
+
+  async function handleCreateWelfareReport(e) {
+    e.preventDefault();
+    setWelfareMsg("");
+    try {
+      await apiFetch("/api/welfare", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: welfareBranchId,
+          department_id: welfareDeptId || null,
+          member_id: welfareMemberId || null,
+          summary: welfareSummary.trim(),
+          category: welfareCategory,
+          wellbeing_status: wellbeingStatus,
+          details: welfareDetails.trim() || null,
+        }),
+      });
+      setWelfareSummary("");
+      setWelfareDetails("");
+      setWelfareModalOpen(false);
+      setWelfareMsg("Welfare report submitted.");
+      await loadWelfare();
+    } catch (err) {
+      setWelfareMsg(err.message);
+    }
+  }
+
+  async function handleCreateBranch(e) {
+    e.preventDefault();
+    setBranchSettingsMsg("");
+    try {
+      await apiFetch("/api/branches", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newBranchName.trim(),
+          address: newBranchAddress.trim() || null,
+          phone: newBranchPhone.trim() || null,
+          is_main: newBranchIsMain,
+        }),
+      });
+      setNewBranchName("");
+      setNewBranchAddress("");
+      setNewBranchPhone("");
+      setNewBranchIsMain(false);
+      setBranchSettingsMsg("Branch created.");
+      await loadBranchesAndChurch();
+    } catch (err) {
+      setBranchSettingsMsg(err.message);
+    }
+  }
+
+  async function handleSaveChurchSettings(e) {
+    e.preventDefault();
+    setBranchSettingsMsg("");
+    try {
+      await apiFetch("/api/church", {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: churchNameInput.trim(),
+          currency: churchCurrencyInput.trim().toUpperCase(),
+          timezone: churchTimezoneInput.trim(),
+          address: churchAddressInput.trim() || null,
+          phone: churchPhoneInput.trim() || null,
+        }),
+      });
+      setBranchSettingsMsg("Organization settings saved.");
+      await loadBranchesAndChurch();
+    } catch (err) {
+      setBranchSettingsMsg(err.message);
+    }
+  }
+
+  async function handleCreateCategory(e) {
+    e.preventDefault();
+    setContribMsg("");
+    try {
+      const created = await apiFetch("/api/categories", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newCategoryName.trim(),
+          description: newCategoryDesc.trim() || null,
+        }),
+      });
+      setNewCategoryName("");
+      setNewCategoryDesc("");
+      setContribModalMode(null);
+      setContribMsg(`Added category "${created.name}".`);
+      await loadContributionsData();
+      if (created?.id) setContribCategoryId(String(created.id));
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  async function handleCreateContribution(e) {
+    e.preventDefault();
+    setContribMsg("");
+    try {
+      await apiFetch("/api/contributions", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: contribBranchId,
+          category_id: contribCategoryId,
+          member_id: contribMemberId || null,
+          contributor_name: contributorName.trim() || null,
+          amount: Number(contribAmount),
+          payment_method: paymentMethod,
+          transaction_date: transactionDate,
+          reference_number: referenceNumber.trim() || null,
+          notes: contribNotes.trim() || null,
+        }),
+      });
+      setContribAmount("");
+      setReferenceNumber("");
+      setContribNotes("");
+      setContribModalMode(null);
+      setContribMsg("Contribution recorded.");
+      await loadContributionsData();
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  async function handleVoidContribution(item) {
+    const reason = window.prompt("Enter reason for voiding this contribution:");
+    if (!reason || !reason.trim()) return;
+    setContribMsg("");
+    try {
+      await apiFetch(`/api/contributions/${item.id}/void`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      setContribMsg("Contribution voided.");
+      await loadContributionsData();
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  async function handleDownloadCsv(path, filename) {
+    setReportMsg("");
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setReportMsg(err.message);
+    }
+  }
+
+  function togglePermInList(list, perm) {
+    return list.includes(perm) ? list.filter((p) => p !== perm) : [...list, perm];
+  }
+
+  async function handleCreateCustomRole(e) {
+    e.preventDefault();
+    setRoleStatusMsg("");
+    try {
+      const created = await apiFetch("/api/roles", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newRoleName,
+          description: newRoleDesc,
+          permissions: newRolePerms,
+        }),
+      });
+      setNewRoleName("");
+      setNewRoleDesc("");
+      setRoleStatusMsg(`Created custom role "${created.name}".`);
+      await loadSessionAndData();
+      setSelectedRoleId(String(created.id));
+    } catch (err) {
+      setRoleStatusMsg(err.message);
+    }
+  }
+
+  function onSelectRoleToEdit(idStr) {
+    setSelectedRoleId(idStr);
+    const r = roles.find((item) => String(item.id) === idStr);
+    if (r) {
+      setEditRolePerms(Array.isArray(r.permissions) ? r.permissions : []);
+      setEditRoleDesc(r.description || "");
+    }
+  }
+
+  async function handleSaveRolePermissions(e) {
+    e.preventDefault();
+    if (!selectedRoleId) return;
+    setRoleStatusMsg("");
+    try {
+      await apiFetch(`/api/roles/${selectedRoleId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          description: editRoleDesc,
+          permissions: editRolePerms,
+        }),
+      });
+      setRoleStatusMsg("Role permissions updated.");
+      await loadSessionAndData();
+    } catch (err) {
+      setRoleStatusMsg(err.message);
+    }
+  }
+
+  function handleFlierFileChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setFlierUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function openNewPostModal() {
+    setEditingPostId(null);
+    setPostBranchId("");
+    setPostCategory("announcement");
+    setPostTitle("");
+    setScriptureRef("");
+    setScriptureText("");
+    setFlierUrl("");
+    setPostBody("");
+    setPostModalOpen(true);
+  }
+
+  function startEditingPost(post) {
+    setEditingPostId(post.id);
+    setPostBranchId(post.branch_id || "");
+    setPostCategory(post.category || "announcement");
+    setPostTitle(post.title || "");
+    setScriptureRef(post.scripture_reference || "");
+    setScriptureText(post.scripture_text || "");
+    setFlierUrl(post.flier_url || "");
+    setPostBody(post.body || "");
+    setPostModalOpen(true);
+  }
+
+  function closePostModal() {
+    setPostModalOpen(false);
+    setEditingPostId(null);
+  }
+
+  async function handleSaveAnnouncement(e) {
+    e.preventDefault();
+    setFeedMsg("");
+    const payload = {
+      branch_id: postBranchId || null,
+      category: postCategory,
+      title: postTitle,
+      scripture_reference: scriptureRef || null,
+      scripture_text: scriptureText || null,
+      flier_url: flierUrl || null,
+      body: postBody,
+    };
+    try {
+      if (editingPostId) {
+        await apiFetch(`/api/announcements/${editingPostId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        setFeedMsg("Announcement updated.");
+      } else {
+        await apiFetch("/api/announcements", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        setFeedMsg("Announcement published.");
+      }
+      closePostModal();
+      await loadSessionAndData();
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  async function handleDeleteAnnouncement(post) {
+    if (!canEditAnnouncements) return;
+    const confirmed = window.confirm(`Delete "${post.title}"? This action cannot be undone.`);
+    if (!confirmed) return;
+    setFeedMsg("");
+    try {
+      await apiFetch(`/api/announcements/${post.id}`, { method: "DELETE" });
+      if (editingPostId === post.id) closePostModal();
+      setAnnouncements((prev) => prev.filter((p) => p.id !== post.id));
+      setFeedMsg("Announcement deleted.");
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  async function handleToggleLike(postId) {
+    try {
+      const updated = await apiFetch(`/api/announcements/${postId}/like`, { method: "POST" });
+      setAnnouncements((prev) => prev.map((p) => (p.id === postId ? updated : p)));
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  async function handleAddComment(e, postId) {
+    e.preventDefault();
+    const text = (commentDrafts[postId] || "").trim();
+    if (!text) return;
+    try {
+      const updated = await apiFetch(`/api/announcements/${postId}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ content: text }),
+      });
+      setAnnouncements((prev) => prev.map((p) => (p.id === postId ? updated : p)));
+      setCommentDrafts((prev) => ({ ...prev, [postId]: "" }));
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  const navItems = useMemo(() => {
+    const items = [
+      { key: "overview", label: "Dashboard Overview", allowed: hasPermission("dashboard.view") },
+      { key: "members", label: "Members & Directory", allowed: hasPermission("members.view") },
+      { key: "announcements", label: "Newsletter & Announcements", allowed: true },
+      { key: "departments", label: "Departments & Projects", allowed: hasPermission("departments.view") },
+      { key: "events", label: "Events & Attendance", allowed: true },
+      { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
+      { key: "contributions", label: "Contributions", allowed: hasPermission("contributions.view") },
+      {
+        key: "reports",
+        label: "Reports & Audits",
+        allowed: hasPermission("reports.view") || hasPermission("audit.view"),
+      },
+      { key: "branches", label: "Branches & Settings", allowed: canManageBranchesAndChurch },
+      { key: "roles", label: "Roles & Permissions", allowed: canManageRoles },
+    ];
+    return items.filter((item) => item.allowed);
+  }, [permissions, canManageRoles, canManageBranchesAndChurch]);
+
+  if (!token) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-emerald-50/50 p-4">
+        <div className="w-full max-w-lg bg-white rounded-xl border border-emerald-100 shadow-sm p-6 space-y-5">
+          <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
+            <h1 className="text-xl font-bold text-emerald-950">VineYard Church Portal</h1>
+            <div className="flex gap-1 bg-emerald-50 p-1 rounded-lg text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode("login");
+                  setAuthError("");
+                }}
+                className={`px-3 py-1 rounded-md ${
+                  authMode === "login" ? "bg-white text-emerald-800 shadow-sm" : "text-emerald-700"
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode("signup");
+                  setAuthError("");
+                }}
+                className={`px-3 py-1 rounded-md ${
+                  authMode === "signup" ? "bg-white text-emerald-800 shadow-sm" : "text-emerald-700"
+                }`}
+              >
+                Church Signup
+              </button>
+            </div>
+          </div>
+
+          {authError && <p className="text-sm text-rose-600">{authError}</p>}
+
+          {authMode === "login" ? (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-emerald-950">Email or Phone</label>
+                <input
+                  type="text"
+                  required
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-emerald-950">Password</label>
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full bg-emerald-600 text-white rounded-lg py-2 text-sm font-medium hover:bg-emerald-700"
+              >
+                Sign In
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleChurchSignup} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">Church Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={signupForm.church_name}
+                    onChange={(e) => setSignupForm((p) => ({ ...p, church_name: e.target.value }))}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">Currency</label>
+                  <input
+                    type="text"
+                    value={signupForm.currency}
+                    onChange={(e) => setSignupForm((p) => ({ ...p, currency: e.target.value }))}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">Main Branch Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={signupForm.main_branch_name}
+                    onChange={(e) => setSignupForm((p) => ({ ...p, main_branch_name: e.target.value }))}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">Admin Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={signupForm.admin_full_name}
+                    onChange={(e) => setSignupForm((p) => ({ ...p, admin_full_name: e.target.value }))}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">Admin Email</label>
+                  <input
+                    type="email"
+                    value={signupForm.admin_email}
+                    onChange={(e) => setSignupForm((p) => ({ ...p, admin_email: e.target.value }))}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">Admin Phone</label>
+                  <input
+                    type="text"
+                    value={signupForm.admin_phone}
+                    onChange={(e) => setSignupForm((p) => ({ ...p, admin_phone: e.target.value }))}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-950">Password</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={signupForm.password}
+                  onChange={(e) => setSignupForm((p) => ({ ...p, password: e.target.value }))}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full bg-emerald-600 text-white rounded-lg py-2 text-sm font-medium hover:bg-emerald-700"
+              >
+                Register Church & Admin
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-emerald-50/30 text-emerald-950">
+      {/* Top Bar */}
+      <header className="bg-white border-b border-emerald-100 px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen((v) => !v)}
+            className="px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-800 text-sm font-medium hover:bg-emerald-50"
+          >
+            Menu
+          </button>
+          <span className="font-semibold text-base text-emerald-950">
+            {church?.name || "VineYard Church Management"}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-emerald-800">
+            {me?.full_name || "User"} ({roleName || "role"})
+          </span>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+          >
+            Sign Out
+          </button>
+        </div>
+      </header>
+
+      <div className="flex">
+        {/* Side Drawer */}
+        {drawerOpen && (
+          <aside className="w-64 bg-white border-r border-emerald-100 min-h-[calc(100vh-57px)] p-3 space-y-1">
+            {navItems.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.key);
+                  setDrawerOpen(false);
+                }}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium ${
+                  activeTab === item.key
+                    ? "bg-emerald-50 text-emerald-800 font-semibold"
+                    : "text-emerald-950 hover:bg-emerald-50/60"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </aside>
+        )}
+
+        {/* Main Content */}
+        <main className="flex-1 max-w-5xl mx-auto p-6 space-y-6">
+          {activeTab === "overview" && (
+            <section className="space-y-6">
+              <div>
+                <h2 className="text-xl font-bold text-emerald-950">Dashboard Overview</h2>
+                <p className="text-sm text-emerald-800/80">
+                  Live church directory, department, and contribution totals.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="bg-white rounded-xl border border-emerald-100 p-4">
+                  <span className="text-xs text-emerald-700 block">Posted Contributions</span>
+                  <span className="text-xl font-bold text-emerald-950">
+                    {summary?.currency || church?.currency || "GHS"} {summary?.posted_total ?? "0.00"}
+                  </span>
+                </div>
+                <div className="bg-white rounded-xl border border-emerald-100 p-4">
+                  <span className="text-xs text-emerald-700 block">Members</span>
+                  <span className="text-xl font-bold text-emerald-950">{members.length}</span>
+                </div>
+                <div className="bg-white rounded-xl border border-emerald-100 p-4">
+                  <span className="text-xs text-emerald-700 block">Departments</span>
+                  <span className="text-xl font-bold text-emerald-950">{departments.length}</span>
+                </div>
+                <div className="bg-white rounded-xl border border-emerald-100 p-4">
+                  <span className="text-xs text-emerald-700 block">Announcements</span>
+                  <span className="text-xl font-bold text-emerald-950">{announcements.length}</span>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                <h3 className="font-semibold text-base text-emerald-950">Recent Contributions</h3>
+                {recentContributions.length === 0 ? (
+                  <p className="text-sm text-emerald-800/70">No recent contributions to display.</p>
+                ) : (
+                  <div className="divide-y divide-emerald-50 text-sm">
+                    {recentContributions.map((c) => (
+                      <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-medium text-emerald-950">
+                            {c.contributor_name || c.member_name || "Contributor"}
+                          </span>
+                          <span className="text-xs text-emerald-700 ml-2">
+                            {c.transaction_date} • {c.payment_method}
+                          </span>
+                        </div>
+                        <div className="font-semibold text-emerald-900">
+                          {c.amount} ({c.status})
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {activeTab === "departments" && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-emerald-950">Departments & Projects</h2>
+                  <p className="text-sm text-emerald-800/80">
+                    View existing departments, inspect department workspaces, assign roles, and track departmental projects.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {canWriteDepartments && (
+                    <button
+                      type="button"
+                      onClick={() => setDeptModalMode("create")}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    >
+                      Create Department
+                    </button>
+                  )}
+                  {canAssignDeptRoles && (
+                    <button
+                      type="button"
+                      onClick={() => setDeptModalMode("assign")}
+                      className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                    >
+                      Assign Role
+                    </button>
+                  )}
+                  {canWriteDepartments && (
+                    <button
+                      type="button"
+                      onClick={() => setDeptModalMode("project")}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                    >
+                      New Project / Cause
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {deptMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {deptMsg}
+                </div>
+              )}
+
+              {/* Existing Departments List */}
+              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                    <tr>
+                      <th className="py-3 px-4">Department</th>
+                      <th className="py-3 px-4">Branch</th>
+                      <th className="py-3 px-4">Description</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-50">
+                    {departments.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-6 px-4 text-center text-emerald-800/70">
+                          No departments created yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      departments.map((d) => (
+                        <tr key={d.id} className="hover:bg-emerald-50/40">
+                          <td className="py-3 px-4 font-medium">{d.name}</td>
+                          <td className="py-3 px-4">{branchNameById[String(d.branch_id)] || "—"}</td>
+                          <td className="py-3 px-4">{d.description || "—"}</td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenViewDepartment(d)}
+                              className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                            >
+                              View Department
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Department Projects / Causes List */}
+              <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                <h3 className="font-semibold text-base text-emerald-950">Department Projects & Causes</h3>
+                {deptCauses.length === 0 ? (
+                  <p className="text-sm text-emerald-800/70">No department projects or causes yet.</p>
+                ) : (
+                  <div className="divide-y divide-emerald-50 text-sm">
+                    {deptCauses.map((c) => (
+                      <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-medium text-emerald-950">{c.title}</span>
+                          <span className="text-xs text-emerald-700 ml-2">
+                            {c.department_name || branchNameById[String(c.department_id)] || "Department"}
+                          </span>
+                          {c.description && (
+                            <p className="text-xs text-emerald-800/75 mt-0.5">{c.description}</p>
+                          )}
+                        </div>
+                        <div className="text-right text-xs">
+                          <span className="font-semibold text-emerald-900">
+                            {c.currency || church?.currency || "GHS"} {c.collected_amount ?? "0.00"} /{" "}
+                            {c.target_amount ?? "0.00"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Create Department Modal */}
+              {deptModalMode === "create" && canWriteDepartments && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleCreateDepartment}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">Create Department</h3>
+                      <button
+                        type="button"
+                        onClick={() => setDeptModalMode(null)}
+                        className="text-xs text-emerald-700 underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                      <select
+                        required
+                        value={newDeptBranchId}
+                        onChange={(e) => setNewDeptBranchId(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      >
+                        {branches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Department Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={newDeptName}
+                        onChange={(e) => setNewDeptName(e.target.value)}
+                        placeholder="e.g., Choir, Ushering, Media"
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Description</label>
+                      <input
+                        type="text"
+                        value={newDeptDesc}
+                        onChange={(e) => setNewDeptDesc(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDeptModalMode(null)}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        Create Department
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* Assign Department Role Modal */}
+              {deptModalMode === "assign" && canAssignDeptRoles && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleAssignDeptRole}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">Assign Department Role</h3>
+                      <button
+                        type="button"
+                        onClick={() => setDeptModalMode(null)}
+                        className="text-xs text-emerald-700 underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Member</label>
+                      <select
+                        value={assignMemberId}
+                        onChange={(e) => setAssignMemberId(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      >
+                        {members.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.first_name} {m.last_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Department</label>
+                        <select
+                          value={assignDeptId}
+                          onChange={(e) => setAssignDeptId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          {departments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Role</label>
+                        <select
+                          value={assignDeptRole}
+                          onChange={(e) => setAssignDeptRole(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="hod">HOD</option>
+                          <option value="assistant_hod">Assistant HOD</option>
+                          <option value="coordinator">Coordinator</option>
+                          <option value="member">Member</option>
+                        </select>
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs text-emerald-900">
+                      <input
+                        type="checkbox"
+                        checked={assignPrimary}
+                        onChange={(e) => setAssignPrimary(e.target.checked)}
+                      />
+                      <span>Set as primary department</span>
+                    </label>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDeptModalMode(null)}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                      >
+                        Save Assignment
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* Create Department Project / Cause Modal */}
+              {deptModalMode === "project" && canWriteDepartments && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleCreateDepartmentProject}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">Create Department Project</h3>
+                      <button
+                        type="button"
+                        onClick={() => setDeptModalMode(null)}
+                        className="text-xs text-emerald-700 underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                        <select
+                          required
+                          value={projectBranchId}
+                          onChange={(e) => setProjectBranchId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          {branches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Department</label>
+                        <select
+                          required
+                          value={projectDeptId}
+                          onChange={(e) => setProjectDeptId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          {departments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Project Title</label>
+                      <input
+                        type="text"
+                        required
+                        value={projectTitle}
+                        onChange={(e) => setProjectTitle(e.target.value)}
+                        placeholder="e.g., Sound System Upgrade"
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Target Amount</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={projectTarget}
+                        onChange={(e) => setProjectTarget(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Description</label>
+                      <textarea
+                        rows={2}
+                        value={projectDesc}
+                        onChange={(e) => setProjectDesc(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDeptModalMode(null)}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        Save Project
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* View Department Modal */}
+              {deptModalMode === "view" && viewedDeptDetail && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-lg font-bold text-emerald-950">
+                          {viewedDeptDetail.department?.name}
+                        </h3>
+                        <p className="text-xs text-emerald-700">
+                          {viewedDeptDetail.department?.description || "Department overview"}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeptModalMode(null);
+                          setViewedDeptDetail(null);
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Close
+                      </button>
+                    </div>
+
+                    <div className="border-t border-emerald-100 pt-3 space-y-2 text-sm">
+                      <h4 className="font-semibold text-xs uppercase text-emerald-800">
+                        Assigned Members ({viewedDeptDetail.workspace?.members?.length || 0})
+                      </h4>
+                      {(viewedDeptDetail.workspace?.members || []).length === 0 ? (
+                        <p className="text-xs text-emerald-800/70">No members assigned yet.</p>
+                      ) : (
+                        <ul className="divide-y divide-emerald-50">
+                          {(viewedDeptDetail.workspace?.members || []).map((dm) => (
+                            <li key={dm.member_id} className="py-1.5 flex items-center justify-between text-xs">
+                              <span className="font-medium">{dm.full_name}</span>
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                                {dm.role}
+                                {dm.is_primary ? " • Primary" : ""}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="border-t border-emerald-100 pt-3 space-y-2 text-sm">
+                      <h4 className="font-semibold text-xs uppercase text-emerald-800">
+                        Projects / Causes
+                      </h4>
+                      {deptCauses.filter(
+                        (c) => String(c.department_id) === String(viewedDeptDetail.department?.id)
+                      ).length === 0 ? (
+                        <p className="text-xs text-emerald-800/70">No projects for this department.</p>
+                      ) : (
+                        <ul className="divide-y divide-emerald-50">
+                          {deptCauses
+                            .filter(
+                              (c) => String(c.department_id) === String(viewedDeptDetail.department?.id)
+                            )
+                            .map((c) => (
+                              <li key={c.id} className="py-1.5 flex items-center justify-between text-xs">
+                                <span className="font-medium">{c.title}</span>
+                                <span>
+                                  {c.collected_amount ?? "0.00"} / {c.target_amount ?? "0.00"}
+                                </span>
+                              </li>
+                            ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "events" && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-emerald-950">Events & Attendance</h2>
+                  <p className="text-sm text-emerald-800/80">
+                    View scheduled events, scan member QR codes, record manual check-ins, and create events in a modal.
+                  </p>
+                </div>
+                {canWriteEvents && (
+                  <button
+                    type="button"
+                    onClick={() => setEventModalOpen(true)}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                  >
+                    Create Event
+                  </button>
+                )}
+              </div>
+
+              {attendanceMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {attendanceMsg}
+                </div>
+              )}
+
+              {/* Existing Events List */}
+              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                    <tr>
+                      <th className="py-3 px-4">Event</th>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Type</th>
+                      <th className="py-3 px-4">Branch</th>
+                      <th className="py-3 px-4 text-right">Attendance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-50">
+                    {events.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 px-4 text-center text-emerald-800/70">
+                          No events scheduled yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      events.map((ev) => (
+                        <tr
+                          key={ev.id}
+                          onClick={() => loadEventsAndAttendance(String(ev.id))}
+                          className={`cursor-pointer hover:bg-emerald-50/40 ${
+                            String(selectedEventId) === String(ev.id) ? "bg-emerald-50/60" : ""
+                          }`}
+                        >
+                          <td className="py-3 px-4 font-medium">{ev.title}</td>
+                          <td className="py-3 px-4">{ev.event_date}</td>
+                          <td className="py-3 px-4">{ev.event_type}</td>
+                          <td className="py-3 px-4">{branchNameById[String(ev.branch_id)] || "—"}</td>
+                          <td className="py-3 px-4 text-right font-semibold">
+                            {ev.attendance_count ?? 0}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Selected Event Check-In & Attendance Records */}
+              {selectedEventId && (
+                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-base text-emerald-950">Event Check-In & Attendance</h3>
+                    <select
+                      value={selectedEventId}
+                      onChange={(e) => loadEventsAndAttendance(e.target.value)}
+                      className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
+                    >
+                      {events.map((ev) => (
+                        <option key={ev.id} value={ev.id}>
+                          {ev.title} ({ev.event_date})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-emerald-100">
+                    <form onSubmit={handleScanMemberQr} className="space-y-2">
+                      <label className="block text-xs font-medium text-emerald-900">
+                        Scan / Paste Member QR Code (VY-MEM:...)
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={memberQrPayloadInput}
+                          onChange={(e) => setMemberQrPayloadInput(e.target.value)}
+                          placeholder="VY-MEM:<member_id>:<token>"
+                          className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                        />
+                        <select
+                          value={scanStatus}
+                          onChange={(e) => setScanStatus(e.target.value)}
+                          className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
+                        >
+                          <option value="present">Present</option>
+                          <option value="late">Late</option>
+                          <option value="excused">Excused</option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                        >
+                          Check In QR
+                        </button>
+                      </div>
+                    </form>
+
+                    <form onSubmit={handleRecordManualAttendance} className="space-y-2">
+                      <label className="block text-xs font-medium text-emerald-900">
+                        Manual Attendance Check-In
+                      </label>
+                      <div className="flex gap-2">
+                        <select
+                          value={manualMemberId}
+                          onChange={(e) => setManualMemberId(e.target.value)}
+                          className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
+                        >
+                          {members.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.first_name} {m.last_name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={manualStatus}
+                          onChange={(e) => setManualStatus(e.target.value)}
+                          className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
+                        >
+                          <option value="present">Present</option>
+                          <option value="late">Late</option>
+                          <option value="excused">Excused</option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                        >
+                          Record
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <div className="divide-y divide-emerald-50 border-t border-emerald-100 pt-2 text-sm">
+                    {eventAttendance.length === 0 ? (
+                      <p className="py-3 text-emerald-800/70">No attendance records for this event yet.</p>
+                    ) : (
+                      eventAttendance.map((rec) => (
+                        <div key={rec.id} className="py-2 flex items-center justify-between">
+                          <div>
+                            <span className="font-medium">{rec.member_name}</span>
+                            <span className="text-xs text-emerald-700 ml-2">
+                              {rec.check_in_method} • {rec.status}
+                            </span>
+                          </div>
+                          <span className="text-xs text-emerald-700">{rec.checked_in_at}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Create Event Modal */}
+              {eventModalOpen && canWriteEvents && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleCreateEvent}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">Create Event / Service</h3>
+                      <button
+                        type="button"
+                        onClick={() => setEventModalOpen(false)}
+                        className="text-xs text-emerald-700 underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                        <select
+                          required
+                          value={eventBranchId}
+                          onChange={(e) => setEventBranchId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          {branches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Title</label>
+                        <input
+                          type="text"
+                          required
+                          value={eventTitle}
+                          onChange={(e) => setEventTitle(e.target.value)}
+                          placeholder="e.g., Sunday First Service"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Date</label>
+                        <input
+                          type="date"
+                          required
+                          value={eventDate}
+                          onChange={(e) => setEventDate(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Event Type</label>
+                        <input
+                          type="text"
+                          value={eventType}
+                          onChange={(e) => setEventType(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Department (Optional)</label>
+                        <select
+                          value={eventDeptId}
+                          onChange={(e) => setEventDeptId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="">All Church / General</option>
+                          {departments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Start Time</label>
+                        <input
+                          type="text"
+                          value={eventStartTime}
+                          onChange={(e) => setEventStartTime(e.target.value)}
+                          placeholder="e.g., 08:00 AM"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEventModalOpen(false)}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        Create Event
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "welfare" && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-emerald-950">Welfare & Care</h2>
+                  <p className="text-sm text-emerald-800/80">
+                    View existing welfare reports and submit new care cases in a modal.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWelfareModalOpen(true)}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                >
+                  New Welfare Report
+                </button>
+              </div>
+
+              {welfareMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {welfareMsg}
+                </div>
+              )}
+
+              {/* Existing Welfare Reports List */}
+              <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                {welfareReports.length === 0 ? (
+                  <p className="text-sm text-emerald-800/70">No welfare reports recorded yet.</p>
+                ) : (
+                  <div className="divide-y divide-emerald-50 text-sm">
+                    {welfareReports.map((w) => (
+                      <div key={w.id} className="py-3 flex items-start justify-between gap-3">
+                        <div>
+                          <div className="font-medium">{w.summary}</div>
+                          {w.details && <p className="text-xs text-emerald-800/75 mt-0.5">{w.details}</p>}
+                        </div>
+                        <span className="text-xs font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                          {w.wellbeing_status || w.status || "open"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* New Welfare Report Modal */}
+              {welfareModalOpen && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleCreateWelfareReport}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">Submit Welfare Report</h3>
+                      <button
+                        type="button"
+                        onClick={() => setWelfareModalOpen(false)}
+                        className="text-xs text-emerald-700 underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                        <select
+                          required
+                          value={welfareBranchId}
+                          onChange={(e) => setWelfareBranchId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          {branches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Member (Optional)</label>
+                        <select
+                          value={welfareMemberId}
+                          onChange={(e) => setWelfareMemberId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="">General / Unlinked</option>
+                          {members.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.first_name} {m.last_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Wellbeing Status</label>
+                        <select
+                          value={wellbeingStatus}
+                          onChange={(e) => setWellbeingStatus(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="needs_support">Needs Support</option>
+                          <option value="hospitalized">Hospitalized</option>
+                          <option value="bereavement">Bereavement</option>
+                          <option value="stable">Stable</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Summary</label>
+                      <input
+                        type="text"
+                        required
+                        value={welfareSummary}
+                        onChange={(e) => setWelfareSummary(e.target.value)}
+                        placeholder="Brief summary of welfare need or update"
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Details (Optional)</label>
+                      <textarea
+                        rows={2}
+                        value={welfareDetails}
+                        onChange={(e) => setWelfareDetails(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setWelfareModalOpen(false)}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        Save Welfare Report
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "branches" && canManageBranchesAndChurch && (
+            <section className="space-y-6">
+              <div>
+                <h2 className="text-xl font-bold text-emerald-950">Branches & Organization Settings</h2>
+                <p className="text-sm text-emerald-800/80">
+                  Manage church branches and configure organization profile, currency, and timezone.
+                </p>
+              </div>
+
+              {branchSettingsMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {branchSettingsMsg}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <form onSubmit={handleSaveChurchSettings} className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                  <h3 className="font-semibold text-base text-emerald-950">Organization Settings</h3>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Church Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={churchNameInput}
+                      onChange={(e) => setChurchNameInput(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Currency</label>
+                      <input
+                        type="text"
+                        required
+                        value={churchCurrencyInput}
+                        onChange={(e) => setChurchCurrencyInput(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Timezone</label>
+                      <input
+                        type="text"
+                        value={churchTimezoneInput}
+                        onChange={(e) => setChurchTimezoneInput(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Address</label>
+                    <input
+                      type="text"
+                      value={churchAddressInput}
+                      onChange={(e) => setChurchAddressInput(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                    <input
+                      type="text"
+                      value={churchPhoneInput}
+                      onChange={(e) => setChurchPhoneInput(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
+                  >
+                    Save Organization Settings
+                  </button>
+                </form>
+
+                <form onSubmit={handleCreateBranch} className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                  <h3 className="font-semibold text-base text-emerald-950">Create Branch</h3>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Branch Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={newBranchName}
+                      onChange={(e) => setNewBranchName(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Address</label>
+                    <input
+                      type="text"
+                      value={newBranchAddress}
+                      onChange={(e) => setNewBranchAddress(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                    <input
+                      type="text"
+                      value={newBranchPhone}
+                      onChange={(e) => setNewBranchPhone(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-emerald-900">
+                    <input
+                      type="checkbox"
+                      checked={newBranchIsMain}
+                      onChange={(e) => setNewBranchIsMain(e.target.checked)}
+                    />
+                    <span>Set as main branch</span>
+                  </label>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                  >
+                    Create Branch
+                  </button>
+                </form>
+              </div>
+
+              <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-2">
+                <h3 className="font-semibold text-base text-emerald-950">Branches</h3>
+                <div className="divide-y divide-emerald-50 text-sm">
+                  {branches.map((b) => (
+                    <div key={b.id} className="py-2.5 flex items-center justify-between">
+                      <div>
+                        <span className="font-medium">{b.name}</span>
+                        {b.is_main && (
+                          <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                            Main Branch
+                          </span>
+                        )}
+                        {b.address && <span className="block text-xs text-emerald-700">{b.address}</span>}
+                      </div>
+                      <span className="text-xs text-emerald-800">{b.status}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {activeTab === "contributions" && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-emerald-950">Contributions & Categories</h2>
+                  <p className="text-sm text-emerald-800/80">
+                    View contributions, manage giving categories, and record entries or categories in a modal.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {canManageCategories && (
+                    <button
+                      type="button"
+                      onClick={() => setContribModalMode("category")}
+                      className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                    >
+                      Add Category
+                    </button>
+                  )}
+                  {canWriteContributions && (
+                    <button
+                      type="button"
+                      onClick={() => setContribModalMode("record")}
+                      className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    >
+                      Record Contribution
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {contribMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {contribMsg}
+                </div>
+              )}
+
+              {/* Categories Pills */}
+              {categories.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {categories.map((cat) => (
+                    <span
+                      key={cat.id}
+                      className="text-xs font-medium px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-900"
+                    >
+                      {cat.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Contributions List */}
+              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                    <tr>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Contributor</th>
+                      <th className="py-3 px-4">Category</th>
+                      <th className="py-3 px-4">Method</th>
+                      <th className="py-3 px-4">Amount</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-50">
+                    {contributions.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-6 px-4 text-center text-emerald-800/70">
+                          No contributions recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      contributions.map((c) => (
+                        <tr key={c.id} className="hover:bg-emerald-50/40">
+                          <td className="py-3 px-4">{c.transaction_date}</td>
+                          <td className="py-3 px-4">{c.contributor_name || c.member_name || "—"}</td>
+                          <td className="py-3 px-4">
+                            {c.category_name || categoryNameById[String(c.category_id)] || "—"}
+                          </td>
+                          <td className="py-3 px-4">{c.payment_method}</td>
+                          <td className="py-3 px-4 font-medium">{c.amount}</td>
+                          <td className="py-3 px-4">{c.status}</td>
+                          <td className="py-3 px-4 text-right space-x-2">
+                            {hasPermission("receipts.view") && (
+                              <a
+                                href={`${API_BASE}/api/contributions/${c.id}/receipt`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium inline-block hover:bg-emerald-50"
+                              >
+                                Receipt
+                              </a>
+                            )}
+                            {canVoidContributions && c.status !== "voided" && (
+                              <button
+                                type="button"
+                                onClick={() => handleVoidContribution(c)}
+                                className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 text-xs font-medium hover:bg-rose-100"
+                              >
+                                Void
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Record Contribution Modal */}
+              {contribModalMode === "record" && canWriteContributions && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleCreateContribution}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">Record Contribution</h3>
+                      <button
+                        type="button"
+                        onClick={() => setContribModalMode(null)}
+                        className="text-xs text-emerald-700 underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                        <select
+                          required
+                          value={contribBranchId}
+                          onChange={(e) => setContribBranchId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          {branches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Category</label>
+                        <select
+                          required
+                          value={contribCategoryId}
+                          onChange={(e) => setContribCategoryId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Member (Optional)</label>
+                        <select
+                          value={contribMemberId}
+                          onChange={(e) => setContribMemberId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="">Visitor / Walk-In</option>
+                          {members.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.first_name} {m.last_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Contributor Name</label>
+                        <input
+                          type="text"
+                          value={contributorName}
+                          onChange={(e) => setContributorName(e.target.value)}
+                          placeholder="Optional if member selected"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Amount</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          required
+                          value={contribAmount}
+                          onChange={(e) => setContribAmount(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Payment Method</label>
+                        <select
+                          value={paymentMethod}
+                          onChange={(e) => setPaymentMethod(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="cash">Cash</option>
+                          <option value="mobile_money">Mobile Money</option>
+                          <option value="bank_transfer">Bank Transfer</option>
+                          <option value="card">Card</option>
+                          <option value="cheque">Cheque</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Date</label>
+                        <input
+                          type="date"
+                          required
+                          value={transactionDate}
+                          onChange={(e) => setTransactionDate(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Reference Number</label>
+                        <input
+                          type="text"
+                          value={referenceNumber}
+                          onChange={(e) => setReferenceNumber(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Notes</label>
+                        <input
+                          type="text"
+                          value={contribNotes}
+                          onChange={(e) => setContribNotes(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setContribModalMode(null)}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        Save Contribution
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* Add Category Modal */}
+              {contribModalMode === "category" && canManageCategories && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleCreateCategory}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">Add Contribution Category</h3>
+                      <button
+                        type="button"
+                        onClick={() => setContribModalMode(null)}
+                        className="text-xs text-emerald-700 underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Category Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={newCategoryName}
+                        onChange={(e) => setNewCategoryName(e.target.value)}
+                        placeholder="e.g., Welfare Fund, Youth Ministry"
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Description (Optional)</label>
+                      <input
+                        type="text"
+                        value={newCategoryDesc}
+                        onChange={(e) => setNewCategoryDesc(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setContribModalMode(null)}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        Add Category
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "reports" && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-emerald-950">Reports & Audits</h2>
+                  <p className="text-sm text-emerald-800/80">
+                    Run contribution reports, download CSV exports, and inspect audit logs.
+                  </p>
+                </div>
+                {hasPermission("exports.download") && (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDownloadCsv("/api/exports/contributions.csv", "contributions.csv")
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium hover:bg-emerald-50"
+                    >
+                      Export Contributions CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadCsv("/api/exports/audit-logs.csv", "audit-logs.csv")}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium hover:bg-emerald-50"
+                    >
+                      Export Audit Logs CSV
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {reportMsg && (
+                <div className="p-3 rounded-lg bg-rose-50 text-rose-700 text-sm">{reportMsg}</div>
+              )}
+
+              {hasPermission("reports.view") && (
+                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-base text-emerald-950">Contribution Report</h3>
+                    <select
+                      value={reportType}
+                      onChange={(e) => setReportType(e.target.value)}
+                      className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
+                    >
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly (Sun–Sat)</option>
+                      <option value="monthly">Monthly</option>
+                      <option value="yearly">Yearly</option>
+                      <option value="categories">By Category</option>
+                      <option value="departments">By Department</option>
+                      <option value="voided">Voided Entries</option>
+                    </select>
+                  </div>
+                  <pre className="bg-emerald-50/40 border border-emerald-100 rounded-lg p-3 text-xs overflow-x-auto">
+                    {JSON.stringify(reportResult, null, 2)}
+                  </pre>
+                </div>
+              )}
+
+              {hasPermission("audit.view") && (
+                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-base text-emerald-950">Audit Logs</h3>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={auditFilter}
+                        onChange={(e) => setAuditFilter(e.target.value)}
+                        placeholder="Filter by action (e.g., member.updated)"
+                        className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={loadReportsAndAudits}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-emerald-50 text-xs">
+                    {auditLogs.length === 0 ? (
+                      <p className="py-4 text-emerald-800/70">No audit log entries found.</p>
+                    ) : (
+                      auditLogs.map((log) => (
+                        <div key={log.id} className="py-2.5 flex items-center justify-between gap-3">
+                          <div>
+                            <span className="font-semibold text-emerald-950">{log.action}</span>
+                            <span className="text-emerald-700 ml-2">
+                              {log.table_name || "system"} • {log.created_at}
+                            </span>
+                          </div>
+                          <span className="text-emerald-800/80 truncate max-w-md">
+                            {log.new_value ? JSON.stringify(log.new_value) : ""}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "members" && (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-emerald-950">Members & Directory</h2>
+                  <p className="text-sm text-emerald-800/80">
+                    Browse the directory list, view member details, QR codes, invite links, or add/edit records in a modal.
+                  </p>
+                </div>
+                {canWriteMembers && (
+                  <button
+                    type="button"
+                    onClick={handleOpenCreateMember}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                  >
+                    Create Member
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Search name, phone, email..."
+                  className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                />
+                <select
+                  value={memberBranchFilter}
+                  onChange={(e) => setMemberBranchFilter(e.target.value)}
+                  className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                >
+                  <option value="">All Branches</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={memberStatusFilter}
+                  onChange={(e) => setMemberStatusFilter(e.target.value)}
+                  className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={loadMembers}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
+                >
+                  Search
+                </button>
+              </div>
+
+              {memberMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {memberMsg}
+                </div>
+              )}
+
+              {latestCreatedInvite && (
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div>
+                    <span className="font-semibold text-emerald-950">
+                      Member Login Link ({latestCreatedInvite.memberName}):{" "}
+                    </span>
+                    <a
+                      href={latestCreatedInvite.inviteUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline text-emerald-800 break-all"
+                    >
+                      {latestCreatedInvite.inviteUrl}
+                    </a>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLatestCreatedInvite(null)}
+                    className="text-xs text-emerald-800 underline"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                    <tr>
+                      <th className="py-3 px-4">Name</th>
+                      <th className="py-3 px-4">Phone</th>
+                      <th className="py-3 px-4">Email</th>
+                      <th className="py-3 px-4">Address</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-50">
+                    {members.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 px-4 text-center text-emerald-800/70">
+                          No members found.
+                        </td>
+                      </tr>
+                    ) : (
+                      members.map((m) => {
+                        const reason = m.inactive_reason || inactiveReasons[String(m.id)] || "";
+                        const inviteLink = m.invite_url || memberInviteLinks[String(m.id)] || "";
+                        return (
+                          <tr key={m.id} className="hover:bg-emerald-50/40">
+                            <td className="py-3 px-4 font-medium">
+                              <div>
+                                {m.first_name} {m.last_name}
+                              </div>
+                              {inviteLink && (
+                                <a
+                                  href={inviteLink}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-xs text-emerald-700 underline"
+                                >
+                                  Member Login Link
+                                </a>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">{m.phone}</td>
+                            <td className="py-3 px-4">{m.email || "—"}</td>
+                            <td className="py-3 px-4">{m.address || "—"}</td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-block text-xs font-medium px-2 py-0.5 rounded ${
+                                  m.membership_status === "inactive"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-emerald-100 text-emerald-800"
+                                }`}
+                              >
+                                {m.membership_status}
+                              </span>
+                              {m.membership_status === "inactive" && reason && (
+                                <span className="block text-xs text-emerald-800/75 mt-0.5">
+                                  Reason: {reason}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleViewMemberDetails(m)}
+                                className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                              >
+                                View
+                              </button>
+                              {canWriteMembers && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditMember(m)}
+                                    className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium hover:bg-emerald-100"
+                                  >
+                                    Edit
+                                  </button>
+                                  {m.membership_status !== "inactive" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openMarkInactiveModal(m)}
+                                      className="px-2.5 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium hover:bg-amber-100"
+                                    >
+                                      Mark Inactive
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {viewedMember && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-lg font-bold text-emerald-950">
+                          {viewedMember.first_name} {viewedMember.last_name}
+                        </h3>
+                        <p className="text-xs text-emerald-700">Member Details & Vital Information</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {canWriteMembers && viewedMember.membership_status !== "inactive" && (
+                          <button
+                            type="button"
+                            onClick={() => openMarkInactiveModal(viewedMember)}
+                            className="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900 text-xs font-medium hover:bg-amber-200"
+                          >
+                            Mark Inactive
+                          </button>
+                        )}
+                        {canWriteMembers && (
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditMember(viewedMember)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                          >
+                            Edit Member
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setViewedMember(null)}
+                          className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-sm pt-3 border-t border-emerald-100">
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Branch</span>
+                        <span className="font-medium">
+                          {branchNameById[String(viewedMember.branch_id)] || viewedMember.branch_id || "—"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Phone</span>
+                        <span className="font-medium">{viewedMember.phone || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Email</span>
+                        <span className="font-medium">{viewedMember.email || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Gender</span>
+                        <span className="font-medium">{viewedMember.gender || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Date of Birth</span>
+                        <span className="font-medium">{viewedMember.date_of_birth || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Membership Status</span>
+                        <span className="font-medium">{viewedMember.membership_status || "active"}</span>
+                      </div>
+                      {(viewedMember.inactive_reason || inactiveReasons[String(viewedMember.id)]) && (
+                        <div className="sm:col-span-2 md:col-span-3">
+                          <span className="text-xs text-emerald-700 block">Inactive Reason</span>
+                          <span className="font-medium text-amber-800">
+                            {viewedMember.inactive_reason || inactiveReasons[String(viewedMember.id)]}
+                          </span>
+                        </div>
+                      )}
+                      <div className="sm:col-span-2 md:col-span-3">
+                        <span className="text-xs text-emerald-700 block">Address</span>
+                        <span className="font-medium">{viewedMember.address || "—"}</span>
+                      </div>
+                      <div className="sm:col-span-2 md:col-span-3">
+                        <span className="text-xs text-emerald-700 block">Departments</span>
+                        <span className="font-medium">
+                          {viewedMemberDepts.length > 0
+                            ? viewedMemberDepts
+                                .map(
+                                  (d) =>
+                                    `${d.department_name}${d.role ? ` (${d.role})` : ""}${
+                                      d.is_primary ? " • Primary" : ""
+                                    }`
+                                )
+                                .join(", ")
+                            : "No departments assigned"}
+                        </span>
+                      </div>
+                      <div className="sm:col-span-2 md:col-span-3">
+                        <span className="text-xs text-emerald-700 block">Member QR Pass Payload</span>
+                        <code className="text-xs bg-emerald-50 text-emerald-950 px-2 py-1 rounded inline-block mt-0.5">
+                          {viewedMember.qr_payload ||
+                            (viewedMember.qr_token
+                              ? `VY-MEM:${viewedMember.id}:${viewedMember.qr_token}`
+                              : "—")}
+                        </code>
+                      </div>
+                      {(viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]) && (
+                        <div className="sm:col-span-2 md:col-span-3">
+                          <span className="text-xs text-emerald-700 block">Member Login Link</span>
+                          <a
+                            href={viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-emerald-700 underline break-all"
+                          >
+                            {viewedMember.invite_url || memberInviteLinks[String(viewedMember.id)]}
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {inactiveTargetMember && canWriteMembers && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleConfirmMarkInactive}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+                  >
+                    <div>
+                      <h3 className="text-base font-bold text-emerald-950">Mark Member as Inactive</h3>
+                      <p className="text-xs text-emerald-800 mt-1">
+                        Member:{" "}
+                        <span className="font-semibold">
+                          {inactiveTargetMember.first_name} {inactiveTargetMember.last_name}
+                        </span>
+                      </p>
+                    </div>
+
+                    {inactiveError && <p className="text-xs text-rose-600">{inactiveError}</p>}
+
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-900">
+                        Reason for Marking Inactive (Required)
+                      </label>
+                      <textarea
+                        rows={3}
+                        required
+                        value={inactiveReasonInput}
+                        onChange={(e) => setInactiveReasonInput(e.target.value)}
+                        placeholder="e.g., Relocated to another city, requested transfer, or extended absence..."
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInactiveTargetMember(null);
+                          setInactiveReasonInput("");
+                          setInactiveError("");
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium hover:bg-amber-700"
+                      >
+                        Confirm Inactive
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {memberModalMode && canWriteMembers && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleSaveMember}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">
+                        {memberModalMode === "edit" ? "Edit Member Information" : "Create New Member"}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={closeMemberModal}
+                        className="px-3 py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">First Name</label>
+                        <input
+                          type="text"
+                          required
+                          value={memberForm.first_name}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, first_name: e.target.value }))}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Last Name</label>
+                        <input
+                          type="text"
+                          required
+                          value={memberForm.last_name}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, last_name: e.target.value }))}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                        <select
+                          required
+                          value={memberForm.branch_id}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, branch_id: e.target.value }))}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          {branches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                        <input
+                          type="text"
+                          required
+                          value={memberForm.phone}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, phone: e.target.value }))}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Email</label>
+                        <input
+                          type="email"
+                          value={memberForm.email}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, email: e.target.value }))}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Membership Status</label>
+                        <select
+                          value={memberForm.membership_status}
+                          onChange={(e) =>
+                            setMemberForm((p) => ({ ...p, membership_status: e.target.value }))
+                          }
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="active">Active</option>
+                          <option value="inactive">Inactive</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {memberForm.membership_status === "inactive" && (
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Inactive Reason</label>
+                        <input
+                          type="text"
+                          value={memberForm.inactive_reason}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, inactive_reason: e.target.value }))}
+                          placeholder="Reason for inactive status"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Gender</label>
+                        <select
+                          value={memberForm.gender}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, gender: e.target.value }))}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="">Select gender</option>
+                          <option value="male">Male</option>
+                          <option value="female">Female</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Date of Birth</label>
+                        <input
+                          type="date"
+                          value={memberForm.date_of_birth}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, date_of_birth: e.target.value }))}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Residential Address</label>
+                        <input
+                          type="text"
+                          value={memberForm.address}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, address: e.target.value }))}
+                          placeholder="Street, house/GPS, suburb, city"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={closeMemberModal}
+                        className="px-4 py-2 rounded-lg border border-emerald-200 text-sm font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                      >
+                        {memberModalMode === "edit" ? "Save Member Changes" : "Create Member"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "announcements" && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-emerald-950">Newsletter & Announcements</h2>
+                  <p className="text-sm text-emerald-800/80">
+                    Scriptures, church fliers, and updates for the congregation. Everyone can like and comment.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                  >
+                    <option value="all">All Posts</option>
+                    <option value="newsletter">Newsletter</option>
+                    <option value="scripture">Scriptures</option>
+                    <option value="flier">Fliers</option>
+                    <option value="announcement">Announcements</option>
+                  </select>
+                  {canEditAnnouncements && (
+                    <button
+                      type="button"
+                      onClick={openNewPostModal}
+                      className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                    >
+                      New Post
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {feedMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {feedMsg}
+                </div>
+              )}
+
+              {/* Create / Edit Post Modal */}
+              {postModalOpen && canEditAnnouncements && (
+                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                  <form
+                    onSubmit={handleSaveAnnouncement}
+                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-semibold text-base text-emerald-950">
+                        {editingPostId ? "Edit Post / Flier / Scripture" : "Post Scripture, Flier, or Newsletter"}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={closePostModal}
+                        className="text-xs text-emerald-700 underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Post Type</label>
+                        <select
+                          value={postCategory}
+                          onChange={(e) => setPostCategory(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="announcement">Announcement</option>
+                          <option value="newsletter">Newsletter</option>
+                          <option value="scripture">Scripture of the Week</option>
+                          <option value="flier">Event Flier</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Branch Scope (Optional)</label>
+                        <select
+                          value={postBranchId}
+                          onChange={(e) => setPostBranchId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="">All Branches (Church-Wide)</option>
+                          {branches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Title</label>
+                        <input
+                          type="text"
+                          required
+                          value={postTitle}
+                          onChange={(e) => setPostTitle(e.target.value)}
+                          placeholder="e.g., Sunday Revival & Weekly Word"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Scripture Reference</label>
+                        <input
+                          type="text"
+                          value={scriptureRef}
+                          onChange={(e) => setScriptureRef(e.target.value)}
+                          placeholder="e.g., Psalm 23:1-3"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Flier Image URL or Upload</label>
+                        <div className="mt-1 flex gap-2">
+                          <input
+                            type="text"
+                            value={flierUrl}
+                            onChange={(e) => setFlierUrl(e.target.value)}
+                            placeholder="https://... or upload image"
+                            className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                          />
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleFlierFileChange}
+                            className="text-xs w-40"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Scripture Passage (Optional)</label>
+                      <textarea
+                        rows={2}
+                        value={scriptureText}
+                        onChange={(e) => setScriptureText(e.target.value)}
+                        placeholder="Paste scripture verse text..."
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Message / Newsletter Body</label>
+                      <textarea
+                        rows={3}
+                        required
+                        value={postBody}
+                        onChange={(e) => setPostBody(e.target.value)}
+                        placeholder="Write announcement or newsletter details..."
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={closePostModal}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        {editingPostId ? "Save Changes" : "Publish Post"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* Existing Announcements Feed */}
+              <div className="space-y-4">
+                {announcements.length === 0 ? (
+                  <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/70">
+                    No announcements or newsletter posts yet.
+                  </div>
+                ) : (
+                  announcements.map((post) => (
+                    <article key={post.id} className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <span className="inline-block text-xs uppercase font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                            {post.category}
+                          </span>
+                          <h3 className="text-lg font-bold mt-1 text-emerald-950">{post.title}</h3>
+                          <p className="text-xs text-emerald-700">Posted by {post.author_name}</p>
+                        </div>
+                        {canEditAnnouncements && (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => startEditingPost(post)}
+                              className="px-3 py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAnnouncement(post)}
+                              className="px-3 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium hover:bg-rose-100"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {(post.scripture_reference || post.scripture_text) && (
+                        <blockquote className="border-l-4 border-emerald-500 bg-emerald-50/50 p-3 rounded-r-lg">
+                          {post.scripture_reference && (
+                            <div className="text-xs font-bold text-emerald-800 mb-1">
+                              {post.scripture_reference}
+                            </div>
+                          )}
+                          {post.scripture_text && (
+                            <p className="text-sm italic text-emerald-950">{post.scripture_text}</p>
+                          )}
+                        </blockquote>
+                      )}
+
+                      {post.flier_url && (
+                        <div className="rounded-lg overflow-hidden border border-emerald-100 bg-emerald-50/30">
+                          <img
+                            src={post.flier_url}
+                            alt={post.title}
+                            className="max-h-96 w-full object-contain mx-auto"
+                          />
+                        </div>
+                      )}
+
+                      <p className="text-sm text-emerald-950/90 whitespace-pre-line">{post.body}</p>
+
+                      <div className="pt-2 border-t border-emerald-100 flex items-center gap-4">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleLike(post.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                            post.liked_by_me
+                              ? "bg-emerald-600 border-emerald-600 text-white"
+                              : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
+                          }`}
+                        >
+                          {post.liked_by_me ? "Liked" : "Like"} ({post.likes_count})
+                        </button>
+                        <span className="text-xs text-emerald-700">
+                          {post.comments?.length || 0} comments
+                        </span>
+                      </div>
+
+                      <div className="space-y-2 pt-2">
+                        {(post.comments || []).map((c) => (
+                          <div key={c.id} className="bg-emerald-50/50 rounded-lg px-3 py-2 text-xs">
+                            <span className="font-semibold text-emerald-950">{c.author_name}: </span>
+                            <span className="text-emerald-900">{c.content}</span>
+                          </div>
+                        ))}
+
+                        <form onSubmit={(e) => handleAddComment(e, post.id)} className="flex gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={commentDrafts[post.id] || ""}
+                            onChange={(e) =>
+                              setCommentDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
+                            }
+                            placeholder="Write a comment..."
+                            className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                          />
+                          <button
+                            type="submit"
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                          >
+                            Comment
+                          </button>
+                        </form>
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+            </section>
+          )}
+
+          {activeTab === "roles" && canManageRoles && (
+            <section className="space-y-6">
+              <div>
+                <h2 className="text-xl font-bold text-emerald-950">Roles & Permissions</h2>
+                <p className="text-sm text-emerald-800/80">
+                  Create custom roles and choose which capabilities each role can access.
+                </p>
+              </div>
+
+              {roleStatusMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {roleStatusMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleCreateCustomRole} className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+                <h3 className="font-semibold text-base text-emerald-950">Create Custom Role</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Role Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={newRoleName}
+                      onChange={(e) => setNewRoleName(e.target.value)}
+                      placeholder="e.g., media_lead or welfare_officer"
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Description</label>
+                    <input
+                      type="text"
+                      value={newRoleDesc}
+                      onChange={(e) => setNewRoleDesc(e.target.value)}
+                      placeholder="What this role is responsible for"
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                  {ALL_PERMISSIONS.map((perm) => (
+                    <label key={perm} className="flex items-center gap-2 text-xs bg-emerald-50/50 p-2 rounded border border-emerald-100">
+                      <input
+                        type="checkbox"
+                        checked={newRolePerms.includes(perm)}
+                        onChange={() => setNewRolePerms((prev) => togglePermInList(prev, perm))}
+                      />
+                      <span>{perm}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                >
+                  Create Role
+                </button>
+              </form>
+
+              <form onSubmit={handleSaveRolePermissions} className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+                <h3 className="font-semibold text-base text-emerald-950">Configure Role Permissions</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Select Role</label>
+                    <select
+                      value={selectedRoleId}
+                      onChange={(e) => onSelectRoleToEdit(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    >
+                      {roles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} {r.is_system ? "(system)" : "(custom)"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Description</label>
+                    <input
+                      type="text"
+                      value={editRoleDesc}
+                      onChange={(e) => setEditRoleDesc(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                  {ALL_PERMISSIONS.map((perm) => (
+                    <label key={perm} className="flex items-center gap-2 text-xs bg-emerald-50/50 p-2 rounded border border-emerald-100">
+                      <input
+                        type="checkbox"
+                        checked={editRolePerms.includes(perm)}
+                        onChange={() => setEditRolePerms((prev) => togglePermInList(prev, perm))}
+                      />
+                      <span>{perm}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
+                >
+                  Save Role Permissions
+                </button>
+              </form>
+            </section>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

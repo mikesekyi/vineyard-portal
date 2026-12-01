@@ -1,0 +1,499 @@
+import secrets
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.database.connection import get_db
+from app.models.audit import AuditLog
+from app.models.church import Branch, Role
+from app.models.member import Department, Member, MemberDepartment
+from app.models.user import User
+from app.routes.auth import create_member_invite_link
+from app.schemas.members import (
+    DepartmentCreate,
+    DepartmentResponse,
+    DepartmentUpdate,
+    MemberCreate,
+    MemberDepartmentResponse,
+    MemberResponse,
+    MemberUpdate,
+)
+from app.security.dependencies import get_current_user, require_roles
+from app.security.password import hash_password
+from app.services.brevo_invites import send_member_invite_via_brevo
+
+router = APIRouter(prefix="/api", tags=["Departments & Members"])
+
+STAFF_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
+DIRECTORY_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin")
+
+
+def _serialize_department(dept: Department) -> dict:
+    return {
+        "id": str(dept.id),
+        "church_id": str(dept.church_id),
+        "branch_id": str(dept.branch_id),
+        "name": dept.name,
+        "description": dept.description,
+    }
+
+
+def _serialize_member(member: Member) -> dict:
+    return {
+        "id": str(member.id),
+        "church_id": str(member.church_id),
+        "branch_id": str(member.branch_id),
+        "user_id": str(member.user_id) if member.user_id else None,
+        "first_name": member.first_name,
+        "last_name": member.last_name,
+        "phone": member.phone,
+        "email": member.email,
+        "gender": member.gender,
+        "date_of_birth": member.date_of_birth.isoformat() if member.date_of_birth else None,
+        "address": member.address,
+        "membership_status": member.membership_status,
+        "qr_token": member.qr_token,
+        "qr_payload": f"VY-MEM:{member.id}:{member.qr_token}",
+    }
+
+
+def _ensure_branch_in_church(db: Session, branch_id: uuid.UUID, church_id: uuid.UUID) -> Branch:
+    branch = db.scalar(
+        select(Branch).where(Branch.id == branch_id, Branch.church_id == church_id)
+    )
+    if branch is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Branch not found in this church",
+        )
+    return branch
+
+
+def _ensure_user_in_church(db: Session, user_id: uuid.UUID, church_id: uuid.UUID) -> User:
+    user = db.scalar(
+        select(User).where(User.id == user_id, User.church_id == church_id)
+    )
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Linked user not found in this church",
+        )
+    return user
+
+
+# --- Departments ---
+
+@router.get("/departments", response_model=list[DepartmentResponse])
+def list_departments(
+    branch_id: uuid.UUID | None = Query(default=None),
+    current_user: User = Depends(require_roles(*STAFF_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[Department]:
+    stmt = select(Department).where(Department.church_id == current_user.church_id)
+    if branch_id is not None:
+        stmt = stmt.where(Department.branch_id == branch_id)
+    stmt = stmt.order_by(Department.name.asc())
+    return list(db.scalars(stmt).all())
+
+
+@router.post("/departments", response_model=DepartmentResponse, status_code=status.HTTP_201_CREATED)
+def create_department(
+    payload: DepartmentCreate,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> Department:
+    _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
+
+    dept = Department(
+        church_id=current_user.church_id,
+        branch_id=payload.branch_id,
+        name=payload.name.strip(),
+        description=payload.description.strip() if payload.description else None,
+    )
+    db.add(dept)
+
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A department with this name already exists in this branch",
+        )
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=dept.branch_id,
+            user_id=current_user.id,
+            action="department.created",
+            table_name="departments",
+            record_id=dept.id,
+            new_value=_serialize_department(dept),
+        )
+    )
+    db.commit()
+    db.refresh(dept)
+    return dept
+
+
+@router.patch("/departments/{department_id}", response_model=DepartmentResponse)
+def update_department(
+    department_id: uuid.UUID,
+    payload: DepartmentUpdate,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> Department:
+    dept = db.scalar(
+        select(Department).where(
+            Department.id == department_id,
+            Department.church_id == current_user.church_id,
+        )
+    )
+    if dept is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
+
+    old_snapshot = _serialize_department(dept)
+
+    if payload.name is not None:
+        dept.name = payload.name.strip()
+    if payload.description is not None:
+        dept.description = payload.description.strip() or None
+
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A department with this name already exists in this branch",
+        )
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=dept.branch_id,
+            user_id=current_user.id,
+            action="department.updated",
+            table_name="departments",
+            record_id=dept.id,
+            old_value=old_snapshot,
+            new_value=_serialize_department(dept),
+        )
+    )
+    db.commit()
+    db.refresh(dept)
+    return dept
+
+
+# --- Members ---
+
+@router.get("/members", response_model=list[MemberResponse])
+def list_members(
+    branch_id: uuid.UUID | None = Query(default=None),
+    membership_status: str | None = Query(default=None),
+    q: str | None = Query(default=None, description="Search name, phone, or email"),
+    current_user: User = Depends(require_roles(*STAFF_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[Member]:
+    stmt = select(Member).where(Member.church_id == current_user.church_id)
+    if branch_id is not None:
+        stmt = stmt.where(Member.branch_id == branch_id)
+    if membership_status:
+        stmt = stmt.where(Member.membership_status == membership_status)
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Member.first_name.ilike(pattern),
+                Member.last_name.ilike(pattern),
+                Member.phone.ilike(pattern),
+                Member.email.ilike(pattern),
+            )
+        )
+    stmt = stmt.order_by(Member.last_name.asc(), Member.first_name.asc())
+    return list(db.scalars(stmt).all())
+
+
+@router.get("/members/{member_id}", response_model=MemberResponse)
+def get_member(
+    member_id: uuid.UUID,
+    current_user: User = Depends(require_roles(*STAFF_ROLES)),
+    db: Session = Depends(get_db),
+) -> Member:
+    member = db.scalar(
+        select(Member).where(
+            Member.id == member_id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    return member
+
+
+@router.post("/members", response_model=MemberResponse, status_code=status.HTTP_201_CREATED)
+def create_member(
+    payload: MemberCreate,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> Member:
+    _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
+
+    linked_user: User | None = None
+    if payload.user_id is not None:
+        linked_user = _ensure_user_in_church(db, payload.user_id, current_user.church_id)
+
+    clean_email = payload.email.lower().strip() if payload.email else None
+    clean_phone = payload.phone.strip()
+
+    member = Member(
+        church_id=current_user.church_id,
+        branch_id=payload.branch_id,
+        user_id=linked_user.id if linked_user else None,
+        first_name=payload.first_name.strip(),
+        last_name=payload.last_name.strip(),
+        phone=clean_phone,
+        email=clean_email,
+        gender=payload.gender.strip() if payload.gender else None,
+        date_of_birth=payload.date_of_birth,
+        address=payload.address.strip() if payload.address else None,
+        membership_status=payload.membership_status.strip(),
+    )
+    db.add(member)
+
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Member conflict with existing linked user or constraints",
+        )
+
+    member_role = db.scalar(select(Role).where(Role.name == "member"))
+    invite_url: str | None = None
+
+    if member_role is not None:
+        if linked_user is None and (clean_email or clean_phone):
+            conditions = []
+            if clean_email:
+                conditions.append(User.email == clean_email)
+            if clean_phone:
+                conditions.append(User.phone == clean_phone)
+            linked_user = db.scalar(
+                select(User).where(
+                    User.church_id == current_user.church_id,
+                    or_(*conditions),
+                )
+            )
+
+        if linked_user is None:
+            linked_user = User(
+                church_id=current_user.church_id,
+                branch_id=member.branch_id,
+                role_id=member_role.id,
+                full_name=f"{member.first_name} {member.last_name}".strip(),
+                email=clean_email,
+                phone=clean_phone,
+                password_hash=hash_password(secrets.token_urlsafe(24)),
+                status="active",
+                must_change_password=True,
+            )
+            db.add(linked_user)
+            try:
+                db.flush()
+            except IntegrityError:
+                db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A user account with this email or phone already exists",
+                )
+        else:
+            linked_user.role_id = member_role.id
+            linked_user.must_change_password = True
+
+        member.user_id = linked_user.id
+        invite_url = create_member_invite_link(
+            db,
+            church_id=current_user.church_id,
+            user_id=linked_user.id,
+            member_id=member.id,
+        )
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=member.branch_id,
+            user_id=current_user.id,
+            action="member.created",
+            table_name="members",
+            record_id=member.id,
+            new_value=_serialize_member(member),
+        )
+    )
+    db.commit()
+    db.refresh(member)
+
+    if invite_url:
+        send_member_invite_via_brevo(
+            member_name=f"{member.first_name} {member.last_name}",
+            invite_url=invite_url,
+            email=member.email,
+            phone=member.phone,
+        )
+        setattr(member, "invite_url", invite_url)
+
+    return member
+
+
+@router.patch("/members/{member_id}", response_model=MemberResponse)
+def update_member(
+    member_id: uuid.UUID,
+    payload: MemberUpdate,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> Member:
+    member = db.scalar(
+        select(Member).where(
+            Member.id == member_id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
+    old_snapshot = _serialize_member(member)
+
+    if payload.branch_id is not None:
+        _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
+        member.branch_id = payload.branch_id
+    if payload.user_id is not None:
+        _ensure_user_in_church(db, payload.user_id, current_user.church_id)
+        member.user_id = payload.user_id
+    if payload.first_name is not None:
+        member.first_name = payload.first_name.strip()
+    if payload.last_name is not None:
+        member.last_name = payload.last_name.strip()
+    if payload.phone is not None:
+        member.phone = payload.phone.strip()
+    if payload.email is not None:
+        member.email = payload.email.lower().strip()
+    if payload.gender is not None:
+        member.gender = payload.gender.strip() or None
+    if payload.date_of_birth is not None:
+        member.date_of_birth = payload.date_of_birth
+    if payload.address is not None:
+        member.address = payload.address.strip() or None
+    if payload.membership_status is not None:
+        member.membership_status = payload.membership_status.strip()
+
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Member conflict with existing linked user or constraints",
+        )
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=member.branch_id,
+            user_id=current_user.id,
+            action="member.updated",
+            table_name="members",
+            record_id=member.id,
+            old_value=old_snapshot,
+            new_value=_serialize_member(member),
+        )
+    )
+    db.commit()
+    db.refresh(member)
+    return member
+
+
+# --- Member Departments ---
+
+@router.get("/members/{member_id}/departments", response_model=list[MemberDepartmentResponse])
+def list_member_departments(
+    member_id: uuid.UUID,
+    current_user: User = Depends(require_roles(*STAFF_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[MemberDepartmentResponse]:
+    member = db.scalar(
+        select(Member).where(
+            Member.id == member_id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
+    rows = db.execute(
+        select(MemberDepartment, Department)
+        .join(Department, Department.id == MemberDepartment.department_id)
+        .where(
+            MemberDepartment.member_id == member.id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+        .order_by(MemberDepartment.is_primary.desc(), Department.name.asc())
+    ).all()
+
+    return [
+        MemberDepartmentResponse(
+            church_id=md.church_id,
+            member_id=md.member_id,
+            department_id=md.department_id,
+            department_name=dept.name,
+            branch_id=dept.branch_id,
+            is_primary=md.is_primary,
+            created_at=md.created_at,
+        )
+        for md, dept in rows
+    ]
+
+
+@router.delete(
+    "/members/{member_id}/departments/{department_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_member_department(
+    member_id: uuid.UUID,
+    department_id: uuid.UUID,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> None:
+    link = db.scalar(
+        select(MemberDepartment).where(
+            MemberDepartment.member_id == member_id,
+            MemberDepartment.department_id == department_id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+    )
+    if link is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Member department assignment not found",
+        )
+
+    db.delete(link)
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=current_user.branch_id,
+            user_id=current_user.id,
+            action="member_department.removed",
+            table_name="member_departments",
+            record_id=member_id,
+            old_value={
+                "member_id": str(member_id),
+                "department_id": str(department_id),
+            },
+        )
+    )
+    db.commit()

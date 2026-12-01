@@ -1,0 +1,659 @@
+import secrets
+from datetime import date, datetime, timezone
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.database.connection import get_db
+from app.models.attendance import AttendanceRecord, ChurchEvent
+from app.models.audit import AuditLog
+from app.models.church import Role
+from app.models.member import Department, Member, MemberDepartment
+from app.models.welfare import WelfareReport
+from app.security.dependencies import get_current_user, require_roles
+
+router = APIRouter(prefix="/api", tags=["Events, Attendance & Department Roles"])
+
+STAFF_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer")
+STAFF_READ_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
+ADMIN_ROLES = ("super_admin", "church_admin", "branch_admin")
+
+
+class EventCreate(BaseModel):
+    branch_id: UUID
+    title: str = Field(..., min_length=2, max_length=200)
+    event_type: str = Field(default="service", max_length=50)
+    department_id: UUID | None = None
+    event_date: date
+    start_time: str | None = Field(default=None, max_length=20)
+    notes: str | None = None
+
+
+class ManualAttendanceCreate(BaseModel):
+    member_id: UUID
+    status: str = Field(default="present", pattern="^(present|late|excused)$")
+
+
+class QrCheckInRequest(BaseModel):
+    qr_payload: str = Field(..., min_length=3)
+    member_id: UUID | None = None
+    member_identifier: str | None = None
+    status: str = Field(default="present", pattern="^(present|late|excused)$")
+
+
+class ScanMemberRequest(BaseModel):
+    event_id: UUID
+    member_qr_payload: str = Field(..., min_length=3)
+    status: str = Field(default="present", pattern="^(present|late|excused)$")
+
+
+class AssignDepartmentRoleRequest(BaseModel):
+    department_id: UUID
+    role: str = Field(default="member", pattern="^(hod|assistant_hod|coordinator|member)$")
+    is_primary: bool = False
+
+
+def _extract_qr_token(qr_payload: str) -> str:
+    raw = qr_payload.strip()
+    if raw.startswith("VY-EVT:"):
+        parts = raw.split(":")
+        if len(parts) >= 3:
+            return parts[2]
+    return raw
+
+
+def _extract_member_qr_token(qr_payload: str) -> str:
+    raw = qr_payload.strip()
+    if raw.startswith("VY-MEM:"):
+        parts = raw.split(":")
+        if len(parts) >= 3:
+            return parts[2]
+    return raw
+
+
+def _get_user_role_name(db: Session, current_user) -> str:
+    role_obj = getattr(current_user, "role", None)
+    if role_obj and getattr(role_obj, "name", None):
+        return role_obj.name.strip().lower()
+
+    role_row = db.query(Role).filter(Role.id == current_user.role_id).first()
+    return role_row.name.strip().lower() if role_row and role_row.name else ""
+
+
+def _can_access_department_workspace(db: Session, current_user, department_id: UUID) -> bool:
+    role_name = _get_user_role_name(db, current_user)
+    if role_name in ADMIN_ROLES:
+        return True
+
+    member = (
+        db.query(Member)
+        .filter(
+            Member.user_id == current_user.id,
+            Member.church_id == current_user.church_id,
+        )
+        .first()
+    )
+    if not member:
+        return False
+
+    membership = (
+        db.query(MemberDepartment)
+        .filter(
+            MemberDepartment.member_id == member.id,
+            MemberDepartment.department_id == department_id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+        .first()
+    )
+    return membership is not None
+
+
+def _serialize_event(ev: ChurchEvent, attendance_count: int = 0) -> dict:
+    return {
+        "id": str(ev.id),
+        "church_id": str(ev.church_id),
+        "branch_id": str(ev.branch_id),
+        "title": ev.title,
+        "event_type": ev.event_type,
+        "department_id": str(ev.department_id) if ev.department_id else None,
+        "event_date": ev.event_date.isoformat(),
+        "start_time": ev.start_time,
+        "qr_token": ev.qr_token,
+        "qr_payload": f"VY-EVT:{ev.id}:{ev.qr_token}",
+        "is_active": ev.is_active,
+        "notes": ev.notes,
+        "attendance_count": attendance_count,
+    }
+
+
+@router.get("/departments/{department_id}/members")
+def list_department_members(
+    department_id: UUID,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    dept = (
+        db.query(Department)
+        .filter(Department.id == department_id, Department.church_id == current_user.church_id)
+        .first()
+    )
+    if not dept:
+        raise HTTPException(status_code=404, detail="Department not found.")
+
+    rows = (
+        db.query(MemberDepartment, Member)
+        .join(Member, Member.id == MemberDepartment.member_id)
+        .filter(
+            MemberDepartment.department_id == department_id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+        .all()
+    )
+    return [
+        {
+            "member_id": str(mem.id),
+            "department_id": str(dept.id),
+            "department_name": dept.name,
+            "first_name": mem.first_name,
+            "last_name": mem.last_name,
+            "full_name": f"{mem.first_name} {mem.last_name}",
+            "phone": mem.phone,
+            "email": mem.email,
+            "role": md.role,
+            "is_primary": md.is_primary,
+            "qr_token": mem.qr_token,
+            "qr_payload": f"VY-MEM:{mem.id}:{mem.qr_token}",
+        }
+        for md, mem in rows
+    ]
+
+
+@router.post("/members/{member_id}/departments", status_code=status.HTTP_201_CREATED)
+def assign_member_department_role(
+    member_id: UUID,
+    payload: AssignDepartmentRoleRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles(*ADMIN_ROLES)),
+):
+    mem = (
+        db.query(Member)
+        .filter(Member.id == member_id, Member.church_id == current_user.church_id)
+        .first()
+    )
+    if not mem:
+        raise HTTPException(status_code=404, detail="Member not found.")
+
+    dept = (
+        db.query(Department)
+        .filter(Department.id == payload.department_id, Department.church_id == current_user.church_id)
+        .first()
+    )
+    if not dept:
+        raise HTTPException(status_code=404, detail="Department not found.")
+
+    if payload.is_primary:
+        existing_primaries = (
+            db.query(MemberDepartment)
+            .filter(
+                MemberDepartment.member_id == mem.id,
+                MemberDepartment.church_id == current_user.church_id,
+                MemberDepartment.is_primary.is_(True),
+            )
+            .all()
+        )
+        for item in existing_primaries:
+            item.is_primary = False
+
+    existing = (
+        db.query(MemberDepartment)
+        .filter(
+            MemberDepartment.member_id == mem.id,
+            MemberDepartment.department_id == dept.id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+        .first()
+    )
+    if existing:
+        existing.role = payload.role
+        existing.is_primary = payload.is_primary
+        md = existing
+        action = "member_department.updated"
+    else:
+        md = MemberDepartment(
+            church_id=current_user.church_id,
+            member_id=mem.id,
+            department_id=dept.id,
+            role=payload.role,
+            is_primary=payload.is_primary,
+        )
+        db.add(md)
+        action = "member_department.assigned"
+
+    db.flush()
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=dept.branch_id,
+            user_id=current_user.id,
+            action=action,
+            table_name="member_departments",
+            record_id=mem.id,
+            new_value={
+                "member_id": str(mem.id),
+                "department_id": str(dept.id),
+                "role": md.role,
+                "is_primary": md.is_primary,
+            },
+        )
+    )
+    db.commit()
+    db.refresh(md)
+
+    return {
+        "member_id": str(mem.id),
+        "member_name": f"{mem.first_name} {mem.last_name}",
+        "department_id": str(dept.id),
+        "department_name": dept.name,
+        "role": md.role,
+        "is_primary": md.is_primary,
+    }
+
+
+@router.get("/departments/{department_id}/workspace")
+def get_department_workspace(
+    department_id: UUID,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    dept = (
+        db.query(Department)
+        .filter(Department.id == department_id, Department.church_id == current_user.church_id)
+        .first()
+    )
+    if not dept:
+        raise HTTPException(status_code=404, detail="Department not found.")
+
+    if not _can_access_department_workspace(db, current_user, department_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this department.",
+        )
+
+    member_rows = (
+        db.query(MemberDepartment, Member)
+        .join(Member, Member.id == MemberDepartment.member_id)
+        .filter(
+            MemberDepartment.department_id == department_id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+        .all()
+    )
+    members_data = [
+        {
+            "member_id": str(mem.id),
+            "first_name": mem.first_name,
+            "last_name": mem.last_name,
+            "full_name": f"{mem.first_name} {mem.last_name}",
+            "phone": mem.phone,
+            "role": md.role,
+            "is_primary": md.is_primary,
+            "qr_token": mem.qr_token,
+            "qr_payload": f"VY-MEM:{mem.id}:{mem.qr_token}",
+        }
+        for md, mem in member_rows
+    ]
+
+    hods = [m for m in members_data if m["role"] == "hod"]
+
+    ev_list = (
+        db.query(ChurchEvent)
+        .filter(
+            ChurchEvent.church_id == current_user.church_id,
+            ChurchEvent.department_id == department_id,
+        )
+        .order_by(ChurchEvent.event_date.desc())
+        .all()
+    )
+    events_data = [
+        _serialize_event(
+            ev,
+            db.query(AttendanceRecord).filter(AttendanceRecord.event_id == ev.id).count(),
+        )
+        for ev in ev_list
+    ]
+
+    w_list = (
+        db.query(WelfareReport)
+        .filter(
+            WelfareReport.church_id == current_user.church_id,
+            WelfareReport.department_id == department_id,
+        )
+        .order_by(WelfareReport.created_at.desc())
+        .all()
+    )
+    welfare_data = [
+        {
+            "id": str(w.id),
+            "summary": w.summary,
+            "wellbeing_status": w.wellbeing_status,
+            "category": w.category,
+            "stage": w.stage,
+            "status": w.status,
+            "details": w.details,
+        }
+        for w in w_list
+    ]
+
+    return {
+        "department": {
+            "id": str(dept.id),
+            "branch_id": str(dept.branch_id),
+            "name": dept.name,
+            "description": dept.description,
+        },
+        "hods": hods,
+        "members": members_data,
+        "events": events_data,
+        "welfare_reports": welfare_data,
+    }
+
+
+@router.get("/events")
+def list_events(
+    branch_id: UUID | None = Query(default=None),
+    department_id: UUID | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    q = db.query(ChurchEvent).filter(ChurchEvent.church_id == current_user.church_id)
+    if branch_id:
+        q = q.filter(ChurchEvent.branch_id == branch_id)
+    if department_id:
+        q = q.filter(ChurchEvent.department_id == department_id)
+    events = q.order_by(ChurchEvent.event_date.desc(), ChurchEvent.created_at.desc()).all()
+
+    results = []
+    for ev in events:
+        count = db.query(AttendanceRecord).filter(AttendanceRecord.event_id == ev.id).count()
+        results.append(_serialize_event(ev, count))
+    return results
+
+
+@router.post("/events", status_code=status.HTTP_201_CREATED)
+def create_event(
+    payload: EventCreate,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles(*STAFF_WRITE_ROLES)),
+):
+    if payload.department_id:
+        dept = (
+            db.query(Department)
+            .filter(Department.id == payload.department_id, Department.church_id == current_user.church_id)
+            .first()
+        )
+        if not dept:
+            raise HTTPException(status_code=404, detail="Department not found in your church.")
+
+    ev = ChurchEvent(
+        church_id=current_user.church_id,
+        branch_id=payload.branch_id,
+        title=payload.title.strip(),
+        event_type=payload.event_type.strip(),
+        department_id=payload.department_id,
+        event_date=payload.event_date,
+        start_time=payload.start_time,
+        qr_token=secrets.token_urlsafe(16),
+        is_active=True,
+        notes=payload.notes,
+        created_by=current_user.id,
+    )
+    db.add(ev)
+    db.commit()
+    db.refresh(ev)
+    return _serialize_event(ev, 0)
+
+
+@router.get("/events/{event_id}/attendance")
+def list_event_attendance(
+    event_id: UUID,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles(*STAFF_READ_ROLES)),
+):
+    ev = (
+        db.query(ChurchEvent)
+        .filter(ChurchEvent.id == event_id, ChurchEvent.church_id == current_user.church_id)
+        .first()
+    )
+    if not ev:
+        raise HTTPException(status_code=404, detail="Event not found.")
+
+    rows = (
+        db.query(AttendanceRecord, Member)
+        .join(Member, Member.id == AttendanceRecord.member_id)
+        .filter(AttendanceRecord.event_id == event_id, AttendanceRecord.church_id == current_user.church_id)
+        .order_by(AttendanceRecord.checked_in_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": str(rec.id),
+            "event_id": str(rec.event_id),
+            "member_id": str(rec.member_id),
+            "member_name": f"{mem.first_name} {mem.last_name}",
+            "member_phone": mem.phone,
+            "check_in_method": rec.check_in_method,
+            "status": rec.status,
+            "checked_in_at": rec.checked_in_at.isoformat(),
+        }
+        for rec, mem in rows
+    ]
+
+
+@router.post("/events/{event_id}/attendance", status_code=status.HTTP_201_CREATED)
+def record_manual_attendance(
+    event_id: UUID,
+    payload: ManualAttendanceCreate,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles(*STAFF_WRITE_ROLES)),
+):
+    ev = (
+        db.query(ChurchEvent)
+        .filter(ChurchEvent.id == event_id, ChurchEvent.church_id == current_user.church_id)
+        .first()
+    )
+    if not ev:
+        raise HTTPException(status_code=404, detail="Event not found.")
+
+    mem = (
+        db.query(Member)
+        .filter(Member.id == payload.member_id, Member.church_id == current_user.church_id)
+        .first()
+    )
+    if not mem:
+        raise HTTPException(status_code=404, detail="Member not found.")
+
+    existing = (
+        db.query(AttendanceRecord)
+        .filter(AttendanceRecord.event_id == ev.id, AttendanceRecord.member_id == mem.id)
+        .first()
+    )
+    if existing:
+        existing.status = payload.status
+        existing.checked_in_at = datetime.now(timezone.utc)
+        existing.recorded_by = current_user.id
+        db.commit()
+        db.refresh(existing)
+        rec = existing
+    else:
+        rec = AttendanceRecord(
+            church_id=current_user.church_id,
+            branch_id=ev.branch_id,
+            event_id=ev.id,
+            member_id=mem.id,
+            check_in_method="manual",
+            status=payload.status,
+            recorded_by=current_user.id,
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+
+    return {
+        "id": str(rec.id),
+        "event_id": str(rec.event_id),
+        "member_id": str(rec.member_id),
+        "member_name": f"{mem.first_name} {mem.last_name}",
+        "check_in_method": rec.check_in_method,
+        "status": rec.status,
+        "checked_in_at": rec.checked_in_at.isoformat(),
+    }
+
+
+@router.post("/attendance/scan-member", status_code=status.HTTP_201_CREATED)
+def scan_member_for_event(
+    payload: ScanMemberRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles(*STAFF_WRITE_ROLES)),
+):
+    ev = (
+        db.query(ChurchEvent)
+        .filter(
+            ChurchEvent.id == payload.event_id,
+            ChurchEvent.church_id == current_user.church_id,
+            ChurchEvent.is_active.is_(True),
+        )
+        .first()
+    )
+    if not ev:
+        raise HTTPException(status_code=404, detail="Active event not found.")
+
+    token = _extract_member_qr_token(payload.member_qr_payload)
+    mem = (
+        db.query(Member)
+        .filter(
+            Member.qr_token == token,
+            Member.church_id == current_user.church_id,
+        )
+        .first()
+    )
+    if not mem:
+        raise HTTPException(status_code=404, detail="Member QR code not recognized.")
+
+    existing = (
+        db.query(AttendanceRecord)
+        .filter(AttendanceRecord.event_id == ev.id, AttendanceRecord.member_id == mem.id)
+        .first()
+    )
+    if existing:
+        existing.check_in_method = "qr"
+        existing.status = payload.status
+        existing.checked_in_at = datetime.now(timezone.utc)
+        existing.recorded_by = current_user.id
+        db.commit()
+        db.refresh(existing)
+        rec = existing
+    else:
+        rec = AttendanceRecord(
+            church_id=current_user.church_id,
+            branch_id=ev.branch_id,
+            event_id=ev.id,
+            member_id=mem.id,
+            check_in_method="qr",
+            status=payload.status,
+            recorded_by=current_user.id,
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+
+    return {
+        "id": str(rec.id),
+        "event_id": str(ev.id),
+        "event_title": ev.title,
+        "member_id": str(mem.id),
+        "member_name": f"{mem.first_name} {mem.last_name}",
+        "member_qr_payload": f"VY-MEM:{mem.id}:{mem.qr_token}",
+        "check_in_method": rec.check_in_method,
+        "status": rec.status,
+        "checked_in_at": rec.checked_in_at.isoformat(),
+    }
+
+
+@router.post("/attendance/qr-check-in", status_code=status.HTTP_201_CREATED)
+def qr_check_in(
+    payload: QrCheckInRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    token = _extract_qr_token(payload.qr_payload)
+    ev = (
+        db.query(ChurchEvent)
+        .filter(
+            ChurchEvent.qr_token == token,
+            ChurchEvent.church_id == current_user.church_id,
+            ChurchEvent.is_active.is_(True),
+        )
+        .first()
+    )
+    if not ev:
+        raise HTTPException(status_code=404, detail="Invalid or inactive event QR code.")
+
+    mem = None
+    if payload.member_id:
+        mem = (
+            db.query(Member)
+            .filter(Member.id == payload.member_id, Member.church_id == current_user.church_id)
+            .first()
+        )
+    elif payload.member_identifier:
+        ident = payload.member_identifier.strip()
+        mem = (
+            db.query(Member)
+            .filter(
+                Member.church_id == current_user.church_id,
+                (Member.phone == ident) | (Member.email == ident),
+            )
+            .first()
+        )
+
+    if not mem:
+        raise HTTPException(status_code=404, detail="Member not found for check-in.")
+
+    existing = (
+        db.query(AttendanceRecord)
+        .filter(AttendanceRecord.event_id == ev.id, AttendanceRecord.member_id == mem.id)
+        .first()
+    )
+    if existing:
+        existing.check_in_method = "qr"
+        existing.status = payload.status
+        existing.checked_in_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(existing)
+        rec = existing
+    else:
+        rec = AttendanceRecord(
+            church_id=current_user.church_id,
+            branch_id=ev.branch_id,
+            event_id=ev.id,
+            member_id=mem.id,
+            check_in_method="qr",
+            status=payload.status,
+            recorded_by=current_user.id,
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+
+    return {
+        "id": str(rec.id),
+        "event_id": str(ev.id),
+        "event_title": ev.title,
+        "member_id": str(mem.id),
+        "member_name": f"{mem.first_name} {mem.last_name}",
+        "check_in_method": rec.check_in_method,
+        "status": rec.status,
+        "checked_in_at": rec.checked_in_at.isoformat(),
+    }

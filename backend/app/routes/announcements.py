@@ -1,0 +1,313 @@
+from typing import Optional
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database.connection import get_db
+from app.models.announcement import Announcement, AnnouncementComment, AnnouncementLike
+from app.models.audit import AuditLog
+from app.models.church import Branch, Role
+from app.models.user import User
+from app.security.dependencies import get_current_user, require_roles
+
+router = APIRouter(prefix="/api/announcements", tags=["Newsletter & Announcements"])
+
+EDITOR_ROLES = ("super_admin", "church_admin", "branch_admin")
+
+
+class AnnouncementCreate(BaseModel):
+    branch_id: Optional[uuid.UUID] = None
+    category: str = Field(default="announcement", pattern="^(announcement|scripture|flier|newsletter)$")
+    title: str = Field(..., min_length=2, max_length=200)
+    scripture_reference: Optional[str] = Field(default=None, max_length=120)
+    scripture_text: Optional[str] = None
+    flier_url: Optional[str] = None
+    body: str = Field(..., min_length=1)
+
+
+class AnnouncementUpdate(BaseModel):
+    branch_id: Optional[uuid.UUID] = None
+    category: Optional[str] = Field(default=None, pattern="^(announcement|scripture|flier|newsletter)$")
+    title: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    scripture_reference: Optional[str] = Field(default=None, max_length=120)
+    scripture_text: Optional[str] = None
+    flier_url: Optional[str] = None
+    body: Optional[str] = Field(default=None, min_length=1)
+
+
+class CommentCreate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=2000)
+
+
+def _author_name_map(db: Session, church_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    users = list(db.scalars(select(User).where(User.church_id == church_id)).all())
+    return {u.id: (u.full_name or u.email or u.phone or "Church Member") for u in users}
+
+
+def _serialize_announcement(
+    post: Announcement,
+    current_user_id: uuid.UUID,
+    user_names: dict[uuid.UUID, str],
+) -> dict:
+    liked_by_me = any(lk.user_id == current_user_id for lk in post.likes)
+    return {
+        "id": str(post.id),
+        "church_id": str(post.church_id),
+        "branch_id": str(post.branch_id) if post.branch_id else None,
+        "author_id": str(post.author_id) if post.author_id else None,
+        "author_name": user_names.get(post.author_id, "Church Admin") if post.author_id else "Church Admin",
+        "category": post.category,
+        "title": post.title,
+        "scripture_reference": post.scripture_reference,
+        "scripture_text": post.scripture_text,
+        "flier_url": post.flier_url,
+        "body": post.body,
+        "likes_count": len(post.likes),
+        "liked_by_me": liked_by_me,
+        "comments": [
+            {
+                "id": str(c.id),
+                "user_id": str(c.user_id) if c.user_id else None,
+                "author_name": c.author_name,
+                "content": c.content,
+                "created_at": c.created_at.isoformat(),
+            }
+            for c in post.comments
+        ],
+        "created_at": post.created_at.isoformat(),
+        "updated_at": post.updated_at.isoformat(),
+    }
+
+
+@router.get("")
+def list_announcements(
+    branch_id: Optional[uuid.UUID] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    stmt = select(Announcement).where(Announcement.church_id == current_user.church_id)
+    if branch_id is not None:
+        stmt = stmt.where(Announcement.branch_id == branch_id)
+    if category and category != "all":
+        stmt = stmt.where(Announcement.category == category.strip().lower())
+
+    posts = list(db.scalars(stmt.order_by(Announcement.created_at.desc())).all())
+    names = _author_name_map(db, current_user.church_id)
+    return [_serialize_announcement(p, current_user.id, names) for p in posts]
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_announcement(
+    payload: AnnouncementCreate,
+    current_user: User = Depends(require_roles(*EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    if payload.branch_id is not None:
+        branch = db.scalar(
+            select(Branch).where(
+                Branch.id == payload.branch_id,
+                Branch.church_id == current_user.church_id,
+            )
+        )
+        if branch is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Branch does not belong to this church",
+            )
+
+    post = Announcement(
+        church_id=current_user.church_id,
+        branch_id=payload.branch_id,
+        author_id=current_user.id,
+        category=payload.category.strip().lower(),
+        title=payload.title.strip(),
+        scripture_reference=payload.scripture_reference.strip() if payload.scripture_reference else None,
+        scripture_text=payload.scripture_text.strip() if payload.scripture_text else None,
+        flier_url=payload.flier_url.strip() if payload.flier_url else None,
+        body=payload.body.strip(),
+    )
+    db.add(post)
+    db.flush()
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=post.branch_id,
+            user_id=current_user.id,
+            action="announcement.created",
+            table_name="announcements",
+            record_id=post.id,
+            new_value={"title": post.title, "category": post.category},
+        )
+    )
+    db.commit()
+    db.refresh(post)
+    names = _author_name_map(db, current_user.church_id)
+    return _serialize_announcement(post, current_user.id, names)
+
+
+@router.patch("/{announcement_id}")
+def update_announcement(
+    announcement_id: uuid.UUID,
+    payload: AnnouncementUpdate,
+    current_user: User = Depends(require_roles(*EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    post = db.scalar(
+        select(Announcement).where(
+            Announcement.id == announcement_id,
+            Announcement.church_id == current_user.church_id,
+        )
+    )
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    if payload.branch_id is not None:
+        branch = db.scalar(
+            select(Branch).where(
+                Branch.id == payload.branch_id,
+                Branch.church_id == current_user.church_id,
+            )
+        )
+        if branch is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Branch does not belong to this church",
+            )
+        post.branch_id = payload.branch_id
+
+    if payload.category is not None:
+        post.category = payload.category.strip().lower()
+    if payload.title is not None:
+        post.title = payload.title.strip()
+    if payload.scripture_reference is not None:
+        post.scripture_reference = payload.scripture_reference.strip() or None
+    if payload.scripture_text is not None:
+        post.scripture_text = payload.scripture_text.strip() or None
+    if payload.flier_url is not None:
+        post.flier_url = payload.flier_url.strip() or None
+    if payload.body is not None:
+        post.body = payload.body.strip()
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=post.branch_id,
+            user_id=current_user.id,
+            action="announcement.updated",
+            table_name="announcements",
+            record_id=post.id,
+            new_value={"title": post.title, "category": post.category},
+        )
+    )
+    db.commit()
+    db.refresh(post)
+    names = _author_name_map(db, current_user.church_id)
+    return _serialize_announcement(post, current_user.id, names)
+
+
+@router.delete("/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_announcement(
+    announcement_id: uuid.UUID,
+    current_user: User = Depends(require_roles(*EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> None:
+    post = db.scalar(
+        select(Announcement).where(
+            Announcement.id == announcement_id,
+            Announcement.church_id == current_user.church_id,
+        )
+    )
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    db.delete(post)
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=post.branch_id,
+            user_id=current_user.id,
+            action="announcement.deleted",
+            table_name="announcements",
+            record_id=post.id,
+        )
+    )
+    db.commit()
+
+
+@router.post("/{announcement_id}/like")
+def toggle_like(
+    announcement_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    post = db.scalar(
+        select(Announcement).where(
+            Announcement.id == announcement_id,
+            Announcement.church_id == current_user.church_id,
+        )
+    )
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    existing = db.scalar(
+        select(AnnouncementLike).where(
+            AnnouncementLike.announcement_id == post.id,
+            AnnouncementLike.user_id == current_user.id,
+        )
+    )
+    if existing:
+        db.delete(existing)
+    else:
+        db.add(
+            AnnouncementLike(
+                announcement_id=post.id,
+                church_id=current_user.church_id,
+                user_id=current_user.id,
+            )
+        )
+
+    db.commit()
+    db.refresh(post)
+    names = _author_name_map(db, current_user.church_id)
+    return _serialize_announcement(post, current_user.id, names)
+
+
+@router.post("/{announcement_id}/comments", status_code=status.HTTP_201_CREATED)
+def add_comment(
+    announcement_id: uuid.UUID,
+    payload: CommentCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    post = db.scalar(
+        select(Announcement).where(
+            Announcement.id == announcement_id,
+            Announcement.church_id == current_user.church_id,
+        )
+    )
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    display_name = (
+        current_user.full_name
+        or current_user.email
+        or current_user.phone
+        or "Church Member"
+    )
+    comment = AnnouncementComment(
+        announcement_id=post.id,
+        church_id=current_user.church_id,
+        user_id=current_user.id,
+        author_name=display_name,
+        content=payload.content.strip(),
+    )
+    db.add(comment)
+    db.commit()
+    db.refresh(post)
+    names = _author_name_map(db, current_user.church_id)
+    return _serialize_announcement(post, current_user.id, names)

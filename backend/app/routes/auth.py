@@ -1,0 +1,384 @@
+from datetime import datetime, timedelta, timezone
+import hashlib
+import os
+import re
+import secrets
+from typing import Optional
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.database.connection import get_db
+from app.models.audit import AuditLog
+from app.models.church import Branch, Church, Role
+from app.models.contribution import ContributionCategory
+from app.models.member_invite import MemberInvite
+from app.models.user import AuthToken, User
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    LoginRequest,
+    RefreshTokenRequest,
+    TokenResponse,
+    UserProfileResponse,
+)
+from app.security.dependencies import get_current_user
+from app.security.jwt import create_access_token, generate_opaque_token, hash_opaque_token
+from app.security.password import hash_password, verify_password
+from app.security.permissions import get_user_permissions
+
+router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+
+
+def _hash_invite_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _slugify_church(name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    return base[:80] or "church"
+
+
+def create_member_invite_link(
+    db: Session,
+    *,
+    church_id: uuid.UUID,
+    user_id: uuid.UUID,
+    member_id: uuid.UUID,
+    expires_hours: int = 48,
+) -> str:
+    raw_token = secrets.token_urlsafe(32)
+    invite = MemberInvite(
+        church_id=church_id,
+        user_id=user_id,
+        member_id=member_id,
+        token_hash=_hash_invite_token(raw_token),
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=expires_hours),
+    )
+    db.add(invite)
+    db.flush()
+    return f"{FRONTEND_URL}/set-password?token={raw_token}"
+
+
+class AcceptInviteRequest(BaseModel):
+    token: str = Field(..., min_length=16)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ChurchSignupRequest(BaseModel):
+    church_name: str = Field(..., min_length=2, max_length=200)
+    currency: str = Field(default="GHS", min_length=3, max_length=10)
+    main_branch_name: str = Field(default="Main Branch", min_length=1, max_length=150)
+    branch_address: Optional[str] = None
+    branch_phone: Optional[str] = Field(default=None, max_length=20)
+    admin_full_name: str = Field(..., min_length=1, max_length=255)
+    admin_email: Optional[EmailStr] = None
+    admin_phone: Optional[str] = Field(default=None, max_length=20)
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+def _build_profile_payload(db: Session, user: User) -> dict:
+    role_name, perms = get_user_permissions(db, user)
+    base = UserProfileResponse.model_validate(user).model_dump()
+    base["role_name"] = role_name
+    base["permissions"] = sorted(perms)
+    return base
+
+
+def _issue_session_tokens(db: Session, user: User) -> dict:
+    access_token, _ = create_access_token(
+        subject=str(user.id),
+        church_id=str(user.church_id),
+        role_id=str(user.role_id),
+        branch_id=str(user.branch_id) if user.branch_id else None,
+    )
+
+    raw_refresh, refresh_hash = generate_opaque_token()
+    now = datetime.now(timezone.utc)
+    refresh_expires_at = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+
+    auth_token_row = AuthToken(
+        church_id=user.church_id,
+        user_id=user.id,
+        purpose="refresh",
+        token_hash=refresh_hash,
+        expires_at=refresh_expires_at,
+        revoked_at=None,
+    )
+    db.add(auth_token_row)
+
+    profile = _build_profile_payload(db, user)
+    return {
+        "access_token": access_token,
+        "refresh_token": raw_refresh,
+        "token_type": "bearer",
+        "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        "role_name": profile["role_name"],
+        "permissions": profile["permissions"],
+        "user": profile,
+    }
+
+
+@router.post("/signup", status_code=status.HTTP_201_CREATED)
+def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -> dict:
+    clean_email = payload.admin_email.lower().strip() if payload.admin_email else None
+    clean_phone = payload.admin_phone.strip() if payload.admin_phone else None
+
+    if not clean_email and not clean_phone:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Either admin email or phone number is required",
+        )
+
+    existing_user_conditions = []
+    if clean_email:
+        existing_user_conditions.append(User.email == clean_email)
+    if clean_phone:
+        existing_user_conditions.append(User.phone == clean_phone)
+
+    if db.scalar(select(User).where(or_(*existing_user_conditions))) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email or phone already exists",
+        )
+
+    admin_role = db.scalar(
+        select(Role).where(Role.name.in_(["church_admin", "super_admin"]))
+    )
+    if admin_role is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="System roles are not initialized",
+        )
+
+    slug_base = _slugify_church(payload.church_name)
+    slug = slug_base
+    suffix = 2
+    while db.scalar(select(Church).where(Church.slug == slug)) is not None:
+        slug = f"{slug_base}-{suffix}"
+        suffix += 1
+
+    church = Church(
+        name=payload.church_name.strip(),
+        slug=slug,
+        currency=payload.currency.strip().upper(),
+    )
+    db.add(church)
+    db.flush()
+
+    main_branch = Branch(
+        church_id=church.id,
+        name=payload.main_branch_name.strip(),
+        address=payload.branch_address.strip() if payload.branch_address else None,
+        phone=payload.branch_phone.strip() if payload.branch_phone else None,
+        is_main=True,
+        status="active",
+    )
+    db.add(main_branch)
+    db.flush()
+
+    for cat_name in ("Tithe", "Offering", "Seed / Thanksgiving", "Building / Project"):
+        db.add(
+            ContributionCategory(
+                church_id=church.id,
+                name=cat_name,
+                is_active=True,
+            )
+        )
+
+    admin_user = User(
+        church_id=church.id,
+        branch_id=main_branch.id,
+        role_id=admin_role.id,
+        full_name=payload.admin_full_name.strip(),
+        email=clean_email,
+        phone=clean_phone,
+        password_hash=hash_password(payload.password),
+        must_change_password=False,
+        status="active",
+    )
+    db.add(admin_user)
+    db.flush()
+
+    tokens = _issue_session_tokens(db, admin_user)
+    db.add(
+        AuditLog(
+            church_id=church.id,
+            branch_id=main_branch.id,
+            user_id=admin_user.id,
+            action="church.signed_up",
+            table_name="churches",
+            record_id=church.id,
+            new_value={
+                "church_name": church.name,
+                "main_branch_id": str(main_branch.id),
+                "admin_user_id": str(admin_user.id),
+            },
+        )
+    )
+    db.commit()
+    return tokens
+
+
+@router.post("/login")
+def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
+    identifier = payload.identifier.strip()
+    user = db.scalar(
+        select(User).where(
+            or_(User.email == identifier.lower(), User.phone == identifier)
+        )
+    )
+    if user is None or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+        )
+
+    if user.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is not active",
+        )
+
+    response = _issue_session_tokens(db, user)
+    db.add(
+        AuditLog(
+            church_id=user.church_id,
+            branch_id=user.branch_id,
+            user_id=user.id,
+            action="auth.login",
+            table_name="users",
+            record_id=user.id,
+            new_value={"identifier": identifier},
+        )
+    )
+    db.commit()
+    return response
+
+
+@router.post("/refresh")
+def refresh_tokens(payload: RefreshTokenRequest, db: Session = Depends(get_db)) -> dict:
+    token_hash = hash_opaque_token(payload.refresh_token)
+    now = datetime.now(timezone.utc)
+
+    stored_token = db.scalar(
+        select(AuthToken).where(
+            AuthToken.token_hash == token_hash,
+            AuthToken.purpose == "refresh",
+        )
+    )
+    if (
+        stored_token is None
+        or stored_token.revoked_at is not None
+        or stored_token.expires_at <= now
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid, expired, or revoked refresh token",
+        )
+
+    user = db.scalar(select(User).where(User.id == stored_token.user_id))
+    if user is None or user.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account is inactive or not found",
+        )
+
+    # Rotate refresh token
+    stored_token.revoked_at = now
+    response = _issue_session_tokens(db, user)
+    db.commit()
+    return response
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(payload: RefreshTokenRequest, db: Session = Depends(get_db)) -> None:
+    token_hash = hash_opaque_token(payload.refresh_token)
+    stored_token = db.scalar(
+        select(AuthToken).where(
+            AuthToken.token_hash == token_hash,
+            AuthToken.purpose == "refresh",
+            AuthToken.revoked_at.is_(None),
+        )
+    )
+    if stored_token is not None:
+        stored_token.revoked_at = datetime.now(timezone.utc)
+        db.commit()
+
+
+@router.get("/me")
+def get_me(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return _build_profile_payload(db, current_user)
+
+
+@router.post("/accept-invite")
+def accept_member_invite(payload: AcceptInviteRequest, db: Session = Depends(get_db)) -> dict:
+    token_hash = _hash_invite_token(payload.token.strip())
+    invite = db.scalar(select(MemberInvite).where(MemberInvite.token_hash == token_hash))
+    if invite is None or not invite.is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This invite link is invalid or has expired",
+        )
+
+    user = db.scalar(select(User).where(User.id == invite.user_id))
+    if user is None or user.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User account is inactive or not found",
+        )
+
+    now = datetime.now(timezone.utc)
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    invite.used_at = now
+
+    response = _issue_session_tokens(db, user)
+    db.add(
+        AuditLog(
+            church_id=user.church_id,
+            branch_id=user.branch_id,
+            user_id=user.id,
+            action="auth.invite_accepted",
+            table_name="users",
+            record_id=user.id,
+            new_value={"member_id": str(invite.member_id)},
+        )
+    )
+    db.commit()
+    return response
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+
+    current_user.password_hash = hash_password(payload.new_password)
+    current_user.must_change_password = False
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=current_user.branch_id,
+            user_id=current_user.id,
+            action="auth.password_changed",
+            table_name="users",
+            record_id=current_user.id,
+        )
+    )
+    db.commit()

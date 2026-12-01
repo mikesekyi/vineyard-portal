@@ -1,0 +1,108 @@
+from datetime import date
+import secrets
+from typing import Optional
+import uuid
+
+from sqlalchemy import (
+    Boolean,
+    Date,
+    ForeignKey,
+    ForeignKeyConstraint,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database.connection import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin
+
+
+class Department(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    __tablename__ = "departments"
+    __table_args__ = (
+        UniqueConstraint("branch_id", "name", name="uq_departments_branch_name"),
+        UniqueConstraint("id", "church_id", name="uq_departments_id_church"),
+        ForeignKeyConstraint(
+            ["branch_id", "church_id"],
+            ["branches.id", "branches.church_id"],
+            name="fk_departments_branch_church",
+        ),
+    )
+
+    church_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("churches.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    branch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class Member(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "members"
+    __table_args__ = (
+        UniqueConstraint("id", "church_id", name="uq_members_id_church"),
+        UniqueConstraint("user_id", name="uq_members_user_id"),
+        UniqueConstraint("qr_token", name="uq_members_qr_token"),
+        ForeignKeyConstraint(
+            ["branch_id", "church_id"],
+            ["branches.id", "branches.church_id"],
+            name="fk_members_branch_church",
+        ),
+        ForeignKeyConstraint(
+            ["user_id", "church_id"],
+            ["users.id", "users.church_id"],
+            name="fk_members_user_church",
+        ),
+    )
+
+    church_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("churches.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    branch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    first_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    last_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    phone: Mapped[str] = mapped_column(String(20), nullable=False)
+    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    gender: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    date_of_birth: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    membership_status: Mapped[str] = mapped_column(String(50), nullable=False, default="active")
+    qr_token: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+        unique=True,
+        index=True,
+        default=lambda: secrets.token_urlsafe(12),
+    )
+
+
+class MemberDepartment(CreatedAtMixin, Base):
+    __tablename__ = "member_departments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["member_id", "church_id"],
+            ["members.id", "members.church_id"],
+            name="fk_member_departments_member_church",
+        ),
+        ForeignKeyConstraint(
+            ["department_id", "church_id"],
+            ["departments.id", "departments.church_id"],
+            name="fk_member_departments_department_church",
+        ),
+    )
+
+    church_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("churches.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    member_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    department_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    role: Mapped[str] = mapped_column(String(50), nullable=False, default="member")
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
