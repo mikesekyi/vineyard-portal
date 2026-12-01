@@ -19,6 +19,7 @@ router = APIRouter(prefix="/api", tags=["Events, Attendance & Department Roles"]
 STAFF_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer")
 STAFF_READ_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 ADMIN_ROLES = ("super_admin", "church_admin", "branch_admin")
+DEPT_LEADER_ROLES = ("hod", "assistant_hod")
 
 
 class EventCreate(BaseModel):
@@ -55,6 +56,13 @@ class AssignDepartmentRoleRequest(BaseModel):
     is_primary: bool = False
 
 
+class DepartmentProjectCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    description: str | None = Field(default=None, max_length=1000)
+    target_amount: float = Field(default=0.0, ge=0)
+    status: str = Field(default="active", pattern="^(planned|active|completed|on_hold)$")
+
+
 def _extract_qr_token(qr_payload: str) -> str:
     raw = qr_payload.strip()
     if raw.startswith("VY-EVT:"):
@@ -82,11 +90,7 @@ def _get_user_role_name(db: Session, current_user) -> str:
     return role_row.name.strip().lower() if role_row and role_row.name else ""
 
 
-def _can_access_department_workspace(db: Session, current_user, department_id: UUID) -> bool:
-    role_name = _get_user_role_name(db, current_user)
-    if role_name in ADMIN_ROLES:
-        return True
-
+def _get_department_role(db: Session, current_user, department_id: UUID) -> str | None:
     member = (
         db.query(Member)
         .filter(
@@ -96,7 +100,7 @@ def _can_access_department_workspace(db: Session, current_user, department_id: U
         .first()
     )
     if not member:
-        return False
+        return None
 
     membership = (
         db.query(MemberDepartment)
@@ -107,7 +111,22 @@ def _can_access_department_workspace(db: Session, current_user, department_id: U
         )
         .first()
     )
-    return membership is not None
+    return membership.role.strip().lower() if membership and membership.role else None
+
+
+def _can_access_department_workspace(db: Session, current_user, department_id: UUID) -> bool:
+    role_name = _get_user_role_name(db, current_user)
+    if role_name in ADMIN_ROLES:
+        return True
+    return _get_department_role(db, current_user, department_id) is not None
+
+
+def _can_manage_department(db: Session, current_user, department_id: UUID) -> bool:
+    role_name = _get_user_role_name(db, current_user)
+    if role_name in ADMIN_ROLES:
+        return True
+    dept_role = _get_department_role(db, current_user, department_id)
+    return dept_role in DEPT_LEADER_ROLES
 
 
 def _serialize_event(ev: ChurchEvent, attendance_count: int = 0) -> dict:
@@ -142,6 +161,12 @@ def list_department_members(
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found.")
 
+    if not _can_access_department_workspace(db, current_user, department_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this department.",
+        )
+
     rows = (
         db.query(MemberDepartment, Member)
         .join(Member, Member.id == MemberDepartment.member_id)
@@ -175,8 +200,14 @@ def assign_member_department_role(
     member_id: UUID,
     payload: AssignDepartmentRoleRequest,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles(*ADMIN_ROLES)),
+    current_user=Depends(get_current_user),
 ):
+    if not _can_manage_department(db, current_user, payload.department_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins or department HODs can assign department members or roles.",
+        )
+
     mem = (
         db.query(Member)
         .filter(Member.id == member_id, Member.church_id == current_user.church_id)
@@ -281,6 +312,9 @@ def get_department_workspace(
             detail="You are not assigned to this department.",
         )
 
+    dept_role = _get_department_role(db, current_user, department_id)
+    can_manage = _can_manage_department(db, current_user, department_id)
+
     member_rows = (
         db.query(MemberDepartment, Member)
         .join(Member, Member.id == MemberDepartment.member_id)
@@ -305,7 +339,7 @@ def get_department_workspace(
         for md, mem in member_rows
     ]
 
-    hods = [m for m in members_data if m["role"] == "hod"]
+    hods = [m for m in members_data if m["role"] in DEPT_LEADER_ROLES]
 
     ev_list = (
         db.query(ChurchEvent)
@@ -353,6 +387,8 @@ def get_department_workspace(
             "name": dept.name,
             "description": dept.description,
         },
+        "current_user_dept_role": dept_role,
+        "can_manage_department": can_manage,
         "hods": hods,
         "members": members_data,
         "events": events_data,
@@ -385,7 +421,7 @@ def list_events(
 def create_event(
     payload: EventCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles(*STAFF_WRITE_ROLES)),
+    current_user=Depends(get_current_user),
 ):
     if payload.department_id:
         dept = (
@@ -395,6 +431,18 @@ def create_event(
         )
         if not dept:
             raise HTTPException(status_code=404, detail="Department not found in your church.")
+        if not _can_manage_department(db, current_user, payload.department_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only staff or department HODs can create events for this department.",
+            )
+    else:
+        role_name = _get_user_role_name(db, current_user)
+        if role_name not in STAFF_WRITE_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions to create church-wide events.",
+            )
 
     ev = ChurchEvent(
         church_id=current_user.church_id,

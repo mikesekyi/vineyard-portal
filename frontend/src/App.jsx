@@ -103,6 +103,8 @@ const EMPTY_SIGNUP_FORM = {
   password: "",
 };
 
+const DEPT_LEADER_ROLES = new Set(["hod", "assistant_hod"]);
+
 function decodeJwtPayload(token) {
   try {
     const part = token.split(".")[1];
@@ -155,10 +157,12 @@ export default function App() {
   const [inactiveError, setInactiveError] = useState("");
   const [memberMsg, setMemberMsg] = useState("");
 
-  // Departments & Roles + Projects/Causes state
+  // Departments & Roles + Workspace / Projects state
   const [departments, setDepartments] = useState([]);
   const [deptCauses, setDeptCauses] = useState([]);
-  const [deptModalMode, setDeptModalMode] = useState(null); // null | "create" | "assign" | "project" | "view"
+  const [leaderDeptIds, setLeaderDeptIds] = useState(() => new Set());
+  const [workspaceDeptId, setWorkspaceDeptId] = useState("");
+  const [deptModalMode, setDeptModalMode] = useState(null); // null | "create" | "assign" | "project"
   const [newDeptBranchId, setNewDeptBranchId] = useState("");
   const [newDeptName, setNewDeptName] = useState("");
   const [newDeptDesc, setNewDeptDesc] = useState("");
@@ -173,7 +177,6 @@ export default function App() {
   const [projectTarget, setProjectTarget] = useState("0.00");
   const [selectedDeptId, setSelectedDeptId] = useState("");
   const [deptWorkspace, setDeptWorkspace] = useState(null);
-  const [viewedDeptDetail, setViewedDeptDetail] = useState(null);
   const [deptMsg, setDeptMsg] = useState("");
 
   // Events & Attendance state
@@ -284,6 +287,10 @@ export default function App() {
 
   const hasPermission = (perm) => permissions.has(perm);
 
+  const isGlobalAdmin = ["super_admin", "church_admin", "branch_admin"].includes(roleName);
+  const isAnyDeptLeader = leaderDeptIds.size > 0;
+  const canViewDepartments = hasPermission("departments.view") || isAnyDeptLeader;
+
   const canManageRoles =
     roleName === "super_admin" || roleName === "church_admin" || hasPermission("roles.manage");
 
@@ -293,54 +300,39 @@ export default function App() {
     hasPermission("branches.manage") ||
     hasPermission("roles.manage");
 
-  const canEditAnnouncements =
-    roleName === "super_admin" || roleName === "church_admin" || roleName === "branch_admin";
+  const canEditAnnouncements = isGlobalAdmin;
 
-  const canWriteMembers =
-    roleName === "super_admin" ||
-    roleName === "church_admin" ||
-    roleName === "branch_admin" ||
-    hasPermission("members.write");
+  const canWriteMembers = isGlobalAdmin || hasPermission("members.write");
 
-  const canWriteDepartments =
-    roleName === "super_admin" ||
-    roleName === "church_admin" ||
-    roleName === "branch_admin" ||
-    hasPermission("departments.write");
+  const canWriteDepartments = isGlobalAdmin || hasPermission("departments.write");
 
   const canAssignDeptRoles =
-    roleName === "super_admin" ||
-    roleName === "church_admin" ||
-    roleName === "branch_admin" ||
-    hasPermission("departments.assign_roles");
+    isGlobalAdmin || hasPermission("departments.assign_roles") || isAnyDeptLeader;
+
+  const canManageDeptWorkspace = (deptId) => {
+    if (isGlobalAdmin || hasPermission("departments.write") || hasPermission("departments.assign_roles")) {
+      return true;
+    }
+    if (!deptId) return isAnyDeptLeader;
+    return leaderDeptIds.has(String(deptId));
+  };
 
   const canWriteEvents =
-    roleName === "super_admin" ||
-    roleName === "church_admin" ||
-    roleName === "branch_admin" ||
-    roleName === "treasurer" ||
-    hasPermission("events.write");
+    isGlobalAdmin || roleName === "treasurer" || hasPermission("events.write") || isAnyDeptLeader;
 
   const canWriteContributions =
-    roleName === "super_admin" ||
-    roleName === "church_admin" ||
-    roleName === "branch_admin" ||
-    roleName === "treasurer" ||
-    hasPermission("contributions.write");
+    isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.write");
 
   const canManageCategories =
-    roleName === "super_admin" ||
-    roleName === "church_admin" ||
-    roleName === "branch_admin" ||
-    roleName === "treasurer" ||
-    hasPermission("categories.manage");
+    isGlobalAdmin || roleName === "treasurer" || hasPermission("categories.manage");
 
   const canVoidContributions =
-    roleName === "super_admin" ||
-    roleName === "church_admin" ||
-    roleName === "branch_admin" ||
-    roleName === "treasurer" ||
-    hasPermission("contributions.void");
+    isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.void");
+
+  const activeWorkspaceDept = useMemo(
+    () => departments.find((d) => String(d.id) === String(workspaceDeptId)) || null,
+    [departments, workspaceDeptId]
+  );
 
   const branchNameById = useMemo(() => {
     const map = {};
@@ -391,8 +383,35 @@ export default function App() {
     setActiveTab("overview");
   }
 
+  async function detectLeaderDepartments(deptList, currentUserId) {
+    if (!token || !Array.isArray(deptList) || deptList.length === 0) {
+      setLeaderDeptIds(new Set());
+      return new Set();
+    }
+    const foundIds = new Set();
+    await Promise.all(
+      deptList.map(async (d) => {
+        const ws = await apiFetch(`/api/departments/${d.id}/workspace`).catch(() => null);
+        if (!ws) return;
+        const deptRole = (ws.current_user_dept_role || "").toString().trim().toLowerCase();
+        if (DEPT_LEADER_ROLES.has(deptRole)) {
+          foundIds.add(String(d.id));
+          return;
+        }
+        const matchedMember = (ws.members || []).find(
+          (m) => currentUserId && String(m.user_id || "") === String(currentUserId)
+        );
+        if (matchedMember && DEPT_LEADER_ROLES.has((matchedMember.role || "").toLowerCase())) {
+          foundIds.add(String(d.id));
+        }
+      })
+    );
+    setLeaderDeptIds(foundIds);
+    return foundIds;
+  }
+
   async function loadMembers() {
-    if (!token || !hasPermission("members.view")) return;
+    if (!token) return;
     const params = new URLSearchParams();
     if (memberBranchFilter) params.set("branch_id", memberBranchFilter);
     if (memberStatusFilter) params.set("membership_status", memberStatusFilter);
@@ -426,7 +445,7 @@ export default function App() {
     });
   }
 
-  async function loadDepartmentsAndWorkspace(deptIdOverride = null) {
+  async function loadDepartmentsAndWorkspace(deptIdOverride = null, openWorkspace = false) {
     if (!token) return;
     const [deptRows, causeRows] = await Promise.all([
       apiFetch("/api/departments").catch(() => []),
@@ -436,28 +455,56 @@ export default function App() {
     const causes = Array.isArray(causeRows) ? causeRows : [];
     setDepartments(list);
     setDeptCauses(causes);
+
+    const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
+    const foundLeaderIds = await detectLeaderDepartments(list, userId);
+
     if (list.length > 0) {
-      if (!assignDeptId) setAssignDeptId(String(list[0].id));
-      if (!eventDeptId) setEventDeptId(String(list[0].id));
-      if (!welfareDeptId) setWelfareDeptId(String(list[0].id));
-      if (!projectDeptId) setProjectDeptId(String(list[0].id));
-      const targetId = deptIdOverride || selectedDeptId || String(list[0].id);
-      setSelectedDeptId(targetId);
-      const ws = await apiFetch(`/api/departments/${targetId}/workspace`).catch(() => null);
-      setDeptWorkspace(ws);
+      const defaultDeptId =
+        deptIdOverride ||
+        workspaceDeptId ||
+        selectedDeptId ||
+        (foundLeaderIds.size > 0 ? Array.from(foundLeaderIds)[0] : String(list[0].id));
+
+      if (!assignDeptId) setAssignDeptId(defaultDeptId);
+      if (!eventDeptId) setEventDeptId(defaultDeptId);
+      if (!welfareDeptId) setWelfareDeptId(defaultDeptId);
+      if (!projectDeptId) setProjectDeptId(defaultDeptId);
+      setSelectedDeptId(defaultDeptId);
+
+      if (openWorkspace || workspaceDeptId) {
+        const targetWsId = deptIdOverride || workspaceDeptId || defaultDeptId;
+        setWorkspaceDeptId(targetWsId);
+        const ws = await apiFetch(`/api/departments/${targetWsId}/workspace`).catch(() => null);
+        setDeptWorkspace(ws);
+      } else {
+        const ws = await apiFetch(`/api/departments/${defaultDeptId}/workspace`).catch(() => null);
+        setDeptWorkspace(ws);
+      }
+    } else {
+      setDeptWorkspace(null);
     }
   }
 
-  async function handleOpenViewDepartment(dept) {
+  async function handleEnterDepartmentWorkspace(dept) {
     setDeptMsg("");
-    setViewedDeptDetail({ department: dept, workspace: null });
+    const idStr = String(dept.id);
+    setWorkspaceDeptId(idStr);
+    setSelectedDeptId(idStr);
+    setAssignDeptId(idStr);
+    setProjectDeptId(idStr);
+    if (dept.branch_id) setProjectBranchId(String(dept.branch_id));
     try {
-      const ws = await apiFetch(`/api/departments/${dept.id}/workspace`).catch(() => null);
-      setViewedDeptDetail({ department: dept, workspace: ws });
-      setDeptModalMode("view");
+      const ws = await apiFetch(`/api/departments/${dept.id}/workspace`);
+      setDeptWorkspace(ws);
     } catch (err) {
       setDeptMsg(err.message);
     }
+  }
+
+  function handleExitDepartmentWorkspace() {
+    setWorkspaceDeptId("");
+    setDeptMsg("");
   }
 
   async function loadEventsAndAttendance(eventIdOverride = null) {
@@ -524,13 +571,16 @@ export default function App() {
       apiFetch("/api/contributions").catch(() => []),
       apiFetch("/api/announcements?category=all").catch(() => []),
     ]);
+    const deptList = Array.isArray(deptRows) ? deptRows : [];
     setSummary(sumData);
-    setDepartments(Array.isArray(deptRows) ? deptRows : []);
+    setDepartments(deptList);
     if (Array.isArray(memRows)) setMembers(memRows);
     const cList = Array.isArray(contribRows) ? contribRows : [];
     setContributions(cList);
     setRecentContributions(cList.slice(0, 8));
     if (Array.isArray(postsData)) setAnnouncements(postsData);
+    const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
+    await detectLeaderDepartments(deptList, userId);
   }
 
   async function loadReportsAndAudits() {
@@ -559,17 +609,23 @@ export default function App() {
       const profile = await apiFetch("/api/auth/me");
       setMe(profile);
 
-      const [rolesData, branchesData, churchData, postsData] = await Promise.all([
+      const [rolesData, branchesData, churchData, deptData, postsData] = await Promise.all([
         apiFetch("/api/roles").catch(() => []),
         apiFetch("/api/branches").catch(() => []),
         apiFetch("/api/church").catch(() => null),
+        apiFetch("/api/departments").catch(() => []),
         apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(() => []),
       ]);
 
       const branchList = Array.isArray(branchesData) ? branchesData : [];
+      const deptList = Array.isArray(deptData) ? deptData : [];
       setRoles(Array.isArray(rolesData) ? rolesData : []);
       setBranches(branchList);
+      setDepartments(deptList);
       setAnnouncements(Array.isArray(postsData) ? postsData : []);
+
+      const userId = profile?.id || profile?.user_id || jwtClaims.sub || jwtClaims.user_id;
+      await detectLeaderDepartments(deptList, userId);
 
       if (churchData) {
         setChurch(churchData);
@@ -698,6 +754,8 @@ export default function App() {
     setToken("");
     setRefreshToken("");
     setMe(null);
+    setLeaderDeptIds(new Set());
+    setWorkspaceDeptId("");
   }
 
   function closeMemberModal() {
@@ -882,20 +940,21 @@ export default function App() {
 
   async function handleAssignDeptRole(e) {
     e.preventDefault();
-    if (!assignMemberId || !assignDeptId) return;
+    const targetDeptId = assignDeptId || workspaceDeptId;
+    if (!assignMemberId || !targetDeptId) return;
     setDeptMsg("");
     try {
       await apiFetch(`/api/members/${assignMemberId}/departments`, {
         method: "POST",
         body: JSON.stringify({
-          department_id: assignDeptId,
+          department_id: targetDeptId,
           role: assignDeptRole,
           is_primary: assignPrimary,
         }),
       });
       setDeptModalMode(null);
       setDeptMsg(`Assigned ${assignDeptRole} role.`);
-      await loadDepartmentsAndWorkspace(assignDeptId);
+      await loadDepartmentsAndWorkspace(targetDeptId, Boolean(workspaceDeptId));
     } catch (err) {
       setDeptMsg(err.message);
     }
@@ -903,14 +962,20 @@ export default function App() {
 
   async function handleCreateDepartmentProject(e) {
     e.preventDefault();
-    if (!projectDeptId) return;
+    const targetDeptId = projectDeptId || workspaceDeptId;
+    if (!targetDeptId) return;
+    const targetBranchId =
+      projectBranchId ||
+      activeWorkspaceDept?.branch_id ||
+      deptWorkspace?.department?.branch_id ||
+      (branches[0] ? String(branches[0].id) : "");
     setDeptMsg("");
     try {
       await apiFetch("/api/department-finance/causes", {
         method: "POST",
         body: JSON.stringify({
-          branch_id: projectBranchId,
-          department_id: projectDeptId,
+          branch_id: targetBranchId,
+          department_id: targetDeptId,
           title: projectTitle.trim(),
           description: projectDesc.trim() || null,
           target_amount: Number(projectTarget || 0),
@@ -922,7 +987,7 @@ export default function App() {
       setProjectTarget("0.00");
       setDeptModalMode(null);
       setDeptMsg("Department project created.");
-      await loadDepartmentsAndWorkspace(projectDeptId);
+      await loadDepartmentsAndWorkspace(targetDeptId, Boolean(workspaceDeptId));
     } catch (err) {
       setDeptMsg(err.message);
     }
@@ -1325,7 +1390,7 @@ export default function App() {
       { key: "overview", label: "Dashboard Overview", allowed: hasPermission("dashboard.view") },
       { key: "members", label: "Members & Directory", allowed: hasPermission("members.view") },
       { key: "announcements", label: "Newsletter & Announcements", allowed: true },
-      { key: "departments", label: "Departments & Projects", allowed: hasPermission("departments.view") },
+      { key: "departments", label: "Departments & Projects", allowed: canViewDepartments },
       { key: "events", label: "Events & Attendance", allowed: true },
       { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
       { key: "contributions", label: "Contributions", allowed: hasPermission("contributions.view") },
@@ -1338,7 +1403,7 @@ export default function App() {
       { key: "roles", label: "Roles & Permissions", allowed: canManageRoles },
     ];
     return items.filter((item) => item.allowed);
-  }, [permissions, canManageRoles, canManageBranchesAndChurch]);
+  }, [permissions, canViewDepartments, canManageRoles, canManageBranchesAndChurch]);
 
   if (!token) {
     return (
@@ -1609,119 +1674,240 @@ export default function App() {
 
           {activeTab === "departments" && (
             <section className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-bold text-emerald-950">Departments & Projects</h2>
-                  <p className="text-sm text-emerald-800/80">
-                    View existing departments, inspect department workspaces, assign roles, and track departmental projects.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {canWriteDepartments && (
-                    <button
-                      type="button"
-                      onClick={() => setDeptModalMode("create")}
-                      className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                    >
-                      Create Department
-                    </button>
-                  )}
-                  {canAssignDeptRoles && (
-                    <button
-                      type="button"
-                      onClick={() => setDeptModalMode("assign")}
-                      className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
-                    >
-                      Assign Role
-                    </button>
-                  )}
-                  {canWriteDepartments && (
-                    <button
-                      type="button"
-                      onClick={() => setDeptModalMode("project")}
-                      className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-                    >
-                      New Project / Cause
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {deptMsg && (
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
-                  {deptMsg}
-                </div>
-              )}
-
-              {/* Existing Departments List */}
-              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
-                    <tr>
-                      <th className="py-3 px-4">Department</th>
-                      <th className="py-3 px-4">Branch</th>
-                      <th className="py-3 px-4">Description</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-emerald-50">
-                    {departments.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="py-6 px-4 text-center text-emerald-800/70">
-                          No departments created yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      departments.map((d) => (
-                        <tr key={d.id} className="hover:bg-emerald-50/40">
-                          <td className="py-3 px-4 font-medium">{d.name}</td>
-                          <td className="py-3 px-4">{branchNameById[String(d.branch_id)] || "—"}</td>
-                          <td className="py-3 px-4">{d.description || "—"}</td>
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenViewDepartment(d)}
-                              className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
-                            >
-                              View Department
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Department Projects / Causes List */}
-              <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-                <h3 className="font-semibold text-base text-emerald-950">Department Projects & Causes</h3>
-                {deptCauses.length === 0 ? (
-                  <p className="text-sm text-emerald-800/70">No department projects or causes yet.</p>
-                ) : (
-                  <div className="divide-y divide-emerald-50 text-sm">
-                    {deptCauses.map((c) => (
-                      <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="font-medium text-emerald-950">{c.title}</span>
-                          <span className="text-xs text-emerald-700 ml-2">
-                            {c.department_name || branchNameById[String(c.department_id)] || "Department"}
-                          </span>
-                          {c.description && (
-                            <p className="text-xs text-emerald-800/75 mt-0.5">{c.description}</p>
-                          )}
-                        </div>
-                        <div className="text-right text-xs">
-                          <span className="font-semibold text-emerald-900">
-                            {c.currency || church?.currency || "GHS"} {c.collected_amount ?? "0.00"} /{" "}
-                            {c.target_amount ?? "0.00"}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+              {workspaceDeptId && activeWorkspaceDept ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-semibold uppercase text-emerald-700">
+                        Department Workspace
+                      </span>
+                      <h2 className="text-xl font-bold text-emerald-950">{activeWorkspaceDept.name}</h2>
+                      <p className="text-sm text-emerald-800/80">
+                        {activeWorkspaceDept.description || "Manage department members, projects, and activity."}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {canManageDeptWorkspace(activeWorkspaceDept.id) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAssignDeptId(String(activeWorkspaceDept.id));
+                              setDeptModalMode("assign");
+                            }}
+                            className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                          >
+                            Assign Member / Role
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProjectDeptId(String(activeWorkspaceDept.id));
+                              if (activeWorkspaceDept.branch_id) {
+                                setProjectBranchId(String(activeWorkspaceDept.branch_id));
+                              }
+                              setDeptModalMode("project");
+                            }}
+                            className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                          >
+                            New Project / Cause
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleExitDepartmentWorkspace}
+                        className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                      >
+                        ← All Departments
+                      </button>
+                    </div>
                   </div>
-                )}
-              </div>
+
+                  {deptMsg && (
+                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                      {deptMsg}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                      <h3 className="font-semibold text-base text-emerald-950">
+                        Department Members ({deptWorkspace?.members?.length || 0})
+                      </h3>
+                      {(deptWorkspace?.members || []).length === 0 ? (
+                        <p className="text-sm text-emerald-800/70">No members assigned yet.</p>
+                      ) : (
+                        <div className="divide-y divide-emerald-50 text-sm">
+                          {(deptWorkspace?.members || []).map((dm) => (
+                            <div key={dm.member_id} className="py-2 flex items-center justify-between gap-2">
+                              <div>
+                                <div className="font-medium text-emerald-950">{dm.full_name}</div>
+                                <div className="text-xs text-emerald-700">{dm.phone || "—"}</div>
+                              </div>
+                              <span className="px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-xs font-medium">
+                                {dm.role}
+                                {dm.is_primary ? " • Primary" : ""}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                      <h3 className="font-semibold text-base text-emerald-950">Department Projects / Causes</h3>
+                      {deptCauses.filter(
+                        (c) => String(c.department_id) === String(activeWorkspaceDept.id)
+                      ).length === 0 ? (
+                        <p className="text-sm text-emerald-800/70">No projects for this department yet.</p>
+                      ) : (
+                        <div className="divide-y divide-emerald-50 text-sm">
+                          {deptCauses
+                            .filter((c) => String(c.department_id) === String(activeWorkspaceDept.id))
+                            .map((c) => (
+                              <div key={c.id} className="py-2 flex items-center justify-between gap-2">
+                                <div>
+                                  <div className="font-medium text-emerald-950">{c.title}</div>
+                                  {c.description && (
+                                    <div className="text-xs text-emerald-700">{c.description}</div>
+                                  )}
+                                </div>
+                                <span className="text-xs font-semibold text-emerald-900">
+                                  {c.currency || church?.currency || "GHS"} {c.collected_amount ?? "0.00"} /{" "}
+                                  {c.target_amount ?? "0.00"}
+                                </span>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-xl font-bold text-emerald-950">Departments & Projects</h2>
+                      <p className="text-sm text-emerald-800/80">
+                        View existing departments, open department workspaces, assign roles, and track departmental projects.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {canWriteDepartments && (
+                        <button
+                          type="button"
+                          onClick={() => setDeptModalMode("create")}
+                          className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                        >
+                          Create Department
+                        </button>
+                      )}
+                      {canAssignDeptRoles && (
+                        <button
+                          type="button"
+                          onClick={() => setDeptModalMode("assign")}
+                          className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                        >
+                          Assign Role
+                        </button>
+                      )}
+                      {(canWriteDepartments || isAnyDeptLeader) && (
+                        <button
+                          type="button"
+                          onClick={() => setDeptModalMode("project")}
+                          className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                        >
+                          New Project / Cause
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {deptMsg && (
+                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                      {deptMsg}
+                    </div>
+                  )}
+
+                  {/* Existing Departments List */}
+                  <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                        <tr>
+                          <th className="py-3 px-4">Department</th>
+                          <th className="py-3 px-4">Branch</th>
+                          <th className="py-3 px-4">Description</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-emerald-50">
+                        {departments.length === 0 ? (
+                          <tr>
+                            <td colSpan={4} className="py-6 px-4 text-center text-emerald-800/70">
+                              No departments created yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          departments.map((d) => (
+                            <tr key={d.id} className="hover:bg-emerald-50/40">
+                              <td className="py-3 px-4 font-medium">
+                                <span>{d.name}</span>
+                                {leaderDeptIds.has(String(d.id)) && (
+                                  <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                    Department Leader
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4">{branchNameById[String(d.branch_id)] || "—"}</td>
+                              <td className="py-3 px-4">{d.description || "—"}</td>
+                              <td className="py-3 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEnterDepartmentWorkspace(d)}
+                                  className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                                >
+                                  Open Workspace
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Department Projects / Causes List */}
+                  <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                    <h3 className="font-semibold text-base text-emerald-950">Department Projects & Causes</h3>
+                    {deptCauses.length === 0 ? (
+                      <p className="text-sm text-emerald-800/70">No department projects or causes yet.</p>
+                    ) : (
+                      <div className="divide-y divide-emerald-50 text-sm">
+                        {deptCauses.map((c) => (
+                          <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-medium text-emerald-950">{c.title}</span>
+                              <span className="text-xs text-emerald-700 ml-2">
+                                {c.department_name || branchNameById[String(c.department_id)] || "Department"}
+                              </span>
+                              {c.description && (
+                                <p className="text-xs text-emerald-800/75 mt-0.5">{c.description}</p>
+                              )}
+                            </div>
+                            <div className="text-right text-xs">
+                              <span className="font-semibold text-emerald-900">
+                                {c.currency || church?.currency || "GHS"} {c.collected_amount ?? "0.00"} /{" "}
+                                {c.target_amount ?? "0.00"}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
 
               {/* Create Department Modal */}
               {deptModalMode === "create" && canWriteDepartments && (
@@ -1833,11 +2019,13 @@ export default function App() {
                           onChange={(e) => setAssignDeptId(e.target.value)}
                           className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                         >
-                          {departments.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.name}
-                            </option>
-                          ))}
+                          {departments
+                            .filter((d) => isGlobalAdmin || leaderDeptIds.has(String(d.id)))
+                            .map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
+                            ))}
                         </select>
                       </div>
                       <div>
@@ -1882,7 +2070,7 @@ export default function App() {
               )}
 
               {/* Create Department Project / Cause Modal */}
-              {deptModalMode === "project" && canWriteDepartments && (
+              {deptModalMode === "project" && (canWriteDepartments || isAnyDeptLeader) && (
                 <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
                   <form
                     onSubmit={handleCreateDepartmentProject}
@@ -1922,11 +2110,13 @@ export default function App() {
                           onChange={(e) => setProjectDeptId(e.target.value)}
                           className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                         >
-                          {departments.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.name}
-                            </option>
-                          ))}
+                          {departments
+                            .filter((d) => isGlobalAdmin || leaderDeptIds.has(String(d.id)))
+                            .map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
+                            ))}
                         </select>
                       </div>
                     </div>
@@ -1977,81 +2167,6 @@ export default function App() {
                       </button>
                     </div>
                   </form>
-                </div>
-              )}
-
-              {/* View Department Modal */}
-              {deptModalMode === "view" && viewedDeptDetail && (
-                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-                  <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 className="text-lg font-bold text-emerald-950">
-                          {viewedDeptDetail.department?.name}
-                        </h3>
-                        <p className="text-xs text-emerald-700">
-                          {viewedDeptDetail.department?.description || "Department overview"}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeptModalMode(null);
-                          setViewedDeptDetail(null);
-                        }}
-                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
-                      >
-                        Close
-                      </button>
-                    </div>
-
-                    <div className="border-t border-emerald-100 pt-3 space-y-2 text-sm">
-                      <h4 className="font-semibold text-xs uppercase text-emerald-800">
-                        Assigned Members ({viewedDeptDetail.workspace?.members?.length || 0})
-                      </h4>
-                      {(viewedDeptDetail.workspace?.members || []).length === 0 ? (
-                        <p className="text-xs text-emerald-800/70">No members assigned yet.</p>
-                      ) : (
-                        <ul className="divide-y divide-emerald-50">
-                          {(viewedDeptDetail.workspace?.members || []).map((dm) => (
-                            <li key={dm.member_id} className="py-1.5 flex items-center justify-between text-xs">
-                              <span className="font-medium">{dm.full_name}</span>
-                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-                                {dm.role}
-                                {dm.is_primary ? " • Primary" : ""}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-
-                    <div className="border-t border-emerald-100 pt-3 space-y-2 text-sm">
-                      <h4 className="font-semibold text-xs uppercase text-emerald-800">
-                        Projects / Causes
-                      </h4>
-                      {deptCauses.filter(
-                        (c) => String(c.department_id) === String(viewedDeptDetail.department?.id)
-                      ).length === 0 ? (
-                        <p className="text-xs text-emerald-800/70">No projects for this department.</p>
-                      ) : (
-                        <ul className="divide-y divide-emerald-50">
-                          {deptCauses
-                            .filter(
-                              (c) => String(c.department_id) === String(viewedDeptDetail.department?.id)
-                            )
-                            .map((c) => (
-                              <li key={c.id} className="py-1.5 flex items-center justify-between text-xs">
-                                <span className="font-medium">{c.title}</span>
-                                <span>
-                                  {c.collected_amount ?? "0.00"} / {c.target_amount ?? "0.00"}
-                                </span>
-                              </li>
-                            ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
                 </div>
               )}
             </section>
