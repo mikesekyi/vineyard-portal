@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.models.audit import AuditLog
-from app.models.church import Branch, Role
+from app.models.church import Branch, Church, Role
 from app.models.user import User
 from app.schemas.directory import (
     BranchCreate,
@@ -29,6 +29,14 @@ ADMIN_ROLES = ("super_admin", "church_admin", "branch_admin")
 CHURCH_ADMIN_ROLES = ("super_admin", "church_admin")
 
 SYSTEM_ROLE_NAMES = {"super_admin", "church_admin", "branch_admin", "treasurer", "auditor", "member"}
+
+
+class ChurchUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    currency: Optional[str] = Field(default=None, min_length=2, max_length=10)
+    timezone: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    address: Optional[str] = None
+    phone: Optional[str] = None
 
 
 class RoleCreateRequest(BaseModel):
@@ -54,6 +62,17 @@ def _sanitize_permissions(perms: list[str] | None) -> list[str]:
     valid_set = set(ALL_PERMISSIONS)
     cleaned = sorted({p.strip() for p in perms if p and p.strip() in valid_set})
     return cleaned
+
+
+def _serialize_church(church: Church) -> dict:
+    return {
+        "id": str(church.id),
+        "name": church.name,
+        "currency": church.currency,
+        "timezone": church.timezone,
+        "address": church.address,
+        "phone": church.phone,
+    }
 
 
 def _serialize_role(role: Role) -> dict:
@@ -93,6 +112,59 @@ def _serialize_user(user: User) -> dict:
         "must_change_password": user.must_change_password,
         "status": user.status,
     }
+
+
+# --- Church Organization ---
+
+@router.get("/church")
+def get_church(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    church = db.scalar(select(Church).where(Church.id == current_user.church_id))
+    if church is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Church not found")
+    return _serialize_church(church)
+
+
+@router.patch("/church")
+def update_church(
+    payload: ChurchUpdate,
+    current_user: User = Depends(require_roles(*CHURCH_ADMIN_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    church = db.scalar(select(Church).where(Church.id == current_user.church_id))
+    if church is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Church not found")
+
+    old_snapshot = _serialize_church(church)
+
+    if payload.name is not None:
+        church.name = payload.name.strip()
+    if payload.currency is not None:
+        church.currency = payload.currency.strip().upper()
+    if payload.timezone is not None:
+        church.timezone = payload.timezone.strip()
+    if payload.address is not None:
+        church.address = payload.address.strip() or None
+    if payload.phone is not None:
+        church.phone = payload.phone.strip() or None
+
+    db.add(
+        AuditLog(
+            church_id=church.id,
+            branch_id=current_user.branch_id,
+            user_id=current_user.id,
+            action="church.updated",
+            table_name="churches",
+            record_id=church.id,
+            old_value=old_snapshot,
+            new_value=_serialize_church(church),
+        )
+    )
+    db.commit()
+    db.refresh(church)
+    return _serialize_church(church)
 
 
 # --- Roles & Permissions ---
