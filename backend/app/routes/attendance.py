@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
@@ -88,6 +89,29 @@ def _get_user_role_name(db: Session, current_user) -> str:
 
     role_row = db.query(Role).filter(Role.id == current_user.role_id).first()
     return role_row.name.strip().lower() if role_row and role_row.name else ""
+
+
+def _get_user_department_ids(db: Session, current_user) -> list[UUID]:
+    member = (
+        db.query(Member)
+        .filter(
+            Member.user_id == current_user.id,
+            Member.church_id == current_user.church_id,
+        )
+        .first()
+    )
+    if not member:
+        return []
+
+    rows = (
+        db.query(MemberDepartment.department_id)
+        .filter(
+            MemberDepartment.member_id == member.id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+        .all()
+    )
+    return [row[0] for row in rows]
 
 
 def _get_department_role(db: Session, current_user, department_id: UUID) -> str | None:
@@ -404,6 +428,19 @@ def list_events(
     current_user=Depends(get_current_user),
 ):
     q = db.query(ChurchEvent).filter(ChurchEvent.church_id == current_user.church_id)
+    role_name = _get_user_role_name(db, current_user)
+    if role_name not in STAFF_READ_ROLES:
+        allowed_dept_ids = _get_user_department_ids(db, current_user)
+        if allowed_dept_ids:
+            q = q.filter(
+                or_(
+                    ChurchEvent.department_id.is_(None),
+                    ChurchEvent.department_id.in_(allowed_dept_ids),
+                )
+            )
+        else:
+            q = q.filter(ChurchEvent.department_id.is_(None))
+
     if branch_id:
         q = q.filter(ChurchEvent.branch_id == branch_id)
     if department_id:
@@ -441,7 +478,7 @@ def create_event(
         if role_name not in STAFF_WRITE_ROLES:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Insufficient permissions to create church-wide events.",
+                detail="Department leaders can only create events inside their assigned department.",
             )
 
     ev = ChurchEvent(

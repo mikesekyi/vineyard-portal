@@ -142,6 +142,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("overview");
 
   const [me, setMe] = useState(null);
+  const [myProfile, setMyProfile] = useState(null);
   const [roles, setRoles] = useState([]);
   const [branches, setBranches] = useState([]);
   const [church, setChurch] = useState(null);
@@ -193,6 +194,7 @@ export default function App() {
   // Events & Attendance state
   const [events, setEvents] = useState([]);
   const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [eventLockedDeptId, setEventLockedDeptId] = useState("");
   const [eventBranchId, setEventBranchId] = useState("");
   const [eventTitle, setEventTitle] = useState("");
   const [eventType, setEventType] = useState("service");
@@ -336,8 +338,9 @@ export default function App() {
     return leaderDeptIds.has(String(deptId));
   };
 
+  // Global church-wide event creation is for global admins / treasurers / events.write only
   const canWriteEvents =
-    isGlobalAdmin || roleName === "treasurer" || hasPermission("events.write") || isAnyDeptLeader;
+    isGlobalAdmin || roleName === "treasurer" || hasPermission("events.write");
 
   const canWriteContributions =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.write");
@@ -458,6 +461,16 @@ export default function App() {
     );
     setLeaderDeptIds(foundIds);
     return foundIds;
+  }
+
+  async function loadMyProfile() {
+    if (!token) return null;
+    const mem = await apiFetch("/api/me/member").catch(() => null);
+    if (mem && !mem.qr_payload && mem.id && mem.qr_token) {
+      mem.qr_payload = `VY-MEM:${mem.id}:${mem.qr_token}`;
+    }
+    setMyProfile(mem);
+    return mem;
   }
 
   async function loadMembers() {
@@ -624,17 +637,28 @@ export default function App() {
 
   async function loadOverviewData() {
     if (!token) return;
-    const [sumData, deptRows, memRows, contribRows, postsData] = await Promise.all([
-      apiFetch("/api/reports/contributions-summary").catch(() => null),
+    const [sumData, mySumData, deptRows, memRows, contribRows, postsData] = await Promise.all([
+      canViewAllContributions
+        ? apiFetch("/api/reports/contributions-summary").catch(() => null)
+        : Promise.resolve(null),
+      !canViewAllContributions ? apiFetch("/api/me/summary").catch(() => null) : Promise.resolve(null),
       apiFetch("/api/departments").catch(() => []),
-      apiFetch("/api/members").catch(() => []),
+      hasPermission("members.view") ? apiFetch("/api/members").catch(() => []) : Promise.resolve([]),
       canViewAllContributions
         ? apiFetch("/api/contributions").catch(() => [])
         : apiFetch("/api/me/contributions").catch(() => []),
       apiFetch("/api/announcements?category=all").catch(() => []),
     ]);
     const deptList = Array.isArray(deptRows) ? deptRows : [];
-    setSummary(sumData);
+    setSummary(
+      sumData ||
+        (mySumData
+          ? {
+              posted_total: mySumData.posted_total,
+              currency: church?.currency || "GHS",
+            }
+          : null)
+    );
     setDepartments(deptList);
     if (Array.isArray(memRows)) setMembers(memRows);
     const cList = Array.isArray(contribRows) ? contribRows : [];
@@ -714,12 +738,13 @@ export default function App() {
       const profile = await apiFetch("/api/auth/me");
       setMe(profile);
 
-      const [rolesData, branchesData, churchData, deptData, postsData] = await Promise.all([
+      const [rolesData, branchesData, churchData, deptData, postsData, memberSelf] = await Promise.all([
         apiFetch("/api/roles").catch(() => []),
         apiFetch("/api/branches").catch(() => []),
         apiFetch("/api/church").catch(() => null),
         apiFetch("/api/departments").catch(() => []),
         apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(() => []),
+        apiFetch("/api/me/member").catch(() => null),
       ]);
 
       const branchList = Array.isArray(branchesData) ? branchesData : [];
@@ -729,6 +754,12 @@ export default function App() {
       setBranches(branchList);
       setDepartments(deptList);
       setAnnouncements(Array.isArray(postsData) ? postsData : []);
+      if (memberSelf) {
+        if (!memberSelf.qr_payload && memberSelf.id && memberSelf.qr_token) {
+          memberSelf.qr_payload = `VY-MEM:${memberSelf.id}:${memberSelf.qr_token}`;
+        }
+        setMyProfile(memberSelf);
+      }
 
       const userId = profile?.id || profile?.user_id || jwtClaims.sub || jwtClaims.user_id;
       await detectLeaderDepartments(deptList, userId);
@@ -776,22 +807,23 @@ export default function App() {
 
   useEffect(() => {
     if (!token) return;
-    if (activeTab === "members") loadMembers();
+    if (activeTab === "my_profile") loadMyProfile();
+    else if (activeTab === "members") loadMembers();
     else if (activeTab === "departments") {
-      loadMembers();
+      if (hasPermission("members.view")) loadMembers();
       loadDepartmentsAndWorkspace();
     } else if (activeTab === "events") {
-      loadMembers();
+      if (hasPermission("members.view")) loadMembers();
       loadDepartmentsAndWorkspace();
       loadEventsAndAttendance();
     } else if (activeTab === "welfare") {
-      loadMembers();
+      if (hasPermission("members.view")) loadMembers();
       loadDepartmentsAndWorkspace();
       loadWelfare();
     } else if (activeTab === "branches") {
       loadBranchesAndChurch();
     } else if (activeTab === "contributions" || activeTab === "my_contributions") {
-      loadMembers();
+      if (hasPermission("members.view")) loadMembers();
       loadContributionsData();
     } else if (activeTab === "overview") loadOverviewData();
     else if (activeTab === "reports") loadReportsAndAudits();
@@ -942,6 +974,7 @@ export default function App() {
     setToken("");
     setRefreshToken("");
     setMe(null);
+    setMyProfile(null);
     setLeaderDeptIds(new Set());
     setWorkspaceDeptId("");
   }
@@ -1312,9 +1345,22 @@ export default function App() {
     }
   }
 
+  function openCreateEventModal(lockedDeptId = "", lockedBranchId = "") {
+    setEventLockedDeptId(lockedDeptId ? String(lockedDeptId) : "");
+    setEventDeptId(lockedDeptId ? String(lockedDeptId) : "");
+    if (lockedBranchId) {
+      setEventBranchId(String(lockedBranchId));
+    } else if (branches[0] && !eventBranchId) {
+      setEventBranchId(String(branches[0].id));
+    }
+    setEventModalOpen(true);
+  }
+
   async function handleCreateEvent(e) {
     e.preventDefault();
     setAttendanceMsg("");
+    setDeptMsg("");
+    const effectiveDeptId = eventLockedDeptId || eventDeptId || null;
     try {
       const created = await apiFetch("/api/events", {
         method: "POST",
@@ -1322,7 +1368,7 @@ export default function App() {
           branch_id: eventBranchId,
           title: eventTitle.trim(),
           event_type: eventType.trim() || "service",
-          department_id: eventDeptId || null,
+          department_id: effectiveDeptId,
           event_date: eventDate,
           start_time: eventStartTime.trim() || null,
           notes: eventNotes.trim() || null,
@@ -1331,11 +1377,18 @@ export default function App() {
       setEventTitle("");
       setEventStartTime("");
       setEventNotes("");
+      setEventLockedDeptId("");
       setEventModalOpen(false);
-      setAttendanceMsg(`Created event "${created.title}".`);
-      await loadEventsAndAttendance(String(created.id));
+      if (effectiveDeptId && workspaceDeptId) {
+        setDeptMsg(`Created department event "${created.title}".`);
+        await loadDepartmentsAndWorkspace(String(effectiveDeptId), true);
+      } else {
+        setAttendanceMsg(`Created event "${created.title}".`);
+        await loadEventsAndAttendance(String(created.id));
+      }
     } catch (err) {
-      setAttendanceMsg(err.message);
+      if (effectiveDeptId && workspaceDeptId) setDeptMsg(err.message);
+      else setAttendanceMsg(err.message);
     }
   }
 
@@ -1746,6 +1799,7 @@ export default function App() {
   const navItems = useMemo(() => {
     const items = [
       { key: "overview", label: "Dashboard Overview", allowed: hasPermission("dashboard.view") },
+      { key: "my_profile", label: "My Profile & QR Pass", allowed: true },
       { key: "members", label: "Members & Directory", allowed: hasPermission("members.view") },
       { key: "announcements", label: "Newsletter & Announcements", allowed: true },
       { key: "departments", label: "Departments & Projects", allowed: canViewDepartments },
@@ -2202,27 +2256,124 @@ export default function App() {
                   <p className="text-sm text-emerald-800/70">No recent contributions to display.</p>
                 ) : (
                   <div className="divide-y divide-emerald-50 text-sm">
-                    {recentContributions.map((c) => (
-                      <div
-                        key={c.id}
-                        className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-medium text-emerald-950 block sm:inline">
-                            {c.contributor_name || c.member_name || "Whole Church"}
-                          </span>
-                          <span className="text-xs text-emerald-700 sm:ml-2">
-                            {c.transaction_date} • {c.payment_method}
-                          </span>
+                    {recentContributions.map((c) => {
+                      const catLabel =
+                        c.category_name || categoryNameById[String(c.category_id)] || "";
+                      const partyLabel =
+                        c.contributor_name ||
+                        c.member_name ||
+                        (catLabel ? "" : "Whole Church");
+                      const headingLabel = catLabel || partyLabel || "Contribution";
+                      return (
+                        <div
+                          key={c.id}
+                          className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-medium text-emerald-950 block sm:inline">
+                              {headingLabel}
+                            </span>
+                            {catLabel && partyLabel && (
+                              <span className="text-xs text-emerald-800 sm:ml-2">
+                                {partyLabel}
+                              </span>
+                            )}
+                            <span className="text-xs text-emerald-700 sm:ml-2">
+                              {c.transaction_date} • {c.payment_method}
+                            </span>
+                          </div>
+                          <div className="font-semibold text-emerald-900 whitespace-nowrap shrink-0">
+                            {c.amount} ({c.status})
+                          </div>
                         </div>
-                        <div className="font-semibold text-emerald-900 whitespace-nowrap shrink-0">
-                          {c.amount} ({c.status})
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
+            </section>
+          )}
+
+          {activeTab === "my_profile" && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-emerald-950">My Profile & QR Pass</h2>
+                  <p className="text-sm text-emerald-800/80">
+                    Your member profile and scannable QR code for event check-ins.
+                  </p>
+                </div>
+                {myProfile && (myProfile.qr_payload || myProfile.qr_token) && (
+                  <button
+                    type="button"
+                    onClick={() => handlePrintMemberPass(myProfile)}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    Print QR Pass
+                  </button>
+                )}
+              </div>
+
+              {!myProfile ? (
+                <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/70">
+                  No member profile is linked to this account yet.
+                </div>
+              ) : (
+                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-5">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 pb-4 border-b border-emerald-100">
+                    {(myProfile.qr_payload || myProfile.qr_token) && (
+                      <img
+                        src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
+                          myProfile.qr_payload || `VY-MEM:${myProfile.id}:${myProfile.qr_token}`
+                        )}`}
+                        alt={`QR pass for ${myProfile.first_name} ${myProfile.last_name}`}
+                        className="w-40 h-40 rounded-xl border border-emerald-200 bg-white p-2 shrink-0"
+                      />
+                    )}
+                    <div className="space-y-2 min-w-0 flex-1">
+                      <h3 className="text-lg font-bold text-emerald-950">
+                        {myProfile.first_name} {myProfile.last_name}
+                      </h3>
+                      <p className="text-xs text-emerald-700">
+                        Branch: {branchNameById[String(myProfile.branch_id)] || "Main Branch"} • Status:{" "}
+                        {myProfile.membership_status || "active"}
+                      </p>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Check-In QR Payload</span>
+                        <code className="text-xs bg-emerald-50 text-emerald-950 px-2.5 py-1 rounded inline-block mt-1 break-all">
+                          {myProfile.qr_payload ||
+                            (myProfile.qr_token
+                              ? `VY-MEM:${myProfile.id}:${myProfile.qr_token}`
+                              : "—")}
+                        </code>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                    <div>
+                      <span className="text-xs text-emerald-700 block">Phone</span>
+                      <span className="font-medium">{myProfile.phone || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-emerald-700 block">Email</span>
+                      <span className="font-medium">{myProfile.email || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-emerald-700 block">Gender</span>
+                      <span className="font-medium">{myProfile.gender || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-emerald-700 block">Date of Birth</span>
+                      <span className="font-medium">{myProfile.date_of_birth || "—"}</span>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-xs text-emerald-700 block">Address</span>
+                      <span className="font-medium">{myProfile.address || "—"}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </section>
           )}
 
@@ -2303,12 +2454,24 @@ export default function App() {
                       </span>
                       <h2 className="text-xl font-bold text-emerald-950">{activeWorkspaceDept.name}</h2>
                       <p className="text-sm text-emerald-800/80">
-                        {activeWorkspaceDept.description || "Manage department members, projects, and activity."}
+                        {activeWorkspaceDept.description || "Manage department members, events, and projects."}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {canManageDeptWorkspace(activeWorkspaceDept.id) && (
                         <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openCreateEventModal(
+                                String(activeWorkspaceDept.id),
+                                String(activeWorkspaceDept.branch_id || "")
+                              )
+                            }
+                            className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                          >
+                            Create Department Event
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -2328,7 +2491,7 @@ export default function App() {
                               }
                               setDeptModalMode("project");
                             }}
-                            className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                            className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
                           >
                             New Project / Cause
                           </button>
@@ -2376,32 +2539,57 @@ export default function App() {
                     </div>
 
                     <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-                      <h3 className="font-semibold text-base text-emerald-950">Department Projects / Causes</h3>
-                      {deptCauses.filter(
-                        (c) => String(c.department_id) === String(activeWorkspaceDept.id)
-                      ).length === 0 ? (
-                        <p className="text-sm text-emerald-800/70">No projects for this department yet.</p>
+                      <h3 className="font-semibold text-base text-emerald-950">
+                        Department Events ({deptWorkspace?.events?.length || 0})
+                      </h3>
+                      {(deptWorkspace?.events || []).length === 0 ? (
+                        <p className="text-sm text-emerald-800/70">No events for this department yet.</p>
                       ) : (
                         <div className="divide-y divide-emerald-50 text-sm">
-                          {deptCauses
-                            .filter((c) => String(c.department_id) === String(activeWorkspaceDept.id))
-                            .map((c) => (
-                              <div key={c.id} className="py-2 flex items-center justify-between gap-2">
-                                <div>
-                                  <div className="font-medium text-emerald-950">{c.title}</div>
-                                  {c.description && (
-                                    <div className="text-xs text-emerald-700">{c.description}</div>
-                                  )}
+                          {(deptWorkspace?.events || []).map((ev) => (
+                            <div key={ev.id} className="py-2 flex items-center justify-between gap-2">
+                              <div>
+                                <div className="font-medium text-emerald-950">{ev.title}</div>
+                                <div className="text-xs text-emerald-700">
+                                  {ev.event_date} • {ev.event_type}
                                 </div>
-                                <span className="text-xs font-semibold text-emerald-900">
-                                  {c.currency || church?.currency || "GHS"} {c.collected_amount ?? "0.00"} /{" "}
-                                  {c.target_amount ?? "0.00"}
-                                </span>
                               </div>
-                            ))}
+                              <span className="text-xs font-semibold text-emerald-900">
+                                {ev.attendance_count ?? 0} checked in
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       )}
                     </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                    <h3 className="font-semibold text-base text-emerald-950">Department Projects / Causes</h3>
+                    {deptCauses.filter(
+                      (c) => String(c.department_id) === String(activeWorkspaceDept.id)
+                    ).length === 0 ? (
+                      <p className="text-sm text-emerald-800/70">No projects for this department yet.</p>
+                    ) : (
+                      <div className="divide-y divide-emerald-50 text-sm">
+                        {deptCauses
+                          .filter((c) => String(c.department_id) === String(activeWorkspaceDept.id))
+                          .map((c) => (
+                            <div key={c.id} className="py-2 flex items-center justify-between gap-2">
+                              <div>
+                                <div className="font-medium text-emerald-950">{c.title}</div>
+                                {c.description && (
+                                  <div className="text-xs text-emerald-700">{c.description}</div>
+                                )}
+                              </div>
+                              <span className="text-xs font-semibold text-emerald-900">
+                                {c.currency || church?.currency || "GHS"} {c.collected_amount ?? "0.00"} /{" "}
+                                {c.target_amount ?? "0.00"}
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    )}
                   </div>
                 </>
               ) : (
@@ -2796,13 +2984,13 @@ export default function App() {
                 <div>
                   <h2 className="text-xl font-bold text-emerald-950">Events & Attendance</h2>
                   <p className="text-sm text-emerald-800/80">
-                    View scheduled events, scan member QR codes, record manual check-ins, and create events in a modal.
+                    View scheduled events, scan member QR codes, record manual check-ins, and create church events.
                   </p>
                 </div>
                 {canWriteEvents && (
                   <button
                     type="button"
-                    onClick={() => setEventModalOpen(true)}
+                    onClick={() => openCreateEventModal("", "")}
                     className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
                   >
                     Create Event
@@ -2960,116 +3148,137 @@ export default function App() {
                   </div>
                 </div>
               )}
-
-              {eventModalOpen && canWriteEvents && (
-                <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-                  <form
-                    onSubmit={handleCreateEvent}
-                    className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4"
-                  >
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-semibold text-base text-emerald-950">Create Event / Service</h3>
-                      <button
-                        type="button"
-                        onClick={() => setEventModalOpen(false)}
-                        className="text-xs text-emerald-700 underline"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-800">Branch</label>
-                        <select
-                          required
-                          value={eventBranchId}
-                          onChange={(e) => setEventBranchId(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        >
-                          {branches.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-800">Title</label>
-                        <input
-                          type="text"
-                          required
-                          value={eventTitle}
-                          onChange={(e) => setEventTitle(e.target.value)}
-                          placeholder="e.g., Sunday First Service"
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-800">Date</label>
-                        <input
-                          type="date"
-                          required
-                          value={eventDate}
-                          onChange={(e) => setEventDate(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-800">Event Type</label>
-                        <input
-                          type="text"
-                          value={eventType}
-                          onChange={(e) => setEventType(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-800">Department (Optional)</label>
-                        <select
-                          value={eventDeptId}
-                          onChange={(e) => setEventDeptId(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        >
-                          <option value="">All Church / General</option>
-                          {departments.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-800">Start Time</label>
-                        <input
-                          type="text"
-                          value={eventStartTime}
-                          onChange={(e) => setEventStartTime(e.target.value)}
-                          placeholder="e.g., 08:00 AM"
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEventModalOpen(false)}
-                        className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                      >
-                        Create Event
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              )}
             </section>
+          )}
+
+          {/* Create Event / Service Modal (Global or Locked to Department Workspace) */}
+          {eventModalOpen && (canWriteEvents || (eventLockedDeptId && canManageDeptWorkspace(eventLockedDeptId))) && (
+            <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleCreateEvent}
+                className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-semibold text-base text-emerald-950">
+                    {eventLockedDeptId ? "Create Department Event" : "Create Event / Service"}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventLockedDeptId("");
+                      setEventModalOpen(false);
+                    }}
+                    className="text-xs text-emerald-700 underline"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                    <select
+                      required
+                      value={eventBranchId}
+                      onChange={(e) => setEventBranchId(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    >
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Title</label>
+                    <input
+                      type="text"
+                      required
+                      value={eventTitle}
+                      onChange={(e) => setEventTitle(e.target.value)}
+                      placeholder="e.g., Choir Rehearsal or Sunday Service"
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Date</label>
+                    <input
+                      type="date"
+                      required
+                      value={eventDate}
+                      onChange={(e) => setEventDate(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Event Type</label>
+                    <input
+                      type="text"
+                      value={eventType}
+                      onChange={(e) => setEventType(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Department</label>
+                    {eventLockedDeptId ? (
+                      <input
+                        type="text"
+                        readOnly
+                        value={
+                          departments.find((d) => String(d.id) === String(eventLockedDeptId))?.name ||
+                          "Assigned Department"
+                        }
+                        className="mt-1 w-full border border-emerald-200 bg-emerald-50/60 rounded-lg px-3 py-2 text-sm text-emerald-950"
+                      />
+                    ) : (
+                      <select
+                        value={eventDeptId}
+                        onChange={(e) => setEventDeptId(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      >
+                        <option value="">All Church / General</option>
+                        {departments.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Start Time</label>
+                    <input
+                      type="text"
+                      value={eventStartTime}
+                      onChange={(e) => setEventStartTime(e.target.value)}
+                      placeholder="e.g., 08:00 AM"
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventLockedDeptId("");
+                      setEventModalOpen(false);
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    Create Event
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
           {activeTab === "welfare" && (
