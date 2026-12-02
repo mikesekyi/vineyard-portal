@@ -234,12 +234,13 @@ export default function App() {
   const [churchPhoneInput, setChurchPhoneInput] = useState("");
   const [branchSettingsMsg, setBranchSettingsMsg] = useState("");
 
-  // Contributions & Categories & My Contributions state
+  // Contributions & Categories & My Contributions & Printable Receipt state
   const [contributions, setContributions] = useState([]);
   const [myContributions, setMyContributions] = useState([]);
   const [myReceipts, setMyReceipts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [contribModalMode, setContribModalMode] = useState(null); // null | "record" | "category"
+  const [receiptModalData, setReceiptModalData] = useState(null);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryDesc, setNewCategoryDesc] = useState("");
   const [contribBranchId, setContribBranchId] = useState("");
@@ -1609,6 +1610,46 @@ export default function App() {
     }
   }
 
+  async function handleOpenPrintableReceipt(contrib, knownReceipt = null) {
+    setContribMsg("");
+    try {
+      let detail = null;
+      try {
+        detail = await apiFetch(`/api/contributions/${contrib.id}/receipt`);
+      } catch {
+        const allReceipts = await apiFetch("/api/receipts").catch(() => []);
+        detail =
+          (Array.isArray(allReceipts)
+            ? allReceipts.find((r) => String(r.contribution_id) === String(contrib.id))
+            : null) || knownReceipt;
+      }
+
+      if (!detail) {
+        setContribMsg("No receipt record found for this contribution yet.");
+        return;
+      }
+
+      setReceiptModalData({
+        receiptNumber: detail.receipt_number || knownReceipt?.receipt_number || "Receipt",
+        issuedDate: detail.issued_date || contrib.transaction_date,
+        transactionDate: contrib.transaction_date,
+        categoryName:
+          contrib.category_name || categoryNameById[String(contrib.category_id)] || "Contribution",
+        contributorName:
+          contrib.contributor_name ||
+          contrib.member_name ||
+          (myProfile ? `${myProfile.first_name} ${myProfile.last_name}`.trim() : "Member"),
+        paymentMethod: contrib.payment_method,
+        amount: contrib.amount,
+        status: contrib.status,
+        referenceNumber: contrib.reference_number || "",
+        notes: contrib.notes || "",
+      });
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
   async function handleDownloadCsv(path, filename) {
     setReportMsg("");
     try {
@@ -2178,6 +2219,86 @@ export default function App() {
         </div>
       )}
 
+      {/* Printable Receipt Modal */}
+      {receiptModalData && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between border-b border-emerald-100 pb-3">
+              <div>
+                <span className="text-xs font-semibold uppercase text-emerald-700">
+                  {church?.name || "VineYard Church Management"}
+                </span>
+                <h3 className="text-lg font-bold text-emerald-950">
+                  Official Contribution Receipt
+                </h3>
+                <p className="text-xs text-emerald-800">
+                  Receipt #: <span className="font-semibold">{receiptModalData.receiptNumber}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiptModalData(null)}
+                className="text-xs text-emerald-700 underline"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-emerald-700">Date:</span>
+                <span className="font-medium">{receiptModalData.transactionDate}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-emerald-700">Category:</span>
+                <span className="font-medium">{receiptModalData.categoryName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-emerald-700">Contributor:</span>
+                <span className="font-medium">{receiptModalData.contributorName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-emerald-700">Payment Method:</span>
+                <span className="font-medium">{receiptModalData.paymentMethod}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-emerald-700">Status:</span>
+                <span className="font-medium">{receiptModalData.status}</span>
+              </div>
+              {receiptModalData.referenceNumber && (
+                <div className="flex justify-between">
+                  <span className="text-emerald-700">Reference:</span>
+                  <span className="font-medium">{receiptModalData.referenceNumber}</span>
+                </div>
+              )}
+              <div className="flex justify-between pt-2 border-t border-emerald-100 text-base font-bold text-emerald-950">
+                <span>Amount:</span>
+                <span>
+                  {church?.currency || "GHS"} {receiptModalData.amount}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setReceiptModalData(null)}
+                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                Print Receipt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex">
         {/* Side Drawer */}
         {drawerOpen && (
@@ -2386,6 +2507,12 @@ export default function App() {
                 </p>
               </div>
 
+              {contribMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {contribMsg}
+                </div>
+              )}
+
               <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
@@ -2421,14 +2548,13 @@ export default function App() {
                             <td className="py-3 px-4">{c.status}</td>
                             <td className="py-3 px-4 text-right">
                               {matchedReceipt ? (
-                                <a
-                                  href={`${API_BASE}/api/contributions/${c.id}/receipt`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium inline-block hover:bg-emerald-50"
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenPrintableReceipt(c, matchedReceipt)}
+                                  className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
                                 >
                                   {matchedReceipt.receipt_number || "View Receipt"}
-                                </a>
+                                </button>
                               ) : (
                                 <span className="text-xs text-emerald-700/70">—</span>
                               )}
@@ -3654,14 +3780,13 @@ export default function App() {
                           <td className="py-3 px-4">{c.status}</td>
                           <td className="py-3 px-4 text-right space-x-2">
                             {hasPermission("receipts.view") && (
-                              <a
-                                href={`${API_BASE}/api/contributions/${c.id}/receipt`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium inline-block hover:bg-emerald-50"
+                              <button
+                                type="button"
+                                onClick={() => handleOpenPrintableReceipt(c, c.receipt || null)}
+                                className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
                               >
                                 Receipt
-                              </a>
+                              </button>
                             )}
                             {canVoidContributions && c.status !== "voided" && (
                               <button

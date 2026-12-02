@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.models.audit import AuditLog
-from app.models.church import Branch, Church
+from app.models.church import Branch, Church, Role
 from app.models.contribution import Contribution, ContributionCategory, Receipt
 from app.models.member import Department, Member
 from app.models.user import User
@@ -23,7 +23,7 @@ from app.schemas.contributions import (
     ContributionVoidRequest,
     ReceiptResponse,
 )
-from app.security.dependencies import require_roles
+from app.security.dependencies import get_current_user, require_roles
 
 router = APIRouter(prefix="/api", tags=["Contributions & Receipts"])
 
@@ -218,6 +218,15 @@ def _create_contribution_with_receipt(
     return contrib, receipt
 
 
+def _is_finance_reader(db: Session, current_user: User) -> bool:
+    role_obj = getattr(current_user, "role", None)
+    if role_obj and getattr(role_obj, "name", None):
+        if role_obj.name.strip().lower() in FINANCE_READ_ROLES:
+            return True
+    role_row = db.scalar(select(Role).where(Role.id == current_user.role_id))
+    return bool(role_row and (role_row.name or "").strip().lower() in FINANCE_READ_ROLES)
+
+
 # --- Contribution Categories ---
 
 @router.get("/contribution-categories", response_model=list[ContributionCategoryResponse])
@@ -379,6 +388,45 @@ def get_contribution(
     if contrib is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found")
     return _to_contribution_response(db, contrib)
+
+
+@router.get("/contributions/{contribution_id}/receipt", response_model=ReceiptResponse)
+def get_contribution_receipt(
+    contribution_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Receipt:
+    contrib = db.scalar(
+        select(Contribution).where(
+            Contribution.id == contribution_id,
+            Contribution.church_id == current_user.church_id,
+        )
+    )
+    if contrib is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found")
+
+    if not _is_finance_reader(db, current_user):
+        linked_member = db.scalar(
+            select(Member).where(
+                Member.user_id == current_user.id,
+                Member.church_id == current_user.church_id,
+            )
+        )
+        if linked_member is None or contrib.member_id != linked_member.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to view this receipt",
+            )
+
+    receipt = db.scalar(
+        select(Receipt).where(
+            Receipt.contribution_id == contrib.id,
+            Receipt.church_id == current_user.church_id,
+        )
+    )
+    if receipt is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Receipt not found")
+    return receipt
 
 
 @router.post(
