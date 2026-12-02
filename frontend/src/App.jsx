@@ -261,7 +261,10 @@ export default function App() {
   const [auditFilter, setAuditFilter] = useState("");
   const [reportMsg, setReportMsg] = useState("");
 
-  // Custom Role Creator & Permission Editor state
+  // User Role Assignment, Custom Role Creator & Permission Editor state
+  const [users, setUsers] = useState([]);
+  const [selectedUserId, setSelectedUserId] = useState("");
+  const [selectedUserRoleId, setSelectedUserRoleId] = useState("");
   const [newRoleName, setNewRoleName] = useState("");
   const [newRoleDesc, setNewRoleDesc] = useState("");
   const [newRolePerms, setNewRolePerms] = useState(["dashboard.view", "welfare.view"]);
@@ -662,6 +665,49 @@ export default function App() {
     setAuditLogs(Array.isArray(logsData) ? logsData : []);
   }
 
+  async function loadUsers() {
+    if (!token || !canManageRoles) return;
+    const rows = await apiFetch("/api/users").catch(() => []);
+    const list = Array.isArray(rows) ? rows : [];
+    setUsers(list);
+    if (list.length > 0) {
+      const target = list.find((u) => String(u.id) === String(selectedUserId)) || list[0];
+      setSelectedUserId(String(target.id));
+      setSelectedUserRoleId(String(target.role_id || (roles[0]?.id ?? "")));
+    }
+  }
+
+  function onSelectUserToAssign(userIdStr) {
+    setSelectedUserId(userIdStr);
+    const u = users.find((item) => String(item.id) === String(userIdStr));
+    if (u?.role_id) {
+      setSelectedUserRoleId(String(u.role_id));
+    }
+  }
+
+  async function handleAssignUserRole(e) {
+    e.preventDefault();
+    if (!selectedUserId || !selectedUserRoleId) return;
+    setRoleStatusMsg("");
+    try {
+      const updated = await apiFetch(`/api/users/${selectedUserId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ role_id: selectedUserRoleId }),
+      });
+      const roleObj = roles.find((r) => String(r.id) === String(selectedUserRoleId));
+      setRoleStatusMsg(
+        `Updated ${updated?.full_name || "user"} to role "${roleObj?.name || "selected role"}".`
+      );
+      await loadUsers();
+      const currentUserId = me?.id || me?.user_id;
+      if (currentUserId && String(currentUserId) === String(selectedUserId)) {
+        await loadSessionAndData();
+      }
+    } catch (err) {
+      setRoleStatusMsg(err.message);
+    }
+  }
+
   async function loadSessionAndData() {
     if (!token) return;
     try {
@@ -678,7 +724,8 @@ export default function App() {
 
       const branchList = Array.isArray(branchesData) ? branchesData : [];
       const deptList = Array.isArray(deptData) ? deptData : [];
-      setRoles(Array.isArray(rolesData) ? rolesData : []);
+      const roleList = Array.isArray(rolesData) ? rolesData : [];
+      setRoles(roleList);
       setBranches(branchList);
       setDepartments(deptList);
       setAnnouncements(Array.isArray(postsData) ? postsData : []);
@@ -708,12 +755,15 @@ export default function App() {
         setContribBranchId((prev) => prev || firstBranchId);
       }
 
-      if (Array.isArray(rolesData) && rolesData.length > 0) {
-        const currentSel = selectedRoleId || String(rolesData[0].id);
-        const found = rolesData.find((r) => String(r.id) === String(currentSel)) || rolesData[0];
+      if (roleList.length > 0) {
+        const currentSel = selectedRoleId || String(roleList[0].id);
+        const found = roleList.find((r) => String(r.id) === String(currentSel)) || roleList[0];
         setSelectedRoleId(String(found.id));
         setEditRolePerms(Array.isArray(found.permissions) ? found.permissions : []);
         setEditRoleDesc(found.description || "");
+        if (!selectedUserRoleId) {
+          setSelectedUserRoleId(String(found.id));
+        }
       }
     } catch (err) {
       setAuthError(err.message);
@@ -745,6 +795,7 @@ export default function App() {
       loadContributionsData();
     } else if (activeTab === "overview") loadOverviewData();
     else if (activeTab === "reports") loadReportsAndAudits();
+    else if (activeTab === "roles") loadUsers();
   }, [token, activeTab, me, memberBranchFilter, memberStatusFilter, reportType]);
 
   async function handleLogin(e) {
@@ -4778,7 +4829,7 @@ export default function App() {
               <div>
                 <h2 className="text-xl font-bold text-emerald-950">Roles & Permissions</h2>
                 <p className="text-sm text-emerald-800/80">
-                  Create custom roles and choose which capabilities each role can access.
+                  Assign system roles to users, create custom roles, and configure role permissions.
                 </p>
               </div>
 
@@ -4787,6 +4838,62 @@ export default function App() {
                   {roleStatusMsg}
                 </div>
               )}
+
+              <form
+                onSubmit={handleAssignUserRole}
+                className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4"
+              >
+                <h3 className="font-semibold text-base text-emerald-950">Assign System Role to User</h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Select User</label>
+                    <select
+                      value={selectedUserId}
+                      onChange={(e) => onSelectUserToAssign(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    >
+                      {users.length === 0 ? (
+                        <option value="">No users loaded</option>
+                      ) : (
+                        users.map((u) => {
+                          const currentRole = roles.find((r) => String(r.id) === String(u.role_id));
+                          return (
+                            <option key={u.id} value={u.id}>
+                              {u.full_name} ({u.email || u.phone || "no contact"})
+                              {currentRole ? ` — ${currentRole.name}` : ""}
+                            </option>
+                          );
+                        })
+                      )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Assign Role</label>
+                    <select
+                      value={selectedUserRoleId}
+                      onChange={(e) => setSelectedUserRoleId(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    >
+                      {roles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} {r.is_system ? "(system)" : "(custom)"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <button
+                      type="submit"
+                      disabled={!selectedUserId || !selectedUserRoleId}
+                      className="w-full px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      Assign User Role
+                    </button>
+                  </div>
+                </div>
+              </form>
 
               <form onSubmit={handleCreateCustomRole} className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
                 <h3 className="font-semibold text-base text-emerald-950">Create Custom Role</h3>
