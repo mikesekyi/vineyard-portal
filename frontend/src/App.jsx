@@ -396,6 +396,22 @@ export default function App() {
     return map;
   }, [branches]);
 
+  const activeBranchName = useMemo(() => {
+    const targetBranchId =
+      me?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || "";
+    if (targetBranchId && branchNameById[String(targetBranchId)]) {
+      return branchNameById[String(targetBranchId)];
+    }
+    const mainBranch = branches.find((b) => b.is_main) || branches[0];
+    return mainBranch?.name || "";
+  }, [me, myProfile, jwtClaims, branchNameById, branches]);
+
+  const appBarTitle = useMemo(() => {
+    const cName = (church?.name || "").trim();
+    if (!cName) return "";
+    return activeBranchName ? `${cName} (${activeBranchName})` : cName;
+  }, [church, activeBranchName]);
+
   const categoryNameById = useMemo(() => {
     const map = {};
     for (const c of categories) {
@@ -1075,7 +1091,7 @@ export default function App() {
         </head>
         <body>
           <div class="pass-card">
-            <div class="church">${church?.name || "VineYard Church"}</div>
+            <div class="church">${church?.name || "The Vineyard"}</div>
             <div class="name">${fullName}</div>
             <div class="meta">${branchLabel ? `Branch: ${branchLabel}` : "Check-In Pass"}</div>
             <img src="${qrImgUrl}" alt="QR Code for ${fullName}" onload="window.print();" />
@@ -1879,7 +1895,7 @@ export default function App() {
       <div className="min-h-screen flex items-center justify-center bg-emerald-50/50 p-4">
         <div className="w-full max-w-lg bg-white rounded-xl border border-emerald-100 shadow-sm p-6 space-y-5">
           <div className="flex items-center justify-between border-b border-emerald-100 pb-3 gap-2">
-            <h1 className="text-xl font-bold text-emerald-950">VineYard Church Portal</h1>
+            <h1 className="text-xl font-bold text-emerald-950">The Vineyard</h1>
             <div className="flex gap-1 bg-emerald-50 p-1 rounded-lg text-xs font-medium">
               <button
                 type="button"
@@ -2153,32 +2169,31 @@ export default function App() {
       `}</style>
 
       {/* Top Bar */}
-      <header className="no-print bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => setDrawerOpen((v) => !v)}
-            className="px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium hover:bg-emerald-50 shrink-0"
+      <header className="no-print bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center gap-3">
+        <button
+          type="button"
+          aria-label="Toggle navigation menu"
+          onClick={() => setDrawerOpen((v) => !v)}
+          className="p-2 rounded-lg border border-emerald-200 text-emerald-800 hover:bg-emerald-50 shrink-0"
+        >
+          <svg
+            className="w-5 h-5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
           >
-            Menu
-          </button>
-          <span className="font-semibold text-sm sm:text-base text-emerald-950 truncate">
-            {church?.name || "VineYard Church Management"}
-          </span>
-        </div>
-        <div className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm shrink-0">
-          <span className="text-emerald-800 max-w-[120px] sm:max-w-none truncate">
-            {me?.full_name || "User"}{" "}
-            <span className="hidden sm:inline">({roleName || "role"})</span>
-          </span>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
-          >
-            Sign Out
-          </button>
-        </div>
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+        <span className="font-semibold text-sm sm:text-base text-emerald-950 truncate">
+          {appBarTitle}
+        </span>
       </header>
 
       {/* Change Password Modal */}
@@ -2254,7 +2269,7 @@ export default function App() {
             <div className="flex items-start justify-between border-b border-emerald-100 pb-3">
               <div>
                 <span className="text-xs font-semibold uppercase text-emerald-700">
-                  {church?.name || "VineYard Church Management"}
+                  {church?.name || "The Vineyard"}
                 </span>
                 <h3 className="text-lg font-bold text-emerald-950">
                   Official Contribution Receipt
@@ -2350,7 +2365,11 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <div className="pt-3 border-t border-emerald-100">
+
+            <div className="pt-3 border-t border-emerald-100 space-y-2">
+              <div className="px-3 py-1 text-xs font-medium text-emerald-900 truncate">
+                {me?.full_name || "User"} ({roleName || "role"})
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -2362,6 +2381,16 @@ export default function App() {
                 className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-emerald-800 hover:bg-emerald-50"
               >
                 Change Password
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  handleLogout();
+                }}
+                className="w-full text-left px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
+              >
+                Sign Out
               </button>
             </div>
           </aside>
