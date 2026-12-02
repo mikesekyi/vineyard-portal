@@ -2127,8 +2127,33 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-emerald-50/30 text-emerald-950">
+      <style>{`
+        @media print {
+          body * {
+            visibility: hidden;
+          }
+          #printable-receipt-card,
+          #printable-receipt-card * {
+            visibility: visible;
+          }
+          #printable-receipt-card {
+            position: fixed;
+            left: 50%;
+            top: 24px;
+            transform: translateX(-50%);
+            width: 380px;
+            max-width: 100%;
+            box-shadow: none !important;
+            border: 1px solid #064e3b !important;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
+
       {/* Top Bar */}
-      <header className="bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+      <header className="no-print bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
@@ -2158,7 +2183,7 @@ export default function App() {
 
       {/* Change Password Modal */}
       {changePwOpen && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="no-print fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
           <form
             onSubmit={handleChangePassword}
             className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
@@ -2222,7 +2247,10 @@ export default function App() {
       {/* Printable Receipt Modal */}
       {receiptModalData && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4">
+          <div
+            id="printable-receipt-card"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+          >
             <div className="flex items-start justify-between border-b border-emerald-100 pb-3">
               <div>
                 <span className="text-xs font-semibold uppercase text-emerald-700">
@@ -2238,7 +2266,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setReceiptModalData(null)}
-                className="text-xs text-emerald-700 underline"
+                className="no-print text-xs text-emerald-700 underline"
               >
                 Close
               </button>
@@ -2279,7 +2307,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="no-print flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setReceiptModalData(null)}
@@ -2302,7 +2330,7 @@ export default function App() {
       <div className="flex">
         {/* Side Drawer */}
         {drawerOpen && (
-          <aside className="w-64 bg-white border-r border-emerald-100 min-h-[calc(100vh-57px)] p-3 flex flex-col justify-between">
+          <aside className="no-print w-64 bg-white border-r border-emerald-100 min-h-[calc(100vh-57px)] p-3 flex flex-col justify-between">
             <div className="space-y-1">
               {navItems.map((item) => (
                 <button
