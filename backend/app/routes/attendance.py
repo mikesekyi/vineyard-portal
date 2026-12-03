@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.models.attendance import AttendanceRecord, ChurchEvent
 from app.models.audit import AuditLog
-from app.models.church import Role
+from app.models.church import Church, Role
 from app.models.member import Department, Member, MemberDepartment
 from app.models.welfare import WelfareReport
 from app.security.dependencies import get_current_user, require_roles
@@ -47,6 +47,13 @@ class QrCheckInRequest(BaseModel):
 
 class ScanMemberRequest(BaseModel):
     event_id: UUID
+    member_qr_payload: str = Field(..., min_length=3)
+    status: str = Field(default="present", pattern="^(present|late|excused)$")
+
+
+class UsherQrCheckInRequest(BaseModel):
+    event_id: UUID
+    event_qr_token: str = Field(..., min_length=4)
     member_qr_payload: str = Field(..., min_length=3)
     status: str = Field(default="present", pattern="^(present|late|excused)$")
 
@@ -168,6 +175,105 @@ def _serialize_event(ev: ChurchEvent, attendance_count: int = 0) -> dict:
         "is_active": ev.is_active,
         "notes": ev.notes,
         "attendance_count": attendance_count,
+    }
+
+
+def _verify_usher_event(db: Session, event_id: UUID, event_qr_token: str) -> ChurchEvent:
+    ev = (
+        db.query(ChurchEvent)
+        .filter(
+            ChurchEvent.id == event_id,
+            ChurchEvent.qr_token == event_qr_token.strip(),
+            ChurchEvent.is_active.is_(True),
+        )
+        .first()
+    )
+    if not ev:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Invalid or inactive event check-in link.",
+        )
+    return ev
+
+
+@router.get("/attendance/usher-event")
+def get_usher_event(
+    event_id: UUID = Query(...),
+    event_qr_token: str = Query(..., min_length=4),
+    db: Session = Depends(get_db),
+):
+    ev = _verify_usher_event(db, event_id, event_qr_token)
+    church = db.query(Church).filter(Church.id == ev.church_id).first()
+    dept = db.query(Department).filter(Department.id == ev.department_id).first() if ev.department_id else None
+    count = db.query(AttendanceRecord).filter(AttendanceRecord.event_id == ev.id).count()
+    return {
+        "event_id": str(ev.id),
+        "title": ev.title,
+        "event_type": ev.event_type,
+        "event_date": ev.event_date.isoformat(),
+        "start_time": ev.start_time,
+        "church_name": church.name if church else "The Vineyard",
+        "department_name": dept.name if dept else None,
+        "attendance_count": count,
+    }
+
+
+@router.post("/attendance/usher-check-in", status_code=status.HTTP_201_CREATED)
+def usher_qr_check_in(
+    payload: UsherQrCheckInRequest,
+    db: Session = Depends(get_db),
+):
+    ev = _verify_usher_event(db, payload.event_id, payload.event_qr_token)
+    token = _extract_member_qr_token(payload.member_qr_payload)
+    mem = (
+        db.query(Member)
+        .filter(
+            Member.qr_token == token,
+            Member.church_id == ev.church_id,
+        )
+        .first()
+    )
+    if not mem:
+        raise HTTPException(status_code=404, detail="Member QR code not recognized.")
+
+    existing = (
+        db.query(AttendanceRecord)
+        .filter(AttendanceRecord.event_id == ev.id, AttendanceRecord.member_id == mem.id)
+        .first()
+    )
+    now = datetime.now(timezone.utc)
+    if existing:
+        existing.check_in_method = "qr"
+        existing.status = payload.status
+        existing.checked_in_at = now
+        db.commit()
+        db.refresh(existing)
+        rec = existing
+    else:
+        rec = AttendanceRecord(
+            church_id=ev.church_id,
+            branch_id=ev.branch_id,
+            event_id=ev.id,
+            member_id=mem.id,
+            check_in_method="qr",
+            status=payload.status,
+            recorded_by=ev.created_by,
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+
+    total_count = db.query(AttendanceRecord).filter(AttendanceRecord.event_id == ev.id).count()
+    return {
+        "id": str(rec.id),
+        "event_id": str(ev.id),
+        "event_title": ev.title,
+        "member_id": str(mem.id),
+        "member_name": f"{mem.first_name} {mem.last_name}",
+        "check_in_method": rec.check_in_method,
+        "status": rec.status,
+        "checked_in_at": rec.checked_in_at.isoformat(),
+        "attendance_count": total_count,
     }
 
 

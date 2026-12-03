@@ -116,9 +116,157 @@ function decodeJwtPayload(token) {
   }
 }
 
+function getUsherParamsFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const eventId = (params.get("checkin_event") || "").trim();
+    const eventToken = (params.get("checkin_token") || "").trim();
+    if (eventId && eventToken) {
+      return { eventId, eventToken };
+    }
+  } catch {
+    // ignore URL parse errors
+  }
+  return null;
+}
+
+function CameraQrScanner({ active, onDetected, onStop }) {
+  const videoRef = useRef(null);
+  const [cameraError, setCameraError] = useState("");
+  const [detectorSupported, setDetectorSupported] = useState(true);
+
+  useEffect(() => {
+    if (!active) return;
+
+    let cancelled = false;
+    let stream = null;
+    let rafId = null;
+    let lastScanned = "";
+    let lastScannedAt = 0;
+
+    async function startCamera() {
+      setCameraError("");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraError("Camera access is not supported on this browser or requires HTTPS.");
+        return;
+      }
+
+      const DetectorClass =
+        typeof window !== "undefined" && "BarcodeDetector" in window
+          ? window.BarcodeDetector
+          : null;
+      if (!DetectorClass) {
+        setDetectorSupported(false);
+        setCameraError(
+          "Live barcode detection isn't supported in this browser. Paste or scan into the code box below."
+        );
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+
+        const detector = new DetectorClass({ formats: ["qr_code"] });
+
+        const scanTick = async () => {
+          if (cancelled) return;
+          const video = videoRef.current;
+          if (video && video.readyState >= 2) {
+            try {
+              const codes = await detector.detect(video);
+              if (Array.isArray(codes) && codes.length > 0) {
+                const rawValue = (codes[0].rawValue || "").trim();
+                const now = Date.now();
+                if (rawValue && (rawValue !== lastScanned || now - lastScannedAt > 2500)) {
+                  lastScanned = rawValue;
+                  lastScannedAt = now;
+                  onDetected(rawValue);
+                }
+              }
+            } catch {
+              // ignore transient frame read errors
+            }
+          }
+          rafId = requestAnimationFrame(scanTick);
+        };
+
+        rafId = requestAnimationFrame(scanTick);
+      } catch (err) {
+        setCameraError(err?.message || "Could not access camera. Please allow camera permission.");
+      }
+    }
+
+    startCamera();
+
+    return () => {
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, [active, onDetected]);
+
+  if (!active) return null;
+
+  return (
+    <div className="rounded-xl border border-emerald-200 bg-emerald-950/95 p-3 space-y-2.5 text-white">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-emerald-200">
+          {detectorSupported ? "Point camera at member QR code..." : "Camera Scanner"}
+        </span>
+        <button
+          type="button"
+          onClick={onStop}
+          className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-xs font-medium"
+        >
+          Stop Camera
+        </button>
+      </div>
+
+      {cameraError ? (
+        <p className="text-xs text-amber-200 bg-amber-950/60 border border-amber-500/40 rounded-lg p-2.5">
+          {cameraError}
+        </p>
+      ) : (
+        <div className="relative overflow-hidden rounded-lg bg-black aspect-video max-h-64 mx-auto w-full flex items-center justify-center">
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            className="w-full h-full object-cover"
+          />
+          <div className="pointer-events-none absolute inset-6 border-2 border-emerald-400/80 rounded-lg" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
+  const usherParams = useMemo(() => getUsherParamsFromUrl(), []);
+
   const [token, setToken] = useState(() => localStorage.getItem("vy_access_token") || "");
   const [refreshToken, setRefreshToken] = useState(() => localStorage.getItem("vy_refresh_token") || "");
+
+  // Provisioned Usher Gate Check-In state (when opened via ?checkin_event=...&checkin_token=...)
+  const [usherEventInfo, setUsherEventInfo] = useState(null);
+  const [usherCameraOpen, setUsherCameraOpen] = useState(Boolean(usherParams));
+  const [usherQrInput, setUsherQrInput] = useState("");
+  const [usherStatus, setUsherStatus] = useState("present");
+  const [usherMsg, setUsherMsg] = useState("");
+  const [usherError, setUsherError] = useState("");
 
   // Auth & Church Signup & Password Reset state
   const [authMode, setAuthMode] = useState("login"); // "login" | "signup" | "forgot"
@@ -206,6 +354,7 @@ export default function App() {
   const [eventAttendance, setEventAttendance] = useState([]);
   const [manualMemberId, setManualMemberId] = useState("");
   const [manualStatus, setManualStatus] = useState("present");
+  const [qrCameraOpen, setQrCameraOpen] = useState(false);
   const [memberQrPayloadInput, setMemberQrPayloadInput] = useState("");
   const [scanStatus, setScanStatus] = useState("present");
   const [attendanceMsg, setAttendanceMsg] = useState("");
@@ -360,6 +509,11 @@ export default function App() {
     [departments, workspaceDeptId]
   );
 
+  const selectedEventObj = useMemo(
+    () => events.find((ev) => String(ev.id) === String(selectedEventId)) || null,
+    [events, selectedEventId]
+  );
+
   const selectedContribMember = useMemo(
     () => members.find((m) => String(m.id) === String(contribMemberId)) || null,
     [members, contribMemberId]
@@ -407,10 +561,12 @@ export default function App() {
   }, [me, myProfile, jwtClaims, branchNameById, branches]);
 
   const appBarTitle = useMemo(() => {
-    const cName = (church?.name || "").trim();
-    if (!cName) return "";
-    return activeBranchName ? `${cName} (${activeBranchName})` : cName;
-  }, [church, activeBranchName]);
+    const cName = (church?.name || me?.church_name || "").trim();
+    if (cName) {
+      return activeBranchName ? `${cName} (${activeBranchName})` : cName;
+    }
+    return activeBranchName || "The Vineyard";
+  }, [church, me, activeBranchName]);
 
   const categoryNameById = useMemo(() => {
     const map = {};
@@ -442,6 +598,60 @@ export default function App() {
       throw new Error(data.detail || `Request failed (${res.status})`);
     }
     return data;
+  }
+
+  // Load event info when opened via Usher Check-In Link
+  useEffect(() => {
+    if (!usherParams) return;
+    let active = true;
+    async function loadUsherEvent() {
+      setUsherError("");
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/attendance/usher-event?event_id=${encodeURIComponent(
+            usherParams.eventId
+          )}&event_qr_token=${encodeURIComponent(usherParams.eventToken)}`
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Invalid check-in link");
+        if (active) setUsherEventInfo(data);
+      } catch (err) {
+        if (active) setUsherError(err.message);
+      }
+    }
+    loadUsherEvent();
+    return () => {
+      active = false;
+    };
+  }, [usherParams]);
+
+  async function submitUsherQrPayload(rawPayload) {
+    if (!usherParams || !rawPayload.trim()) return;
+    setUsherError("");
+    setUsherMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/attendance/usher-check-in`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event_id: usherParams.eventId,
+          event_qr_token: usherParams.eventToken,
+          member_qr_payload: rawPayload.trim(),
+          status: usherStatus,
+        }),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Check-in failed");
+        return d;
+      });
+      setUsherQrInput("");
+      setUsherMsg(`Checked in ${res.member_name} (${res.status}).`);
+      setUsherEventInfo((prev) =>
+        prev ? { ...prev, attendance_count: res.attendance_count ?? prev.attendance_count + 1 } : prev
+      );
+    } catch (err) {
+      setUsherError(err.message);
+    }
   }
 
   function applySessionTokens(data) {
@@ -599,6 +809,20 @@ export default function App() {
       setEventAttendance(Array.isArray(attRows) ? attRows : []);
     } else {
       setEventAttendance([]);
+    }
+  }
+
+  async function handleCopyUsherCheckInLink(ev) {
+    if (!ev?.id || !ev?.qr_token) return;
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const link = `${base}?checkin_event=${encodeURIComponent(
+      ev.id
+    )}&checkin_token=${encodeURIComponent(ev.qr_token)}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setAttendanceMsg(`Copied Usher Check-In Link for "${ev.title}". Send this link to the gate device.`);
+    } catch {
+      setAttendanceMsg(`Usher Check-In Link: ${link}`);
     }
   }
 
@@ -1428,25 +1652,30 @@ export default function App() {
     }
   }
 
-  async function handleScanMemberQr(e) {
-    e.preventDefault();
-    if (!selectedEventId || !memberQrPayloadInput.trim()) return;
+  async function submitScannedQrPayload(rawPayload) {
+    if (!selectedEventId || !rawPayload.trim()) return;
     setAttendanceMsg("");
     try {
       const res = await apiFetch("/api/attendance/scan-member", {
         method: "POST",
         body: JSON.stringify({
           event_id: selectedEventId,
-          member_qr_payload: memberQrPayloadInput.trim(),
+          member_qr_payload: rawPayload.trim(),
           status: scanStatus,
         }),
       });
       setMemberQrPayloadInput("");
-      setAttendanceMsg(`Checked in ${res.member_name} via QR.`);
+      setAttendanceMsg(`Checked in ${res.member_name} (${res.status}) via QR.`);
       await loadEventsAndAttendance(selectedEventId);
     } catch (err) {
       setAttendanceMsg(err.message);
     }
+  }
+
+  async function handleScanMemberQr(e) {
+    e.preventDefault();
+    if (!selectedEventId || !memberQrPayloadInput.trim()) return;
+    await submitScannedQrPayload(memberQrPayloadInput.trim());
   }
 
   async function handleCreateWelfareReport(e) {
@@ -1889,6 +2118,106 @@ export default function App() {
     canManageRoles,
     canManageBranchesAndChurch,
   ]);
+
+  // Provisioned Usher Gate Check-In View (no admin login required)
+  if (usherParams) {
+    return (
+      <div className="min-h-screen bg-emerald-50/40 text-emerald-950 p-4 flex items-center justify-center">
+        <div className="w-full max-w-lg bg-white rounded-2xl border border-emerald-100 shadow-sm p-6 space-y-5">
+          <div className="border-b border-emerald-100 pb-3 flex items-start justify-between gap-2">
+            <div>
+              <span className="text-xs font-semibold uppercase text-emerald-700">
+                {usherEventInfo?.church_name || "The Vineyard"} • Usher Check-In
+              </span>
+              <h1 className="text-xl font-bold text-emerald-950 mt-0.5">
+                {usherEventInfo?.title || "Event Gate Check-In"}
+              </h1>
+              {usherEventInfo && (
+                <p className="text-xs text-emerald-800 mt-0.5">
+                  {usherEventInfo.event_date}
+                  {usherEventInfo.department_name ? ` • ${usherEventInfo.department_name}` : ""} •{" "}
+                  <span className="font-semibold">{usherEventInfo.attendance_count ?? 0}</span> checked in
+                </p>
+              )}
+            </div>
+            <a
+              href={`${window.location.origin}${window.location.pathname}`}
+              className="text-xs text-emerald-700 underline shrink-0"
+            >
+              Portal Login
+            </a>
+          </div>
+
+          {usherError && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+              {usherError}
+            </div>
+          )}
+
+          {usherMsg && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-medium">
+              {usherMsg}
+            </div>
+          )}
+
+          {!usherError && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-medium text-emerald-800">Status:</label>
+                  <select
+                    value={usherStatus}
+                    onChange={(e) => setUsherStatus(e.target.value)}
+                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  >
+                    <option value="present">Present</option>
+                    <option value="late">Late</option>
+                    <option value="excused">Excused</option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setUsherCameraOpen((v) => !v)}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                >
+                  {usherCameraOpen ? "Camera Active" : "Open Camera"}
+                </button>
+              </div>
+
+              <CameraQrScanner
+                active={usherCameraOpen}
+                onDetected={submitUsherQrPayload}
+                onStop={() => setUsherCameraOpen(false)}
+              />
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitUsherQrPayload(usherQrInput);
+                }}
+                className="flex gap-2 pt-1"
+              >
+                <input
+                  type="text"
+                  value={usherQrInput}
+                  onChange={(e) => setUsherQrInput(e.target.value)}
+                  placeholder="Scan with camera or hardware scanner..."
+                  className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
+                >
+                  Check In
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!token) {
     return (
@@ -3167,7 +3496,7 @@ export default function App() {
                 <div>
                   <h2 className="text-xl font-bold text-emerald-950">Events & Attendance</h2>
                   <p className="text-sm text-emerald-800/80">
-                    View scheduled events, scan member QR codes, record manual check-ins, and create church events.
+                    View scheduled events, scan member QR codes with your camera, share usher check-in links, and record attendance.
                   </p>
                 </div>
                 {canWriteEvents && (
@@ -3182,7 +3511,7 @@ export default function App() {
               </div>
 
               {attendanceMsg && (
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-all">
                   {attendanceMsg}
                 </div>
               )}
@@ -3232,31 +3561,57 @@ export default function App() {
                 <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-semibold text-base text-emerald-950">Event Check-In & Attendance</h3>
-                    <select
-                      value={selectedEventId}
-                      onChange={(e) => loadEventsAndAttendance(e.target.value)}
-                      className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
-                    >
-                      {events.map((ev) => (
-                        <option key={ev.id} value={ev.id}>
-                          {ev.title} ({ev.event_date})
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedEventObj?.qr_token && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyUsherCheckInLink(selectedEventObj)}
+                          className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                        >
+                          Copy Usher Check-In Link
+                        </button>
+                      )}
+                      <select
+                        value={selectedEventId}
+                        onChange={(e) => loadEventsAndAttendance(e.target.value)}
+                        className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
+                      >
+                        {events.map((ev) => (
+                          <option key={ev.id} value={ev.id}>
+                            {ev.title} ({ev.event_date})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-emerald-100">
-                    <form onSubmit={handleScanMemberQr} className="space-y-2">
-                      <label className="block text-xs font-medium text-emerald-900">
-                        Scan / Paste Member QR Code (VY-MEM:...)
-                      </label>
-                      <div className="flex gap-2">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-medium text-emerald-900">
+                          QR Code Check-In
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setQrCameraOpen((v) => !v)}
+                          className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                        >
+                          {qrCameraOpen ? "Close Camera" : "Scan with Camera"}
+                        </button>
+                      </div>
+
+                      <CameraQrScanner
+                        active={qrCameraOpen}
+                        onDetected={submitScannedQrPayload}
+                        onStop={() => setQrCameraOpen(false)}
+                      />
+
+                      <form onSubmit={handleScanMemberQr} className="flex gap-2">
                         <input
                           type="text"
-                          required
                           value={memberQrPayloadInput}
                           onChange={(e) => setMemberQrPayloadInput(e.target.value)}
-                          placeholder="VY-MEM:<member_id>:<token>"
+                          placeholder="Camera auto-fills or use scanner..."
                           className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
                         />
                         <select
@@ -3270,12 +3625,12 @@ export default function App() {
                         </select>
                         <button
                           type="submit"
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
                         >
-                          Check In QR
+                          Check In
                         </button>
-                      </div>
-                    </form>
+                      </form>
+                    </div>
 
                     <form onSubmit={handleRecordManualAttendance} className="space-y-2">
                       <label className="block text-xs font-medium text-emerald-900">
