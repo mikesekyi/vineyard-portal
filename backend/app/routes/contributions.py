@@ -24,6 +24,7 @@ from app.schemas.contributions import (
     ReceiptResponse,
 )
 from app.security.dependencies import get_current_user, require_roles
+from app.security.permissions import apply_rls_scope, get_effective_branch_id
 
 router = APIRouter(prefix="/api", tags=["Contributions & Receipts"])
 
@@ -68,7 +69,12 @@ def _serialize_contribution(contrib: Contribution, receipt_number: str | None = 
 
 
 def _to_contribution_response(db: Session, contrib: Contribution) -> ContributionResponse:
-    receipt = db.scalar(select(Receipt).where(Receipt.contribution_id == contrib.id))
+    receipt = db.scalar(
+        select(Receipt).where(
+            Receipt.contribution_id == contrib.id,
+            Receipt.church_id == contrib.church_id,
+        )
+    )
     return ContributionResponse(
         id=contrib.id,
         church_id=contrib.church_id,
@@ -92,6 +98,15 @@ def _to_contribution_response(db: Session, contrib: Contribution) -> Contributio
         created_at=contrib.created_at,
         receipt=ReceiptResponse.model_validate(receipt) if receipt else None,
     )
+
+
+def _enforce_branch_scope_for_write(db: Session, current_user: User, target_branch_id: uuid.UUID) -> None:
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None and target_branch_id != effective_branch:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are restricted to recording or modifying contributions in your assigned branch",
+        )
 
 
 def _create_contribution_with_receipt(
@@ -235,8 +250,11 @@ def list_categories(
     current_user: User = Depends(require_roles(*FINANCE_READ_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[ContributionCategory]:
-    stmt = select(ContributionCategory).where(
-        ContributionCategory.church_id == current_user.church_id
+    stmt = apply_rls_scope(
+        select(ContributionCategory),
+        ContributionCategory,
+        db,
+        current_user,
     )
     if not include_inactive:
         stmt = stmt.where(ContributionCategory.is_active.is_(True))
@@ -354,7 +372,7 @@ def list_contributions(
     current_user: User = Depends(require_roles(*FINANCE_READ_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[ContributionResponse]:
-    stmt = select(Contribution).where(Contribution.church_id == current_user.church_id)
+    stmt = apply_rls_scope(select(Contribution), Contribution, db, current_user)
     if branch_id is not None:
         stmt = stmt.where(Contribution.branch_id == branch_id)
     if member_id is not None:
@@ -379,12 +397,10 @@ def get_contribution(
     current_user: User = Depends(require_roles(*FINANCE_READ_ROLES)),
     db: Session = Depends(get_db),
 ) -> ContributionResponse:
-    contrib = db.scalar(
-        select(Contribution).where(
-            Contribution.id == contribution_id,
-            Contribution.church_id == current_user.church_id,
-        )
+    stmt = apply_rls_scope(select(Contribution), Contribution, db, current_user).where(
+        Contribution.id == contribution_id
     )
+    contrib = db.scalar(stmt)
     if contrib is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found")
     return _to_contribution_response(db, contrib)
@@ -417,6 +433,13 @@ def get_contribution_receipt(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not authorized to view this receipt",
             )
+    else:
+        effective_branch = get_effective_branch_id(db, current_user)
+        if effective_branch is not None and contrib.branch_id != effective_branch:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to view receipts from another branch",
+            )
 
     receipt = db.scalar(
         select(Receipt).where(
@@ -439,6 +462,7 @@ def create_contribution(
     current_user: User = Depends(require_roles(*FINANCE_WRITE_ROLES)),
     db: Session = Depends(get_db),
 ) -> ContributionResponse:
+    _enforce_branch_scope_for_write(db, current_user, payload.branch_id)
     contrib, _ = _create_contribution_with_receipt(
         db,
         church_id=current_user.church_id,
@@ -468,14 +492,10 @@ def void_contribution(
     current_user: User = Depends(require_roles(*FINANCE_WRITE_ROLES)),
     db: Session = Depends(get_db),
 ) -> ContributionResponse:
-    contrib = db.scalar(
-        select(Contribution)
-        .where(
-            Contribution.id == contribution_id,
-            Contribution.church_id == current_user.church_id,
-        )
-        .with_for_update()
+    stmt = apply_rls_scope(select(Contribution), Contribution, db, current_user).where(
+        Contribution.id == contribution_id
     )
+    contrib = db.scalar(stmt.with_for_update())
     if contrib is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found")
     if contrib.status != "posted":
@@ -518,14 +538,10 @@ def replace_contribution(
     current_user: User = Depends(require_roles(*FINANCE_WRITE_ROLES)),
     db: Session = Depends(get_db),
 ) -> ContributionResponse:
-    original = db.scalar(
-        select(Contribution)
-        .where(
-            Contribution.id == contribution_id,
-            Contribution.church_id == current_user.church_id,
-        )
-        .with_for_update()
+    stmt = apply_rls_scope(select(Contribution), Contribution, db, current_user).where(
+        Contribution.id == contribution_id
     )
+    original = db.scalar(stmt.with_for_update())
     if original is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found")
     if original.status != "posted":
@@ -533,6 +549,9 @@ def replace_contribution(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Contribution cannot be replaced when status is '{original.status}'",
         )
+
+    target_branch = payload.branch_id or original.branch_id
+    _enforce_branch_scope_for_write(db, current_user, target_branch)
 
     already_replaced = db.scalar(
         select(Contribution).where(Contribution.replaces_contribution_id == original.id)
@@ -592,7 +611,7 @@ def replace_contribution(
         db,
         church_id=current_user.church_id,
         recorded_by=current_user.id,
-        branch_id=payload.branch_id or original.branch_id,
+        branch_id=target_branch,
         contributor_type=new_contributor_type,
         member_id=new_member_id,
         contributor_name=new_contributor_name,
@@ -631,7 +650,14 @@ def list_receipts(
     current_user: User = Depends(require_roles(*FINANCE_READ_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[Receipt]:
-    stmt = select(Receipt).where(Receipt.church_id == current_user.church_id)
+    stmt = (
+        select(Receipt)
+        .join(Contribution, Contribution.id == Receipt.contribution_id)
+        .where(Receipt.church_id == current_user.church_id)
+    )
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None:
+        stmt = stmt.where(Contribution.branch_id == effective_branch)
     if receipt_number and receipt_number.strip():
         stmt = stmt.where(Receipt.receipt_number.ilike(f"%{receipt_number.strip()}%"))
     stmt = stmt.order_by(Receipt.created_at.desc())
@@ -644,12 +670,18 @@ def get_receipt(
     current_user: User = Depends(require_roles(*FINANCE_READ_ROLES)),
     db: Session = Depends(get_db),
 ) -> Receipt:
-    receipt = db.scalar(
-        select(Receipt).where(
+    stmt = (
+        select(Receipt)
+        .join(Contribution, Contribution.id == Receipt.contribution_id)
+        .where(
             Receipt.id == receipt_id,
             Receipt.church_id == current_user.church_id,
         )
     )
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None:
+        stmt = stmt.where(Contribution.branch_id == effective_branch)
+    receipt = db.scalar(stmt)
     if receipt is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Receipt not found")
     return receipt

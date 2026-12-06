@@ -21,6 +21,7 @@ class Church(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "churches"
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, unique=True)
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
@@ -29,6 +30,13 @@ class Church(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     timezone: Mapped[str] = mapped_column(String(50), nullable=False, default="Africa/Accra")
     receipt_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+
+    # Organization billing & exemption fields
+    plan_name: Mapped[str] = mapped_column(String(50), nullable=False, default="pilot")
+    billing_status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    is_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    exemption_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    billing_cycle_end: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
 
     branches: Mapped[list["Branch"]] = relationship(back_populates="church")
 

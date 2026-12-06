@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import os
 import re
@@ -16,19 +16,20 @@ from app.database.connection import get_db
 from app.models.audit import AuditLog
 from app.models.church import Branch, Church, Role
 from app.models.contribution import ContributionCategory
+from app.models.member import Member
 from app.models.member_invite import MemberInvite
 from app.models.user import AuthToken, User
 from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
     RefreshTokenRequest,
-    TokenResponse,
     UserProfileResponse,
 )
 from app.security.dependencies import get_current_user
 from app.security.jwt import create_access_token, generate_opaque_token, hash_opaque_token
 from app.security.password import hash_password, verify_password
 from app.security.permissions import get_user_permissions
+from app.services.brevo_invites import send_member_invite_via_brevo
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -63,6 +64,18 @@ def create_member_invite_link(
     db.add(invite)
     db.flush()
     return f"{FRONTEND_URL}/set-password?token={raw_token}"
+
+
+class MemberSelfSignupRequest(BaseModel):
+    church_id: uuid.UUID
+    branch_id: Optional[uuid.UUID] = None
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
+    phone: str = Field(..., min_length=4, max_length=20)
+    email: Optional[EmailStr] = None
+    gender: Optional[str] = Field(default=None, max_length=20)
+    date_of_birth: Optional[date] = None
+    address: Optional[str] = None
 
 
 class AcceptInviteRequest(BaseModel):
@@ -130,6 +143,140 @@ def _issue_session_tokens(db: Session, user: User) -> dict:
         "role_name": profile["role_name"],
         "permissions": profile["permissions"],
         "user": profile,
+    }
+
+
+@router.post("/member-signup", status_code=status.HTTP_201_CREATED)
+def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(get_db)) -> dict:
+    """Self-registration for members via membership link.
+
+    Forces role to 'member' and never assigns departments or elevated roles.
+    Returns a set-password login link so the member can set their password and access their profile.
+    """
+    church = db.scalar(select(Church).where(Church.id == payload.church_id))
+    if church is None or church.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Church not found or inactive",
+        )
+
+    branch: Optional[Branch] = None
+    if payload.branch_id is not None:
+        branch = db.scalar(
+            select(Branch).where(
+                Branch.id == payload.branch_id,
+                Branch.church_id == church.id,
+                Branch.status == "active",
+            )
+        )
+        if branch is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected branch does not belong to this church",
+            )
+    else:
+        branch = db.scalar(
+            select(Branch)
+            .where(Branch.church_id == church.id, Branch.status == "active")
+            .order_by(Branch.is_main.desc(), Branch.name.asc())
+        )
+        if branch is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No active branch configured for this church",
+            )
+
+    clean_email = payload.email.lower().strip() if payload.email else None
+    clean_phone = payload.phone.strip()
+
+    existing_conditions = [User.phone == clean_phone]
+    if clean_email:
+        existing_conditions.append(User.email == clean_email)
+
+    if db.scalar(select(User).where(User.church_id == church.id, or_(*existing_conditions))) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email or phone already exists in this church",
+        )
+
+    member_role = db.scalar(select(Role).where(Role.name == "member"))
+    if member_role is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Default 'member' role is not initialized",
+        )
+
+    member = Member(
+        church_id=church.id,
+        branch_id=branch.id,
+        first_name=payload.first_name.strip(),
+        last_name=payload.last_name.strip(),
+        phone=clean_phone,
+        email=clean_email,
+        gender=payload.gender.strip() if payload.gender else None,
+        date_of_birth=payload.date_of_birth,
+        address=payload.address.strip() if payload.address else None,
+        membership_status="active",
+    )
+    db.add(member)
+    db.flush()
+
+    user = User(
+        church_id=church.id,
+        branch_id=branch.id,
+        role_id=member_role.id,
+        full_name=f"{member.first_name} {member.last_name}".strip(),
+        email=clean_email,
+        phone=clean_phone,
+        password_hash=hash_password(secrets.token_urlsafe(24)),
+        must_change_password=True,
+        status="active",
+    )
+    db.add(user)
+    db.flush()
+
+    member.user_id = user.id
+
+    invite_url = create_member_invite_link(
+        db,
+        church_id=church.id,
+        user_id=user.id,
+        member_id=member.id,
+    )
+
+    db.add(
+        AuditLog(
+            church_id=church.id,
+            branch_id=branch.id,
+            user_id=user.id,
+            action="member.self_signed_up",
+            table_name="members",
+            record_id=member.id,
+            new_value={
+                "member_id": str(member.id),
+                "user_id": str(user.id),
+                "branch_id": str(branch.id),
+                "role": "member",
+            },
+        )
+    )
+    db.commit()
+    db.refresh(member)
+
+    send_member_invite_via_brevo(
+        member_name=f"{member.first_name} {member.last_name}",
+        invite_url=invite_url,
+        email=member.email,
+        phone=member.phone,
+    )
+
+    return {
+        "member_id": str(member.id),
+        "church_id": str(church.id),
+        "branch_id": str(branch.id),
+        "full_name": f"{member.first_name} {member.last_name}".strip(),
+        "invite_url": invite_url,
+        "message": "Registration complete. Use the login link below to set your password and access your profile.",
     }
 
 

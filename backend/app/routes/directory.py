@@ -21,7 +21,11 @@ from app.schemas.directory import (
 )
 from app.security.dependencies import get_current_user, require_roles
 from app.security.password import hash_password
-from app.security.permissions import ALL_PERMISSIONS, resolve_role_permissions
+from app.security.permissions import (
+    ALL_PERMISSIONS,
+    get_effective_branch_id,
+    resolve_role_permissions,
+)
 
 router = APIRouter(prefix="/api", tags=["Branches, Roles & Users"])
 
@@ -37,6 +41,15 @@ class ChurchUpdate(BaseModel):
     timezone: Optional[str] = Field(default=None, min_length=2, max_length=100)
     address: Optional[str] = None
     phone: Optional[str] = None
+    plan_name: Optional[str] = Field(default=None, min_length=2, max_length=50)
+    billing_status: Optional[str] = Field(default=None, pattern="^(active|trialing|past_due|suspended|exempt)$")
+    billing_cycle_end: Optional[str] = Field(default=None, max_length=30)
+
+
+class BillingExemptionUpdate(BaseModel):
+    is_exempt: bool
+    exemption_reason: Optional[str] = None
+    billing_status: Optional[str] = Field(default=None, pattern="^(active|trialing|past_due|suspended|exempt)$")
 
 
 class RoleCreateRequest(BaseModel):
@@ -65,6 +78,7 @@ def _sanitize_permissions(perms: list[str] | None) -> list[str]:
 
 
 def _serialize_church(church: Church) -> dict:
+    effective_billing_status = "exempt" if church.is_exempt else church.billing_status
     return {
         "id": str(church.id),
         "name": church.name,
@@ -72,6 +86,11 @@ def _serialize_church(church: Church) -> dict:
         "timezone": church.timezone,
         "address": church.address,
         "phone": church.phone,
+        "plan_name": church.plan_name,
+        "billing_status": effective_billing_status,
+        "is_exempt": church.is_exempt,
+        "exemption_reason": church.exemption_reason,
+        "billing_cycle_end": church.billing_cycle_end,
     }
 
 
@@ -114,7 +133,7 @@ def _serialize_user(user: User) -> dict:
     }
 
 
-# --- Church Organization ---
+# --- Church Organization & Billing ---
 
 @router.get("/church")
 def get_church(
@@ -149,6 +168,12 @@ def update_church(
         church.address = payload.address.strip() or None
     if payload.phone is not None:
         church.phone = payload.phone.strip() or None
+    if payload.plan_name is not None:
+        church.plan_name = payload.plan_name.strip().lower()
+    if payload.billing_status is not None and not church.is_exempt:
+        church.billing_status = payload.billing_status.strip().lower()
+    if payload.billing_cycle_end is not None:
+        church.billing_cycle_end = payload.billing_cycle_end.strip() or None
 
     db.add(
         AuditLog(
@@ -156,6 +181,68 @@ def update_church(
             branch_id=current_user.branch_id,
             user_id=current_user.id,
             action="church.updated",
+            table_name="churches",
+            record_id=church.id,
+            old_value=old_snapshot,
+            new_value=_serialize_church(church),
+        )
+    )
+    db.commit()
+    db.refresh(church)
+    return _serialize_church(church)
+
+
+@router.get("/billing/subscription")
+def get_subscription(
+    current_user: User = Depends(require_roles(*CHURCH_ADMIN_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    church = db.scalar(select(Church).where(Church.id == current_user.church_id))
+    if church is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Church not found")
+    return _serialize_church(church)
+
+
+@router.patch("/billing/subscription")
+def update_subscription(
+    payload: ChurchUpdate,
+    current_user: User = Depends(require_roles(*CHURCH_ADMIN_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    return update_church(payload=payload, current_user=current_user, db=db)
+
+
+@router.patch("/billing/exemptions/{church_id}")
+def set_church_billing_exemption(
+    church_id: uuid.UUID,
+    payload: BillingExemptionUpdate,
+    current_user: User = Depends(require_roles("super_admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    church = db.scalar(select(Church).where(Church.id == church_id))
+    if church is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Church not found")
+
+    old_snapshot = _serialize_church(church)
+    church.is_exempt = payload.is_exempt
+    church.exemption_reason = (
+        payload.exemption_reason.strip()
+        if payload.is_exempt and payload.exemption_reason
+        else (None if not payload.is_exempt else church.exemption_reason)
+    )
+    if payload.billing_status is not None:
+        church.billing_status = payload.billing_status.strip().lower()
+    elif payload.is_exempt:
+        church.billing_status = "exempt"
+    elif church.billing_status == "exempt":
+        church.billing_status = "active"
+
+    db.add(
+        AuditLog(
+            church_id=church.id,
+            branch_id=current_user.branch_id,
+            user_id=current_user.id,
+            action="church.billing_exemption_updated",
             table_name="churches",
             record_id=church.id,
             old_value=old_snapshot,
@@ -325,6 +412,9 @@ def list_branches(
     db: Session = Depends(get_db),
 ) -> list[Branch]:
     stmt = select(Branch).where(Branch.church_id == current_user.church_id)
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None:
+        stmt = stmt.where(Branch.id == effective_branch)
     if status_filter:
         stmt = stmt.where(Branch.status == status_filter)
     stmt = stmt.order_by(Branch.is_main.desc(), Branch.name.asc())
@@ -457,7 +547,10 @@ def list_users(
     db: Session = Depends(get_db),
 ) -> list[User]:
     stmt = select(User).where(User.church_id == current_user.church_id)
-    if branch_id is not None:
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None:
+        stmt = stmt.where(User.branch_id == effective_branch)
+    elif branch_id is not None:
         stmt = stmt.where(User.branch_id == branch_id)
     stmt = stmt.order_by(User.full_name.asc())
     return list(db.scalars(stmt).all())

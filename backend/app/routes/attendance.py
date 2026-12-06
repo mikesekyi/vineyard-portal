@@ -14,6 +14,7 @@ from app.models.church import Church, Role
 from app.models.member import Department, Member, MemberDepartment
 from app.models.welfare import WelfareReport
 from app.security.dependencies import get_current_user, require_roles
+from app.security.permissions import get_effective_branch_id
 
 router = APIRouter(prefix="/api", tags=["Events, Attendance & Department Roles"])
 
@@ -56,6 +57,11 @@ class UsherQrCheckInRequest(BaseModel):
     event_qr_token: str = Field(..., min_length=4)
     member_qr_payload: str = Field(..., min_length=3)
     status: str = Field(default="present", pattern="^(present|late|excused)$")
+
+
+class TruancyFollowUpRequest(BaseModel):
+    notes: str | None = Field(default=None, max_length=1000)
+    missed_streak: int | None = Field(default=None, ge=1)
 
 
 class AssignDepartmentRoleRequest(BaseModel):
@@ -274,6 +280,141 @@ def usher_qr_check_in(
         "status": rec.status,
         "checked_in_at": rec.checked_in_at.isoformat(),
         "attendance_count": total_count,
+    }
+
+
+@router.get("/attendance/truancy")
+def list_truant_members(
+    missed_streak: int = Query(default=2, ge=1, le=50),
+    branch_id: UUID | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles(*STAFF_READ_ROLES)),
+):
+    effective_branch = get_effective_branch_id(db, current_user)
+    target_branch = effective_branch or branch_id
+
+    ev_q = db.query(ChurchEvent).filter(ChurchEvent.church_id == current_user.church_id)
+    if target_branch:
+        ev_q = ev_q.filter(ChurchEvent.branch_id == target_branch)
+    events_desc = ev_q.order_by(ChurchEvent.event_date.desc(), ChurchEvent.created_at.desc()).all()
+
+    mem_q = db.query(Member).filter(
+        Member.church_id == current_user.church_id,
+        Member.membership_status == "active",
+    )
+    if target_branch:
+        mem_q = mem_q.filter(Member.branch_id == target_branch)
+    active_members = mem_q.order_by(Member.last_name.asc(), Member.first_name.asc()).all()
+
+    if not events_desc or not active_members:
+        return []
+
+    event_ids = [ev.id for ev in events_desc]
+    event_date_by_id = {ev.id: ev.event_date for ev in events_desc}
+
+    records = (
+        db.query(AttendanceRecord)
+        .filter(
+            AttendanceRecord.church_id == current_user.church_id,
+            AttendanceRecord.event_id.in_(event_ids),
+        )
+        .all()
+    )
+
+    attended_map: dict[tuple[UUID, UUID], date] = {}
+    for rec in records:
+        if rec.status in ("present", "late", "excused"):
+            ev_dt = event_date_by_id.get(rec.event_id)
+            prev_dt = attended_map.get((rec.member_id, rec.event_id))
+            if ev_dt and (prev_dt is None or ev_dt > prev_dt):
+                attended_map[(rec.member_id, rec.event_id)] = ev_dt
+
+    today = date.today()
+    truant_list = []
+
+    for mem in active_members:
+        streak = 0
+        last_attended: date | None = None
+        for ev in events_desc:
+            if (mem.id, ev.id) in attended_map:
+                if streak == 0:
+                    pass
+                if last_attended is None or ev.event_date > last_attended:
+                    last_attended = ev.event_date
+                break
+            streak += 1
+
+        if streak >= missed_streak:
+            days_since = (today - last_attended).days if last_attended else None
+            truant_list.append(
+                {
+                    "member_id": str(mem.id),
+                    "branch_id": str(mem.branch_id),
+                    "full_name": f"{mem.first_name} {mem.last_name}".strip(),
+                    "phone": mem.phone,
+                    "email": mem.email,
+                    "missed_streak": streak,
+                    "last_attended_date": last_attended.isoformat() if last_attended else None,
+                    "days_since_last_attendance": days_since,
+                }
+            )
+
+    truant_list.sort(key=lambda item: (-item["missed_streak"], item["full_name"]))
+    return truant_list
+
+
+@router.post("/attendance/truancy/{member_id}/follow-up", status_code=status.HTTP_201_CREATED)
+def create_truancy_follow_up(
+    member_id: UUID,
+    payload: TruancyFollowUpRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles(*STAFF_WRITE_ROLES)),
+):
+    mem_q = db.query(Member).filter(
+        Member.id == member_id,
+        Member.church_id == current_user.church_id,
+    )
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch:
+        mem_q = mem_q.filter(Member.branch_id == effective_branch)
+    mem = mem_q.first()
+    if not mem:
+        raise HTTPException(status_code=404, detail="Member not found.")
+
+    streak_label = f" ({payload.missed_streak} consecutive events missed)" if payload.missed_streak else ""
+    summary = f"Attendance follow-up: {mem.first_name} {mem.last_name}{streak_label}".strip()
+    report = WelfareReport(
+        church_id=current_user.church_id,
+        branch_id=mem.branch_id,
+        member_id=mem.id,
+        reported_by=current_user.id,
+        category="truancy_followup",
+        wellbeing_status="needs_support",
+        summary=summary[:255],
+        details=(payload.notes or "Scheduled pastoral/usher follow-up for missed attendance.").strip(),
+        stage="follow_up",
+        status="open",
+    )
+    db.add(report)
+    db.flush()
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=mem.branch_id,
+            user_id=current_user.id,
+            action="attendance.truancy_followup_created",
+            table_name="welfare_reports",
+            record_id=report.id,
+            new_value={"member_id": str(mem.id), "welfare_report_id": str(report.id)},
+        )
+    )
+    db.commit()
+    db.refresh(report)
+    return {
+        "id": str(report.id),
+        "member_id": str(mem.id),
+        "summary": report.summary,
+        "status": report.status,
     }
 
 
@@ -534,6 +675,9 @@ def list_events(
     current_user=Depends(get_current_user),
 ):
     q = db.query(ChurchEvent).filter(ChurchEvent.church_id == current_user.church_id)
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch:
+        q = q.filter(ChurchEvent.branch_id == effective_branch)
     role_name = _get_user_role_name(db, current_user)
     if role_name not in STAFF_READ_ROLES:
         allowed_dept_ids = _get_user_department_ids(db, current_user)

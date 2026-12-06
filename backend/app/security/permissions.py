@@ -1,4 +1,7 @@
-from sqlalchemy import select
+from typing import Optional
+import uuid
+
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.church import Role
@@ -102,6 +105,8 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, list[str]] = {
     ],
 }
 
+CHURCH_WIDE_ROLES = {"super_admin", "church_admin"}
+
 
 def resolve_role_permissions(role: Role | None) -> list[str]:
     if role is None:
@@ -119,3 +124,42 @@ def get_user_permissions(db: Session, user: User) -> tuple[str, set[str]]:
     role = db.scalar(select(Role).where(Role.id == user.role_id))
     role_name = (role.name or "").strip().lower() if role else ""
     return role_name, set(resolve_role_permissions(role))
+
+
+def is_church_wide_user(db: Session, user: User) -> bool:
+    role_name, _ = get_user_permissions(db, user)
+    return role_name in CHURCH_WIDE_ROLES
+
+
+def get_effective_branch_id(db: Session, user: User) -> Optional[uuid.UUID]:
+    if is_church_wide_user(db, user):
+        return None
+    return user.branch_id
+
+
+def apply_rls_scope(
+    query,
+    model,
+    db: Session,
+    user: User,
+    *,
+    allow_null_branch: bool = False,
+):
+    if hasattr(model, "church_id"):
+        query = query.filter(model.church_id == user.church_id)
+    elif model.__tablename__ == "churches" and hasattr(model, "id"):
+        query = query.filter(model.id == user.church_id)
+
+    effective_branch = get_effective_branch_id(db, user)
+    if effective_branch is not None and hasattr(model, "branch_id"):
+        if allow_null_branch:
+            query = query.filter(
+                or_(
+                    model.branch_id == effective_branch,
+                    model.branch_id.is_(None),
+                )
+            )
+        else:
+            query = query.filter(model.branch_id == effective_branch)
+
+    return query
