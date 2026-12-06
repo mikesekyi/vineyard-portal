@@ -2629,17 +2629,17 @@ export default function App() {
         <div className="absolute inset-0 bg-emerald-950/45" />
 
         <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-emerald-100 shadow-xl p-6 space-y-5">
-          <div className="border-b border-emerald-100 pb-3">
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
-              The Vineyard
-            </span>
-            <h1 className="text-xl font-bold text-emerald-950 mt-0.5">
+          <div className="border-b border-emerald-100 pb-4 text-center">
+            <h1 className="text-3xl font-extrabold tracking-tight text-emerald-950">
+              The VineYard
+            </h1>
+            <p className="text-sm font-medium text-emerald-700 mt-1">
               {authMode === "signup"
                 ? "Create Church Account"
                 : authMode === "forgot"
                 ? "Reset Password"
                 : "Sign In"}
-            </h1>
+            </p>
           </div>
 
           {memberMsg && (
