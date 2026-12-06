@@ -1,7 +1,9 @@
+import os
+import secrets
 from typing import Optional
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
@@ -42,14 +44,18 @@ class ChurchUpdate(BaseModel):
     address: Optional[str] = None
     phone: Optional[str] = None
     plan_name: Optional[str] = Field(default=None, min_length=2, max_length=50)
-    billing_status: Optional[str] = Field(default=None, pattern="^(active|trialing|past_due|suspended|exempt)$")
+    billing_status: Optional[str] = Field(
+        default=None, pattern="^(active|trialing|past_due|suspended|exempt)$"
+    )
     billing_cycle_end: Optional[str] = Field(default=None, max_length=30)
 
 
 class BillingExemptionUpdate(BaseModel):
     is_exempt: bool
     exemption_reason: Optional[str] = None
-    billing_status: Optional[str] = Field(default=None, pattern="^(active|trialing|past_due|suspended|exempt)$")
+    billing_status: Optional[str] = Field(
+        default=None, pattern="^(active|trialing|past_due|suspended|exempt)$"
+    )
 
 
 class RoleCreateRequest(BaseModel):
@@ -159,7 +165,13 @@ def update_church(
     old_snapshot = _serialize_church(church)
 
     if payload.name is not None:
-        church.name = payload.name.strip()
+        cleaned_name = payload.name.strip()
+        if not cleaned_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Church name cannot be empty",
+            )
+        church.name = cleaned_name
     if payload.currency is not None:
         church.currency = payload.currency.strip().upper()
     if payload.timezone is not None:
@@ -216,9 +228,16 @@ def update_subscription(
 def set_church_billing_exemption(
     church_id: uuid.UUID,
     payload: BillingExemptionUpdate,
-    current_user: User = Depends(require_roles("super_admin")),
+    x_platform_admin_key: str = Header(default="", alias="X-Platform-Admin-Key"),
     db: Session = Depends(get_db),
 ) -> dict:
+    expected_key = os.getenv("PLATFORM_ADMIN_KEY", "").strip()
+    if not expected_key or not secrets.compare_digest(x_platform_admin_key, expected_key):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform operator credentials required to modify billing exemptions",
+        )
+
     church = db.scalar(select(Church).where(Church.id == church_id))
     if church is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Church not found")
@@ -240,8 +259,8 @@ def set_church_billing_exemption(
     db.add(
         AuditLog(
             church_id=church.id,
-            branch_id=current_user.branch_id,
-            user_id=current_user.id,
+            branch_id=None,
+            user_id=None,
             action="church.billing_exemption_updated",
             table_name="churches",
             record_id=church.id,

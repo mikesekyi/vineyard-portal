@@ -1023,15 +1023,6 @@ export default function App() {
           billing_status: billingStatusInput,
         }),
       });
-      if (isSuperAdmin && church?.id) {
-        await apiFetch(`/api/billing/exemptions/${church.id}`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            is_exempt: exemptionEnabledInput,
-            exemption_reason: exemptionReasonInput.trim() || null,
-          }),
-        });
-      }
       setBranchSettingsMsg("Subscription billing settings saved.");
       await loadBranchesAndChurch();
     } catch (err) {
@@ -1950,17 +1941,25 @@ export default function App() {
   async function handleSaveChurchSettings(e) {
     e.preventDefault();
     setBranchSettingsMsg("");
+    const trimmedName = churchNameInput.trim();
+    if (!trimmedName) {
+      setBranchSettingsMsg("Church name is required.");
+      return;
+    }
     try {
-      await apiFetch("/api/church", {
+      const updated = await apiFetch("/api/church", {
         method: "PATCH",
         body: JSON.stringify({
-          name: churchNameInput.trim(),
+          name: trimmedName,
           currency: churchCurrencyInput.trim().toUpperCase(),
           timezone: churchTimezoneInput.trim(),
           address: churchAddressInput.trim() || null,
           phone: churchPhoneInput.trim() || null,
         }),
       });
+      if (updated) {
+        setChurch(updated);
+      }
       setBranchSettingsMsg("Organization settings saved.");
       await loadBranchesAndChurch();
     } catch (err) {
@@ -4510,7 +4509,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Organization Subscription & Exemption Card */}
+              {/* Organization Subscription Card (Tenant View Only) */}
               <form
                 onSubmit={handleSaveBillingAndExemption}
                 className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4"
@@ -4518,7 +4517,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="font-semibold text-base text-emerald-950">
-                      Organization Subscription & Exemptions
+                      Organization Subscription
                     </h3>
                     <p className="text-xs text-emerald-800/80">
                       Current status:{" "}
@@ -4530,7 +4529,7 @@ export default function App() {
                   </div>
                   {church?.is_exempt && (
                     <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900">
-                      Billing Exempt
+                      Exempt
                     </span>
                   )}
                 </div>
@@ -4551,7 +4550,7 @@ export default function App() {
                   <div>
                     <label className="block text-xs font-medium text-emerald-800">Billing Status</label>
                     <select
-                      disabled={exemptionEnabledInput}
+                      disabled={Boolean(church?.is_exempt)}
                       value={billingStatusInput}
                       onChange={(e) => setBillingStatusInput(e.target.value)}
                       className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50"
@@ -4563,33 +4562,6 @@ export default function App() {
                     </select>
                   </div>
                 </div>
-
-                {isSuperAdmin && (
-                  <div className="pt-2 border-t border-emerald-100 space-y-2.5">
-                    <label className="flex items-center gap-2 text-xs font-medium text-emerald-950">
-                      <input
-                        type="checkbox"
-                        checked={exemptionEnabledInput}
-                        onChange={(e) => setExemptionEnabledInput(e.target.checked)}
-                      />
-                      <span>Exempt this church from subscription billing charges</span>
-                    </label>
-                    {exemptionEnabledInput && (
-                      <div>
-                        <label className="block text-xs font-medium text-emerald-800">
-                          Exemption Reason
-                        </label>
-                        <input
-                          type="text"
-                          value={exemptionReasonInput}
-                          onChange={(e) => setExemptionReasonInput(e.target.value)}
-                          placeholder="e.g., Pilot partner church or mission grant"
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 <button
                   type="submit"
