@@ -910,21 +910,23 @@ export default function App() {
     }
   }, [apiFetch]);
 
-  const loadSelfMemberContext = useCallback(async () => {
-    try {
-      const res = await apiFetch("/api/me/member");
-      setMyMemberProfile(res?.member || null);
-      setMyMemberDepts(Array.isArray(res?.departments) ? res.departments : []);
-      if (res?.member) {
-        setMyEditPhone(res.member.phone || "");
-        setMyEditEmail(res.member.email || "");
-        setMyEditAddress(res.member.address || "");
-      }
-    } catch {
-      setMyMemberProfile(null);
-      setMyMemberDepts([]);
+const loadSelfMemberContext = useCallback(async () => {
+  try {
+    const res = await apiFetch("/api/me/member");
+    const resolvedMember =
+      res?.member ?? (res && (res.first_name || res.id) ? res : null);
+    setMyMemberProfile(resolvedMember);
+    setMyMemberDepts(Array.isArray(res?.departments) ? res.departments : []);
+    if (resolvedMember) {
+      setMyEditPhone(resolvedMember.phone || "");
+      setMyEditEmail(resolvedMember.email || "");
+      setMyEditAddress(resolvedMember.address || "");
     }
-  }, [apiFetch]);
+  } catch {
+    setMyMemberProfile(null);
+    setMyMemberDepts([]);
+  }
+}, [apiFetch]);
 
   const loadDashboardOverview = useCallback(
     async (
