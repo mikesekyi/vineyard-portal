@@ -1,88 +1,36 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
-
-const VINEYARD_BG_URL =
-  "https://images.unsplash.com/photo-1506377247377-2a5b3b417ebb?auto=format&fit=crop&w=1800&q=80";
+const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
 const ALL_PERMISSIONS = [
-  "dashboard.view",
-  "reports.view",
-  "exports.download",
+  "church.manage",
+  "branches.manage",
+  "users.manage",
+  "roles.manage",
   "members.view",
   "members.write",
   "departments.view",
   "departments.write",
-  "departments.assign_roles",
   "contributions.view",
   "contributions.write",
   "contributions.void",
+  "categories.manage",
   "receipts.view",
+  "reports.view",
+  "exports.download",
+  "audit.view",
   "events.view",
   "events.write",
-  "attendance.checkin",
+  "attendance.write",
   "welfare.view",
-  "welfare.escalate",
-  "users.manage",
-  "roles.manage",
-  "branches.manage",
-  "categories.manage",
-  "audit.view",
+  "welfare.write",
+  "announcements.view",
+  "announcements.write",
 ];
-
-const FALLBACK_PERMS_BY_ROLE = {
-  super_admin: ALL_PERMISSIONS,
-  church_admin: ALL_PERMISSIONS,
-  branch_admin: [
-    "dashboard.view",
-    "reports.view",
-    "exports.download",
-    "members.view",
-    "members.write",
-    "departments.view",
-    "departments.write",
-    "departments.assign_roles",
-    "contributions.view",
-    "contributions.write",
-    "contributions.void",
-    "receipts.view",
-    "events.view",
-    "events.write",
-    "attendance.checkin",
-    "welfare.view",
-    "welfare.escalate",
-    "users.manage",
-  ],
-  treasurer: [
-    "dashboard.view",
-    "reports.view",
-    "exports.download",
-    "members.view",
-    "contributions.view",
-    "contributions.write",
-    "contributions.void",
-    "receipts.view",
-  ],
-  auditor: [
-    "dashboard.view",
-    "reports.view",
-    "exports.download",
-    "members.view",
-    "contributions.view",
-    "receipts.view",
-    "audit.view",
-  ],
-  member: [
-    "dashboard.view",
-    "receipts.view",
-    "events.view",
-    "attendance.checkin",
-    "welfare.view",
-  ],
-};
 
 const EMPTY_MEMBER_FORM = {
   branch_id: "",
+  user_id: "",
   first_name: "",
   last_name: "",
   phone: "",
@@ -94,105 +42,61 @@ const EMPTY_MEMBER_FORM = {
   inactive_reason: "",
 };
 
-const EMPTY_SIGNUP_FORM = {
-  church_name: "",
-  currency: "GHS",
-  main_branch_name: "Main Branch",
-  branch_address: "",
-  branch_phone: "",
-  admin_full_name: "",
-  admin_email: "",
-  admin_phone: "",
-  password: "",
-};
-
-const EMPTY_MEMBER_SIGNUP_FORM = {
-  first_name: "",
-  last_name: "",
-  phone: "",
-  email: "",
-  gender: "",
-  date_of_birth: "",
-  address: "",
-};
-
-const DEPT_LEADER_ROLES = new Set(["hod", "assistant_hod"]);
-
-function decodeJwtPayload(token) {
-  try {
-    const part = token.split(".")[1];
-    if (!part) return {};
-    const normalized = part.replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(normalized));
-  } catch {
-    return {};
-  }
+function getStoredTokens() {
+  return {
+    accessToken: localStorage.getItem("vineyard_access_token") || "",
+    refreshToken: localStorage.getItem("vineyard_refresh_token") || "",
+  };
 }
 
-function getUsherParamsFromUrl() {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const eventId = (params.get("checkin_event") || "").trim();
-    const eventToken = (params.get("checkin_token") || "").trim();
-    if (eventId && eventToken) {
-      return { eventId, eventToken };
-    }
-  } catch {
-    // ignore URL parse errors
-  }
-  return null;
+function storeTokens(accessToken, refreshToken) {
+  if (accessToken) localStorage.setItem("vineyard_access_token", accessToken);
+  if (refreshToken) localStorage.setItem("vineyard_refresh_token", refreshToken);
 }
 
-function getMemberJoinParamsFromUrl() {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const churchId = (params.get("join_church") || "").trim();
-    const branchId = (params.get("branch") || "").trim();
-    if (churchId) {
-      return { churchId, branchId };
-    }
-  } catch {
-    // ignore URL parse errors
-  }
-  return null;
+function clearTokens() {
+  localStorage.removeItem("vineyard_access_token");
+  localStorage.removeItem("vineyard_refresh_token");
+}
+
+function getQueryParam(name) {
+  const params = new URLSearchParams(window.location.search);
+  return params.get(name) || "";
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function CameraQrScanner({ active, onDetected, onStop }) {
   const videoRef = useRef(null);
-  const [facingMode, setFacingMode] = useState("environment"); // "environment" | "user"
+  const streamRef = useRef(null);
+  const rafRef = useRef(null);
+  const lastScanRef = useRef({ value: "", ts: 0 });
+  const [facingMode, setFacingMode] = useState("environment");
   const [cameraError, setCameraError] = useState("");
-  const [detectorSupported, setDetectorSupported] = useState(true);
+  const [cameraStatus, setCameraStatus] = useState("");
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) return undefined;
 
     let cancelled = false;
-    let stream = null;
-    let rafId = null;
-    let lastScanned = "";
-    let lastScannedAt = 0;
+    setCameraError("");
+    setCameraStatus("Starting camera...");
 
     async function startCamera() {
-      setCameraError("");
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setCameraError("Camera access is not supported on this browser or requires HTTPS.");
-        return;
-      }
-
-      const DetectorClass =
-        typeof window !== "undefined" && "BarcodeDetector" in window
-          ? window.BarcodeDetector
-          : null;
-      if (!DetectorClass) {
-        setDetectorSupported(false);
-        setCameraError(
-          "Live barcode detection isn't supported in this browser. Paste or scan into the code box below."
-        );
+        setCameraError("Camera access is not supported in this browser or requires HTTPS.");
+        setCameraStatus("");
         return;
       }
 
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: facingMode } },
           audio: false,
         });
@@ -200,38 +104,54 @@ function CameraQrScanner({ active, onDetected, onStop }) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
+        streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+          await videoRef.current.play();
+        }
+        setCameraStatus(
+          "Point camera at a member QR pass. Detection triggers automatically."
+        );
+
+        const DetectorClass = window.BarcodeDetector;
+        if (!DetectorClass) {
+          setCameraStatus(
+            "Camera active. Automatic QR decoding requires Chrome/Edge/Android BarcodeDetector or a handheld scanner."
+          );
+          return;
         }
 
         const detector = new DetectorClass({ formats: ["qr_code"] });
-
-        const scanTick = async () => {
+        const scanLoop = async () => {
           if (cancelled) return;
-          const video = videoRef.current;
-          if (video && video.readyState >= 2) {
+          const videoEl = videoRef.current;
+          if (videoEl && videoEl.readyState >= 2) {
             try {
-              const codes = await detector.detect(video);
-              if (Array.isArray(codes) && codes.length > 0) {
-                const rawValue = (codes[0].rawValue || "").trim();
+              const codes = await detector.detect(videoEl);
+              if (codes && codes.length > 0 && codes[0].rawValue) {
+                const raw = codes[0].rawValue.trim();
                 const now = Date.now();
-                if (rawValue && (rawValue !== lastScanned || now - lastScannedAt > 2500)) {
-                  lastScanned = rawValue;
-                  lastScannedAt = now;
-                  onDetected(rawValue);
+                if (
+                  raw &&
+                  (raw !== lastScanRef.current.value ||
+                    now - lastScanRef.current.ts > 3000)
+                ) {
+                  lastScanRef.current = { value: raw, ts: now };
+                  onDetected(raw);
                 }
               }
             } catch {
-              // ignore transient frame read errors
+              // Ignore single-frame decode errors
             }
           }
-          rafId = requestAnimationFrame(scanTick);
+          rafRef.current = requestAnimationFrame(scanLoop);
         };
-
-        rafId = requestAnimationFrame(scanTick);
+        rafRef.current = requestAnimationFrame(scanLoop);
       } catch (err) {
-        setCameraError(err?.message || "Could not access camera. Please allow camera permission.");
+        setCameraError(
+          err?.message || "Unable to access camera. Check browser camera permissions."
+        );
+        setCameraStatus("");
       }
     }
 
@@ -239,9 +159,10 @@ function CameraQrScanner({ active, onDetected, onStop }) {
 
     return () => {
       cancelled = true;
-      if (rafId) cancelAnimationFrame(rafId);
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
       }
     };
   }, [active, facingMode, onDetected]);
@@ -249,12 +170,10 @@ function CameraQrScanner({ active, onDetected, onStop }) {
   if (!active) return null;
 
   return (
-    <div className="rounded-xl border border-emerald-200 bg-emerald-950/95 p-3 space-y-2.5 text-white">
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-emerald-200">
-          {detectorSupported
-            ? `Point ${facingMode === "environment" ? "back" : "front"} camera at member QR code...`
-            : "Camera Scanner"}
+        <span className="text-xs font-semibold text-emerald-950">
+          Camera QR Scanner ({facingMode === "environment" ? "Back Camera" : "Front Camera"})
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -262,308 +181,369 @@ function CameraQrScanner({ active, onDetected, onStop }) {
             onClick={() =>
               setFacingMode((prev) => (prev === "environment" ? "user" : "environment"))
             }
-            className="px-2.5 py-1 rounded bg-emerald-600/80 hover:bg-emerald-600 text-xs font-medium"
+            className="px-2.5 py-1 rounded border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
           >
-            {facingMode === "environment" ? "Switch to Front Camera" : "Switch to Back Camera"}
+            Switch to {facingMode === "environment" ? "Front" : "Back"} Camera
           </button>
           <button
             type="button"
             onClick={onStop}
-            className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-xs font-medium"
+            className="px-2.5 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium hover:bg-rose-100"
           >
             Stop Camera
           </button>
         </div>
       </div>
 
-      {cameraError ? (
-        <p className="text-xs text-amber-200 bg-amber-950/60 border border-amber-500/40 rounded-lg p-2.5">
-          {cameraError}
-        </p>
-      ) : (
-        <div className="relative overflow-hidden rounded-lg bg-black aspect-video max-h-64 mx-auto w-full flex items-center justify-center">
-          <video
-            ref={videoRef}
-            playsInline
-            muted
-            className={`w-full h-full object-cover ${
-              facingMode === "user" ? "-scale-x-100" : ""
-            }`}
-          />
-          <div className="pointer-events-none absolute inset-6 border-2 border-emerald-400/80 rounded-lg" />
-        </div>
-      )}
+      <div className="relative rounded-lg overflow-hidden bg-black max-h-64 flex items-center justify-center">
+        <video
+          ref={videoRef}
+          playsInline
+          muted
+          className="w-full max-h-64 object-cover"
+        />
+      </div>
+
+      {cameraStatus && <p className="text-xs text-emerald-800">{cameraStatus}</p>}
+      {cameraError && <p className="text-xs text-rose-600">{cameraError}</p>}
     </div>
   );
 }
 
 export default function App() {
-  const usherParams = useMemo(() => getUsherParamsFromUrl(), []);
-  const memberJoinParams = useMemo(() => getMemberJoinParamsFromUrl(), []);
+  const [tokens, setTokens] = useState(getStoredTokens);
+  const [profile, setProfile] = useState(null);
+  const [loadingAuth, setLoadingAuth] = useState(Boolean(getStoredTokens().accessToken));
+  const [authError, setAuthError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
 
-  const [token, setToken] = useState(() => localStorage.getItem("vy_access_token") || "");
-  const [refreshToken, setRefreshToken] = useState(() => localStorage.getItem("vy_refresh_token") || "");
+  // Public flows: "login" | "signup" | "forgot" | "reset" | "invite" | "member_signup" | "usher_checkin"
+  const initialInviteToken = getQueryParam("token");
+  const isSetPasswordPath = window.location.pathname.includes("set-password");
+  const initialJoinChurchId = getQueryParam("join_church");
+  const initialJoinBranchId = getQueryParam("join_branch");
+  const initialCheckinEventId = getQueryParam("checkin_event");
+  const initialCheckinToken = getQueryParam("checkin_token");
 
-  // Member Self-Signup via Membership Link state (?join_church=...)
-  const [memberSignupForm, setMemberSignupForm] = useState(EMPTY_MEMBER_SIGNUP_FORM);
-  const [memberSignupBranchId, setMemberSignupBranchId] = useState(memberJoinParams?.branchId || "");
-  const [memberSignupResult, setMemberSignupResult] = useState(null);
-  const [memberSignupError, setMemberSignupError] = useState("");
+  const [authMode, setAuthMode] = useState(() => {
+    if (initialCheckinEventId && initialCheckinToken) return "usher_checkin";
+    if (initialJoinChurchId) return "member_signup";
+    if (initialInviteToken && isSetPasswordPath) return "invite";
+    if (initialInviteToken) return "reset";
+    return "login";
+  });
 
-  // Provisioned Usher Gate Check-In state (when opened via ?checkin_event=...&checkin_token=...)
-  const [usherEventInfo, setUsherEventInfo] = useState(null);
-  const [usherCameraOpen, setUsherCameraOpen] = useState(Boolean(usherParams));
-  const [usherQrInput, setUsherQrInput] = useState("");
-  const [usherStatus, setUsherStatus] = useState("present");
-  const [usherMsg, setUsherMsg] = useState("");
-  const [usherError, setUsherError] = useState("");
-
-  // Auth & Church Signup & Password Reset state
-  const [authMode, setAuthMode] = useState("login"); // "login" | "signup" | "forgot"
+  // Login form
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [signupForm, setSignupForm] = useState(EMPTY_SIGNUP_FORM);
+
+  // Church Sign Up form (currency configured per branch, not on sign up)
+  const [signupChurchName, setSignupChurchName] = useState("");
+  const [signupBranchName, setSignupBranchName] = useState("Main Branch");
+  const [signupBranchAddress, setSignupBranchAddress] = useState("");
+  const [signupBranchPhone, setSignupBranchPhone] = useState("");
+  const [signupAdminName, setSignupAdminName] = useState("");
+  const [signupAdminEmail, setSignupAdminEmail] = useState("");
+  const [signupAdminPhone, setSignupAdminPhone] = useState("");
+  const [signupPassword, setSignupPassword] = useState("");
+
+  // Member Self-Signup form (?join_church=...&join_branch=...)
+  const [selfFirstName, setSelfFirstName] = useState("");
+  const [selfLastName, setSelfLastName] = useState("");
+  const [selfPhone, setSelfPhone] = useState("");
+  const [selfEmail, setSelfEmail] = useState("");
+  const [selfGender, setSelfGender] = useState("");
+  const [selfDob, setSelfDob] = useState("");
+  const [selfAddress, setSelfAddress] = useState("");
+  const [selfSignupResult, setSelfSignupResult] = useState(null);
+
+  // Public Usher Check-In form (?checkin_event=...&checkin_token=...)
+  const [usherQrInput, setUsherQrInput] = useState("");
+  const [usherStatus, setUsherStatus] = useState("present");
+  const [usherCameraOpen, setUsherCameraOpen] = useState(false);
+  const [usherCheckinMsg, setUsherCheckinMsg] = useState("");
+  const [usherCheckinError, setUsherCheckinError] = useState("");
+
+  // Forgot / Reset / Invite password state
   const [forgotIdentifier, setForgotIdentifier] = useState("");
-  const [resetTokenInput, setResetTokenInput] = useState("");
-  const [resetNewPassword, setResetNewPassword] = useState("");
-  const [forgotMsg, setForgotMsg] = useState("");
-  const [authError, setAuthError] = useState("");
-
-  // Change Password modal state
-  const [changePwOpen, setChangePwOpen] = useState(false);
-  const [currentPasswordInput, setCurrentPasswordInput] = useState("");
+  const [resetTokenInput, setResetTokenInput] = useState(initialInviteToken);
   const [newPasswordInput, setNewPasswordInput] = useState("");
-  const [changePwMsg, setChangePwMsg] = useState("");
-  const [changePwError, setChangePwError] = useState("");
 
+  // Navigation & Drawer
+  const [activeTab, setActiveTab] = useState("dashboard");
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("overview");
 
-  const [me, setMe] = useState(null);
-  const [myProfile, setMyProfile] = useState(null);
-  const [roles, setRoles] = useState([]);
-  const [branches, setBranches] = useState([]);
+  // Church & Branches state
   const [church, setChurch] = useState(null);
+  const [branches, setBranches] = useState([]);
+  const [dashboardBranchFilter, setDashboardBranchFilter] = useState("");
+  const [churchNameInput, setChurchNameInput] = useState("");
+  const [churchTimezoneInput, setChurchTimezoneInput] = useState("Africa/Accra");
+  const [churchAddressInput, setChurchAddressInput] = useState("");
+  const [churchPhoneInput, setChurchPhoneInput] = useState("");
+  const [planNameInput, setPlanNameInput] = useState("pilot");
+  const [billingStatusInput, setBillingStatusInput] = useState("active");
+  const [newBranchName, setNewBranchName] = useState("");
+  const [newBranchCurrency, setNewBranchCurrency] = useState("GHS");
+  const [newBranchAddress, setNewBranchAddress] = useState("");
+  const [newBranchPhone, setNewBranchPhone] = useState("");
+  const [newBranchIsMain, setNewBranchIsMain] = useState(false);
+  const [editingBranchId, setEditingBranchId] = useState(null);
+  const [editBranchName, setEditBranchName] = useState("");
+  const [editBranchCurrency, setEditBranchCurrency] = useState("GHS");
+  const [editBranchAddress, setEditBranchAddress] = useState("");
+  const [editBranchPhone, setEditBranchPhone] = useState("");
+  const [editBranchIsMain, setEditBranchIsMain] = useState(false);
+  const [editBranchStatus, setEditBranchStatus] = useState("active");
+  const [branchSettingsMsg, setBranchSettingsMsg] = useState("");
 
-  // Overview state
-  const [summary, setSummary] = useState(null);
-  const [recentContributions, setRecentContributions] = useState([]);
-  const [recentContribCategoryFilter, setRecentContribCategoryFilter] = useState("");
+  // Dashboard state
+  const [dashboardSummary, setDashboardSummary] = useState(null);
+  const [dashboardCategoryFilter, setDashboardCategoryFilter] = useState("");
+  const [dashboardRecentContribs, setDashboardRecentContribs] = useState([]);
 
-  // Members & Directory state
+  // Members Directory state
   const [members, setMembers] = useState([]);
-  const [inactiveReasons, setInactiveReasons] = useState({});
-  const [memberInviteLinks, setMemberInviteLinks] = useState({});
-  const [latestCreatedInvite, setLatestCreatedInvite] = useState(null);
   const [memberSearch, setMemberSearch] = useState("");
   const [memberBranchFilter, setMemberBranchFilter] = useState("");
   const [memberStatusFilter, setMemberStatusFilter] = useState("");
-  const [memberForm, setMemberForm] = useState(EMPTY_MEMBER_FORM);
   const [memberModalMode, setMemberModalMode] = useState(null); // null | "create" | "edit"
   const [editingMemberId, setEditingMemberId] = useState(null);
+  const [memberForm, setMemberForm] = useState(EMPTY_MEMBER_FORM);
   const [viewedMember, setViewedMember] = useState(null);
   const [viewedMemberDepts, setViewedMemberDepts] = useState([]);
+  const [memberInviteLinks, setMemberInviteLinks] = useState({});
+  const [latestCreatedInvite, setLatestCreatedInvite] = useState(null);
+  const [inactiveReasons, setInactiveReasons] = useState({});
   const [inactiveTargetMember, setInactiveTargetMember] = useState(null);
   const [inactiveReasonInput, setInactiveReasonInput] = useState("");
   const [inactiveError, setInactiveError] = useState("");
   const [memberMsg, setMemberMsg] = useState("");
 
-  // Departments & Roles + Workspace / Projects state
+  // Self-service Member Profile & Personal Giving state
+  const [myMemberProfile, setMyMemberProfile] = useState(null);
+  const [myMemberDepts, setMyMemberDepts] = useState([]);
+  const [myContributions, setMyContributions] = useState([]);
+  const [myReceipts, setMyReceipts] = useState([]);
+  const [myProfileMsg, setMyProfileMsg] = useState("");
+  const [myEditPhone, setMyEditPhone] = useState("");
+  const [myEditEmail, setMyEditEmail] = useState("");
+  const [myEditAddress, setMyEditAddress] = useState("");
+
+  // Departments & Department Workspace state
   const [departments, setDepartments] = useState([]);
   const [deptCauses, setDeptCauses] = useState([]);
-  const [leaderDeptIds, setLeaderDeptIds] = useState(() => new Set());
-  const [workspaceDeptId, setWorkspaceDeptId] = useState("");
   const [deptModalMode, setDeptModalMode] = useState(null); // null | "create" | "assign" | "project"
+  const [workspaceDeptId, setWorkspaceDeptId] = useState("");
+  const [deptWorkspace, setDeptWorkspace] = useState(null);
   const [newDeptBranchId, setNewDeptBranchId] = useState("");
   const [newDeptName, setNewDeptName] = useState("");
   const [newDeptDesc, setNewDeptDesc] = useState("");
   const [assignMemberId, setAssignMemberId] = useState("");
   const [assignDeptId, setAssignDeptId] = useState("");
-  const [assignDeptRole, setAssignDeptRole] = useState("hod");
-  const [assignPrimary, setAssignPrimary] = useState(true);
+  const [assignDeptRole, setAssignDeptRole] = useState("member");
+  const [assignPrimary, setAssignPrimary] = useState(false);
   const [projectBranchId, setProjectBranchId] = useState("");
   const [projectDeptId, setProjectDeptId] = useState("");
   const [projectTitle, setProjectTitle] = useState("");
+  const [projectTarget, setProjectTarget] = useState("");
   const [projectDesc, setProjectDesc] = useState("");
-  const [projectTarget, setProjectTarget] = useState("0.00");
-  const [selectedDeptId, setSelectedDeptId] = useState("");
-  const [deptWorkspace, setDeptWorkspace] = useState(null);
   const [deptMsg, setDeptMsg] = useState("");
 
-  // Events & Attendance + Truancy Follow-Up state
+  // Events, Attendance & Truancy state
   const [events, setEvents] = useState([]);
-  const [eventModalOpen, setEventModalOpen] = useState(false);
-  const [eventLockedDeptId, setEventLockedDeptId] = useState("");
-  const [eventBranchId, setEventBranchId] = useState("");
-  const [eventTitle, setEventTitle] = useState("");
-  const [eventType, setEventType] = useState("service");
-  const [eventDeptId, setEventDeptId] = useState("");
-  const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [eventStartTime, setEventStartTime] = useState("");
-  const [eventNotes, setEventNotes] = useState("");
   const [selectedEventId, setSelectedEventId] = useState("");
   const [eventAttendance, setEventAttendance] = useState([]);
   const [attendeeSearch, setAttendeeSearch] = useState("");
   const [attendeeStatusFilter, setAttendeeStatusFilter] = useState("");
-  const [manualMemberId, setManualMemberId] = useState("");
-  const [manualStatus, setManualStatus] = useState("present");
-  const [qrCameraOpen, setQrCameraOpen] = useState(false);
+  const [truantMembers, setTruantMembers] = useState([]);
+  const [truancyStreakFilter, setTruancyStreakFilter] = useState(2);
+  const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [eventLockedDeptId, setEventLockedDeptId] = useState("");
+  const [eventBranchId, setEventBranchId] = useState("");
+  const [eventDeptId, setEventDeptId] = useState("");
+  const [eventTitle, setEventTitle] = useState("");
+  const [eventType, setEventType] = useState("Sunday Service");
+  const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [eventStartTime, setEventStartTime] = useState("09:00 AM");
   const [memberQrPayloadInput, setMemberQrPayloadInput] = useState("");
   const [scanStatus, setScanStatus] = useState("present");
-  const [truancyStreakFilter, setTruancyStreakFilter] = useState(2);
-  const [truantMembers, setTruantMembers] = useState([]);
+  const [qrCameraOpen, setQrCameraOpen] = useState(false);
+  const [manualMemberId, setManualMemberId] = useState("");
+  const [manualStatus, setManualStatus] = useState("present");
   const [attendanceMsg, setAttendanceMsg] = useState("");
 
   // Welfare state
   const [welfareReports, setWelfareReports] = useState([]);
   const [welfareModalOpen, setWelfareModalOpen] = useState(false);
   const [welfareBranchId, setWelfareBranchId] = useState("");
-  const [welfareDeptId, setWelfareDeptId] = useState("");
   const [welfareMemberId, setWelfareMemberId] = useState("");
   const [welfareSummary, setWelfareSummary] = useState("");
-  const [welfareCategory, setWelfareCategory] = useState("general_care");
-  const [wellbeingStatus, setWellbeingStatus] = useState("needs_support");
   const [welfareDetails, setWelfareDetails] = useState("");
+  const [wellbeingStatus, setWellbeingStatus] = useState("needs_support");
   const [welfareMsg, setWelfareMsg] = useState("");
 
-  // Branches, Organization Settings & Billing/Exemptions state
-  const [newBranchName, setNewBranchName] = useState("");
-  const [newBranchAddress, setNewBranchAddress] = useState("");
-  const [newBranchPhone, setNewBranchPhone] = useState("");
-  const [newBranchIsMain, setNewBranchIsMain] = useState(false);
-  const [churchNameInput, setChurchNameInput] = useState("");
-  const [churchCurrencyInput, setChurchCurrencyInput] = useState("GHS");
-  const [churchTimezoneInput, setChurchTimezoneInput] = useState("Africa/Accra");
-  const [churchAddressInput, setChurchAddressInput] = useState("");
-  const [churchPhoneInput, setChurchPhoneInput] = useState("");
-  const [planNameInput, setPlanNameInput] = useState("pilot");
-  const [billingStatusInput, setBillingStatusInput] = useState("active");
-  const [exemptionEnabledInput, setExemptionEnabledInput] = useState(false);
-  const [exemptionReasonInput, setExemptionReasonInput] = useState("");
-  const [branchSettingsMsg, setBranchSettingsMsg] = useState("");
-
-  // Contributions & Categories & My Contributions & Printable Receipt state
+  // Contributions & Categories state
   const [contributions, setContributions] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [contribMemberFilter, setContribMemberFilter] = useState("");
   const [contribCategoryFilter, setContribCategoryFilter] = useState("");
-  const [myContributions, setMyContributions] = useState([]);
-  const [myReceipts, setMyReceipts] = useState([]);
-  const [categories, setCategories] = useState([]);
   const [contribModalMode, setContribModalMode] = useState(null); // null | "record" | "category"
-  const [receiptModalData, setReceiptModalData] = useState(null);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryDesc, setNewCategoryDesc] = useState("");
   const [contribBranchId, setContribBranchId] = useState("");
   const [contribCategoryId, setContribCategoryId] = useState("");
-  const [contribMemberId, setContribMemberId] = useState(""); // "" = Whole Church
+  const [contribMemberId, setContribMemberId] = useState("");
   const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
   const [memberDropdownSearch, setMemberDropdownSearch] = useState("");
   const memberDropdownRef = useRef(null);
   const [contributorName, setContributorName] = useState("");
   const [contribAmount, setContribAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
-  const [transactionDate, setTransactionDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [transactionDate, setTransactionDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
   const [referenceNumber, setReferenceNumber] = useState("");
   const [contribNotes, setContribNotes] = useState("");
   const [contribMsg, setContribMsg] = useState("");
 
-  // Reports & Audits state
-  const [reportType, setReportType] = useState("monthly");
+  // Reports & Audit Logs state
+  const [reportType, setReportType] = useState("daily");
+  const [reportBranchFilter, setReportBranchFilter] = useState("");
   const [reportResult, setReportResult] = useState(null);
   const [auditLogs, setAuditLogs] = useState([]);
   const [auditFilter, setAuditFilter] = useState("");
   const [reportMsg, setReportMsg] = useState("");
 
-  // User Role Assignment, Custom Role Creator & Permission Editor state
-  const [users, setUsers] = useState([]);
-  const [selectedUserId, setSelectedUserId] = useState("");
-  const [selectedUserRoleId, setSelectedUserRoleId] = useState("");
-  const [newRoleName, setNewRoleName] = useState("");
-  const [newRoleDesc, setNewRoleDesc] = useState("");
-  const [newRolePerms, setNewRolePerms] = useState(["dashboard.view", "welfare.view"]);
-  const [selectedRoleId, setSelectedRoleId] = useState("");
-  const [editRolePerms, setEditRolePerms] = useState([]);
-  const [editRoleDesc, setEditRoleDesc] = useState("");
-  const [roleStatusMsg, setRoleStatusMsg] = useState("");
-
-  // Newsletter / Announcements state
+  // Announcements & Newsletter state
   const [announcements, setAnnouncements] = useState([]);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [postModalOpen, setPostModalOpen] = useState(false);
-  const [postBranchId, setPostBranchId] = useState("");
+  const [editingPostId, setEditingPostId] = useState(null);
   const [postCategory, setPostCategory] = useState("announcement");
+  const [postBranchId, setPostBranchId] = useState("");
   const [postTitle, setPostTitle] = useState("");
   const [scriptureRef, setScriptureRef] = useState("");
   const [scriptureText, setScriptureText] = useState("");
   const [flierUrl, setFlierUrl] = useState("");
   const [postBody, setPostBody] = useState("");
-  const [editingPostId, setEditingPostId] = useState(null);
   const [commentDrafts, setCommentDrafts] = useState({});
   const [feedMsg, setFeedMsg] = useState("");
 
-  const jwtClaims = useMemo(() => decodeJwtPayload(token), [token]);
+  // Roles & Permissions state
+  const [roles, setRoles] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [selectedUserId, setSelectedUserId] = useState("");
+  const [selectedUserRoleId, setSelectedUserRoleId] = useState("");
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [editRoleDesc, setEditRoleDesc] = useState("");
+  const [editRolePerms, setEditRolePerms] = useState([]);
+  const [newRoleName, setNewRoleName] = useState("");
+  const [newRoleDesc, setNewRoleDesc] = useState("");
+  const [newRolePerms, setNewRolePerms] = useState([]);
+  const [roleStatusMsg, setRoleStatusMsg] = useState("");
 
-  const roleName = useMemo(() => {
-    const fromMe = (me?.role_name || me?.role || "").toString().trim().toLowerCase();
-    if (fromMe) return fromMe;
-    const matched = roles.find((r) => String(r.id) === String(me?.role_id || jwtClaims.role_id));
-    return (matched?.name || "").toString().trim().toLowerCase();
-  }, [me, roles, jwtClaims]);
+  const roleName = useMemo(
+    () => (profile?.role_name || "").trim().toLowerCase(),
+    [profile]
+  );
 
-  const permissions = useMemo(() => {
-    if (Array.isArray(me?.permissions) && me.permissions.length > 0) {
-      return new Set(me.permissions);
+  const permissionsSet = useMemo(() => {
+    const perms = Array.isArray(profile?.permissions) ? profile.permissions : [];
+    return new Set(perms);
+  }, [profile]);
+
+  const isGlobalAdmin = roleName === "super_admin" || roleName === "church_admin";
+  const isMemberOnly = roleName === "member";
+
+  const hasPermission = useCallback(
+    (perm) => {
+      if (!profile) return false;
+      if (isGlobalAdmin) return true;
+      return permissionsSet.has(perm);
+    },
+    [profile, isGlobalAdmin, permissionsSet]
+  );
+
+  const branchNameById = useMemo(() => {
+    const map = {};
+    for (const b of branches) {
+      map[String(b.id)] = b.name;
     }
-    return new Set(FALLBACK_PERMS_BY_ROLE[roleName] || ["dashboard.view"]);
-  }, [me, roleName]);
+    return map;
+  }, [branches]);
 
-  const hasPermission = (perm) => permissions.has(perm);
+  const branchCurrencyById = useMemo(() => {
+    const map = {};
+    for (const b of branches) {
+      if (b.currency) {
+        map[String(b.id)] = b.currency.trim().toUpperCase();
+      }
+    }
+    return map;
+  }, [branches]);
 
-  const isGlobalAdmin = ["super_admin", "church_admin", "branch_admin"].includes(roleName);
-  const isSuperAdmin = roleName === "super_admin";
+  const getBranchCurrency = useCallback(
+    (branchId) => {
+      if (branchId && branchCurrencyById[String(branchId)]) {
+        return branchCurrencyById[String(branchId)];
+      }
+      if (church?.currency) {
+        return church.currency.trim().toUpperCase();
+      }
+      return "GHS";
+    },
+    [branchCurrencyById, church]
+  );
+
+  const categoryNameById = useMemo(() => {
+    const map = {};
+    for (const c of categories) {
+      map[String(c.id)] = c.name;
+    }
+    return map;
+  }, [categories]);
+
+  const leaderDeptIds = useMemo(() => {
+    const ids = new Set();
+    for (const dm of myMemberDepts) {
+      const r = (dm.role || "").toLowerCase();
+      if (r === "hod" || r === "assistant_hod" || r === "coordinator") {
+        ids.add(String(dm.department_id));
+      }
+    }
+    return ids;
+  }, [myMemberDepts]);
+
   const isAnyDeptLeader = leaderDeptIds.size > 0;
-  const canViewDepartments = hasPermission("departments.view") || isAnyDeptLeader;
 
-  const canManageRoles =
-    roleName === "super_admin" || roleName === "church_admin" || hasPermission("roles.manage");
+  const canManageDeptWorkspace = useCallback(
+    (deptId) => {
+      if (!deptId) return isGlobalAdmin || hasPermission("departments.write");
+      return (
+        isGlobalAdmin ||
+        hasPermission("departments.write") ||
+        leaderDeptIds.has(String(deptId))
+      );
+    },
+    [isGlobalAdmin, hasPermission, leaderDeptIds]
+  );
 
-  const canManageBranchesAndChurch =
-    roleName === "super_admin" ||
-    roleName === "church_admin" ||
-    hasPermission("branches.manage") ||
-    hasPermission("roles.manage");
-
-  const canEditAnnouncements = isGlobalAdmin;
-
-  const canWriteMembers = isGlobalAdmin || hasPermission("members.write");
-
-  const canWriteDepartments = isGlobalAdmin || hasPermission("departments.write");
-
-  const canAssignDeptRoles =
-    isGlobalAdmin || hasPermission("departments.assign_roles") || isAnyDeptLeader;
-
-  const canManageDeptWorkspace = (deptId) => {
-    if (isGlobalAdmin || hasPermission("departments.write") || hasPermission("departments.assign_roles")) {
-      return true;
+  const headerOrganizationLabel = useMemo(() => {
+    const churchTitle =
+      (church?.name && church.name.trim()) ||
+      (profile?.church_name && profile.church_name.trim()) ||
+      "";
+    const userBranchName = profile?.branch_id
+      ? branchNameById[String(profile.branch_id)] || ""
+      : "";
+    if (churchTitle && userBranchName) {
+      return `${churchTitle} (${userBranchName})`;
     }
-    if (!deptId) return isAnyDeptLeader;
-    return leaderDeptIds.has(String(deptId));
-  };
-
-  const canWriteEvents =
-    isGlobalAdmin || roleName === "treasurer" || hasPermission("events.write");
-
-  const canWriteContributions =
-    isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.write");
-
-  const canViewAllContributions =
-    canWriteContributions || roleName === "auditor" || hasPermission("contributions.view");
-
-  const canManageCategories =
-    isGlobalAdmin || roleName === "treasurer" || hasPermission("categories.manage");
-
-  const canVoidContributions =
-    isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.void");
+    if (churchTitle) return churchTitle;
+    if (userBranchName) return userBranchName;
+    return "";
+  }, [church, profile, branchNameById]);
 
   const activeWorkspaceDept = useMemo(
     () => departments.find((d) => String(d.id) === String(workspaceDeptId)) || null,
@@ -576,441 +556,704 @@ export default function App() {
   );
 
   const filteredAttendees = useMemo(() => {
+    const q = attendeeSearch.trim().toLowerCase();
     return eventAttendance.filter((rec) => {
       if (attendeeStatusFilter && rec.status !== attendeeStatusFilter) return false;
-      if (attendeeSearch.trim()) {
-        const q = attendeeSearch.trim().toLowerCase();
-        const nameMatch = (rec.member_name || "").toLowerCase().includes(q);
-        const phoneMatch = (rec.member_phone || "").toLowerCase().includes(q);
-        if (!nameMatch && !phoneMatch) return false;
-      }
-      return true;
+      if (!q) return true;
+      return (
+        (rec.member_name || "").toLowerCase().includes(q) ||
+        (rec.member_phone || "").toLowerCase().includes(q)
+      );
     });
   }, [eventAttendance, attendeeSearch, attendeeStatusFilter]);
 
-  const selectedContribMember = useMemo(
-    () => members.find((m) => String(m.id) === String(contribMemberId)) || null,
-    [members, contribMemberId]
-  );
-
-  const filteredDropdownMembers = useMemo(() => {
-    const q = memberDropdownSearch.trim().toLowerCase();
-    if (!q) return members;
-    return members.filter((m) => {
-      const fullName = `${m.first_name || ""} ${m.last_name || ""}`.toLowerCase();
-      const phone = (m.phone || "").toLowerCase();
-      const email = (m.email || "").toLowerCase();
-      return fullName.includes(q) || phone.includes(q) || email.includes(q);
-    });
-  }, [members, memberDropdownSearch]);
-
-  useEffect(() => {
-    function handleOutsideClick(e) {
-      if (memberDropdownRef.current && !memberDropdownRef.current.contains(e.target)) {
-        setMemberDropdownOpen(false);
-      }
-    }
-    if (memberDropdownOpen) {
-      document.addEventListener("mousedown", handleOutsideClick);
-    }
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [memberDropdownOpen]);
-
-  const branchNameById = useMemo(() => {
-    const map = {};
-    for (const b of branches) {
-      map[String(b.id)] = b.name;
-    }
-    return map;
-  }, [branches]);
-
-  const activeBranchName = useMemo(() => {
-    const targetBranchId =
-      me?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || "";
-    if (targetBranchId && branchNameById[String(targetBranchId)]) {
-      return branchNameById[String(targetBranchId)];
-    }
-    const mainBranch = branches.find((b) => b.is_main) || branches[0];
-    return mainBranch?.name || "";
-  }, [me, myProfile, jwtClaims, branchNameById, branches]);
-
-  const appBarTitle = useMemo(() => {
-    const cName = (church?.name || me?.church_name || "").trim();
-    if (cName) {
-      return activeBranchName ? `${cName} (${activeBranchName})` : cName;
-    }
-    return activeBranchName || "The Vineyard";
-  }, [church, me, activeBranchName]);
-
-  const categoryNameById = useMemo(() => {
-    const map = {};
-    for (const c of categories) {
-      map[String(c.id)] = c.name;
-    }
-    return map;
-  }, [categories]);
-
-  const filteredRecentContributions = useMemo(() => {
-    if (!recentContribCategoryFilter) return recentContributions;
-    return recentContributions.filter(
-      (c) => String(c.category_id) === String(recentContribCategoryFilter)
-    );
-  }, [recentContributions, recentContribCategoryFilter]);
-
-  const authHeaders = useMemo(
-    () => ({
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    }),
-    [token]
-  );
-
-  async function apiFetch(path, options = {}) {
-    const res = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers: {
-        ...authHeaders,
+  const apiFetch = useCallback(
+    async (path, options = {}) => {
+      const current = getStoredTokens();
+      const headers = {
+        ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
         ...(options.headers || {}),
-      },
-    });
-    if (res.status === 204) return null;
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.detail || `Request failed (${res.status})`);
-    }
-    return data;
-  }
+      };
+      if (current.accessToken) {
+        headers.Authorization = `Bearer ${current.accessToken}`;
+      }
 
-  // Load event info when opened via Usher Check-In Link
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers,
+      });
+
+      if (res.status === 401 && current.refreshToken && !options._retried) {
+        const refreshRes = await fetch(`${API_BASE}/api/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: current.refreshToken }),
+        });
+        if (refreshRes.ok) {
+          const refreshed = await refreshRes.json();
+          storeTokens(refreshed.access_token, refreshed.refresh_token);
+          setTokens({
+            accessToken: refreshed.access_token,
+            refreshToken: refreshed.refresh_token,
+          });
+          return apiFetch(path, { ...options, _retried: true });
+        }
+        clearTokens();
+        setTokens({ accessToken: "", refreshToken: "" });
+        setProfile(null);
+      }
+
+      if (!res.ok) {
+        let detail = `Request failed (${res.status})`;
+        try {
+          const errData = await res.json();
+          if (typeof errData.detail === "string") {
+            detail = errData.detail;
+          } else if (Array.isArray(errData.detail) && errData.detail[0]?.msg) {
+            detail = errData.detail[0].msg;
+          }
+        } catch {
+          // Keep default message
+        }
+        throw new Error(detail);
+      }
+
+      if (res.status === 204) return null;
+      return res.json();
+    },
+    []
+  );
+
+  // Load current user profile on mount
   useEffect(() => {
-    if (!usherParams) return;
     let active = true;
-    async function loadUsherEvent() {
-      setUsherError("");
+    async function loadMe() {
+      if (!tokens.accessToken) {
+        setLoadingAuth(false);
+        return;
+      }
       try {
-        const res = await fetch(
-          `${API_BASE}/api/attendance/usher-event?event_id=${encodeURIComponent(
-            usherParams.eventId
-          )}&event_qr_token=${encodeURIComponent(usherParams.eventToken)}`
-        );
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || "Invalid check-in link");
-        if (active) setUsherEventInfo(data);
+        const me = await apiFetch("/api/auth/me");
+        if (active) {
+          setProfile(me);
+          setAuthError("");
+          const rName = (me?.role_name || "").trim().toLowerCase();
+          if (rName === "member") {
+            setActiveTab("my_profile");
+          } else {
+            setActiveTab("dashboard");
+          }
+        }
       } catch (err) {
-        if (active) setUsherError(err.message);
+        if (active) {
+          clearTokens();
+          setTokens({ accessToken: "", refreshToken: "" });
+          setProfile(null);
+          setAuthError(err.message || "Session expired. Please sign in again.");
+        }
+      } finally {
+        if (active) setLoadingAuth(false);
       }
     }
-    loadUsherEvent();
+    loadMe();
     return () => {
       active = false;
     };
-  }, [usherParams]);
+  }, [tokens.accessToken, apiFetch]);
 
-  async function submitUsherQrPayload(rawPayload) {
-    if (!usherParams || !rawPayload.trim()) return;
-    setUsherError("");
-    setUsherMsg("");
+  // --- Auth Handlers ---
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
     try {
-      const res = await fetch(`${API_BASE}/api/attendance/usher-check-in`, {
+      const data = await apiFetch("/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          event_id: usherParams.eventId,
-          event_qr_token: usherParams.eventToken,
-          member_qr_payload: rawPayload.trim(),
-          status: usherStatus,
-        }),
-      }).then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.detail || "Check-in failed");
-        return d;
+        body: JSON.stringify({ identifier, password }),
       });
-      setUsherQrInput("");
-      setUsherMsg(`Checked in ${res.member_name} (${res.status}).`);
-      setUsherEventInfo((prev) =>
-        prev ? { ...prev, attendance_count: res.attendance_count ?? prev.attendance_count + 1 } : prev
-      );
+      storeTokens(data.access_token, data.refresh_token);
+      setTokens({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+      });
+      setProfile(data.user);
+      setPassword("");
+      const rName = (data.user?.role_name || "").trim().toLowerCase();
+      setActiveTab(rName === "member" ? "my_profile" : "dashboard");
     } catch (err) {
-      setUsherError(err.message);
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleChurchSignup(e) {
+    e.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      const data = await apiFetch("/api/auth/signup", {
+        method: "POST",
+        body: JSON.stringify({
+          church_name: signupChurchName,
+          main_branch_name: signupBranchName,
+          branch_address: signupBranchAddress || null,
+          branch_phone: signupBranchPhone || null,
+          admin_full_name: signupAdminName,
+          admin_email: signupAdminEmail || null,
+          admin_phone: signupAdminPhone || null,
+          password: signupPassword,
+        }),
+      });
+      storeTokens(data.access_token, data.refresh_token);
+      setTokens({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+      });
+      setProfile(data.user);
+      setActiveTab("dashboard");
+    } catch (err) {
+      setAuthError(err.message);
     }
   }
 
   async function handleMemberSelfSignup(e) {
     e.preventDefault();
-    if (!memberJoinParams?.churchId) return;
-    setMemberSignupError("");
-    setMemberSignupResult(null);
+    setAuthError("");
+    setAuthNotice("");
+    setSelfSignupResult(null);
     try {
-      const data = await fetch(`${API_BASE}/api/auth/member-signup`, {
+      const res = await fetch(`${API_BASE}/api/auth/member-signup`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          church_id: memberJoinParams.churchId,
-          branch_id: memberSignupBranchId || null,
-          first_name: memberSignupForm.first_name.trim(),
-          last_name: memberSignupForm.last_name.trim(),
-          phone: memberSignupForm.phone.trim(),
-          email: memberSignupForm.email.trim() || null,
-          gender: memberSignupForm.gender.trim() || null,
-          date_of_birth: memberSignupForm.date_of_birth || null,
-          address: memberSignupForm.address.trim() || null,
+          church_id: initialJoinChurchId,
+          branch_id: initialJoinBranchId || null,
+          first_name: selfFirstName,
+          last_name: selfLastName,
+          phone: selfPhone,
+          email: selfEmail || null,
+          gender: selfGender || null,
+          date_of_birth: selfDob || null,
+          address: selfAddress || null,
         }),
-      }).then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.detail || "Member registration failed");
-        return d;
       });
-      setMemberSignupResult(data);
-      setMemberSignupForm(EMPTY_MEMBER_SIGNUP_FORM);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Registration failed (${res.status})`);
+      }
+      const data = await res.json();
+      setSelfSignupResult(data);
     } catch (err) {
-      setMemberSignupError(err.message);
+      setAuthError(err.message);
     }
   }
 
-  function applySessionTokens(data) {
-    localStorage.setItem("vy_access_token", data.access_token);
-    if (data.refresh_token) localStorage.setItem("vy_refresh_token", data.refresh_token);
-    setToken(data.access_token);
-    setRefreshToken(data.refresh_token || "");
-    if (data.user) setMe(data.user);
-    setActiveTab("overview");
-  }
-
-  async function detectLeaderDepartments(deptList, currentUserId) {
-    if (!token || !Array.isArray(deptList) || deptList.length === 0) {
-      setLeaderDeptIds(new Set());
-      return new Set();
-    }
-    const foundIds = new Set();
-    await Promise.all(
-      deptList.map(async (d) => {
-        const ws = await apiFetch(`/api/departments/${d.id}/workspace`).catch(() => null);
-        if (!ws) return;
-        const deptRole = (ws.current_user_dept_role || "").toString().trim().toLowerCase();
-        if (DEPT_LEADER_ROLES.has(deptRole)) {
-          foundIds.add(String(d.id));
-          return;
-        }
-        const matchedMember = (ws.members || []).find(
-          (m) => currentUserId && String(m.user_id || "") === String(currentUserId)
+  const submitPublicUsherQr = useCallback(
+    async (rawQr) => {
+      const trimmed = (rawQr || "").trim();
+      if (!trimmed) return;
+      setUsherCheckinError("");
+      setUsherCheckinMsg("");
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/events/${initialCheckinEventId}/public-scan`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              checkin_token: initialCheckinToken,
+              qr_payload: trimmed,
+              status: usherStatus,
+            }),
+          }
         );
-        if (matchedMember && DEPT_LEADER_ROLES.has((matchedMember.role || "").toLowerCase())) {
-          foundIds.add(String(d.id));
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `Check-in failed (${res.status})`);
         }
-      })
-    );
-    setLeaderDeptIds(foundIds);
-    return foundIds;
-  }
-
-  async function loadMyProfile() {
-    if (!token) return null;
-    const mem = await apiFetch("/api/me/member").catch(() => null);
-    if (mem && !mem.qr_payload && mem.id && mem.qr_token) {
-      mem.qr_payload = `VY-MEM:${mem.id}:${mem.qr_token}`;
-    }
-    setMyProfile(mem);
-    return mem;
-  }
-
-  async function loadMembers() {
-    if (!token) return;
-    const params = new URLSearchParams();
-    if (memberBranchFilter) params.set("branch_id", memberBranchFilter);
-    if (memberStatusFilter) params.set("membership_status", memberStatusFilter);
-    if (memberSearch.trim()) params.set("q", memberSearch.trim());
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    const rows = await apiFetch(`/api/members${qs}`).catch(() => []);
-    const list = Array.isArray(rows) ? rows : [];
-    setMembers(list);
-    if (!assignMemberId && list.length > 0) setAssignMemberId(String(list[0].id));
-    if (!manualMemberId && list.length > 0) setManualMemberId(String(list[0].id));
-    if (!welfareMemberId && list.length > 0) setWelfareMemberId(String(list[0].id));
-
-    setInactiveReasons((prev) => {
-      const next = { ...prev };
-      for (const m of list) {
-        if (m.inactive_reason && !next[String(m.id)]) {
-          next[String(m.id)] = m.inactive_reason;
-        }
+        const data = await res.json();
+        setUsherCheckinMsg(
+          `Checked in ${data.member_name} (${data.status}) at ${data.checked_in_at}.`
+        );
+        setUsherQrInput("");
+      } catch (err) {
+        setUsherCheckinError(err.message);
       }
-      return next;
-    });
+    },
+    [initialCheckinEventId, initialCheckinToken, usherStatus]
+  );
 
-    setMemberInviteLinks((prev) => {
-      const next = { ...prev };
-      for (const m of list) {
-        if (m.invite_url && !next[String(m.id)]) {
-          next[String(m.id)] = m.invite_url;
-        }
-      }
-      return next;
-    });
-  }
-
-  async function loadDepartmentsAndWorkspace(deptIdOverride = null, openWorkspace = false) {
-    if (!token) return;
-    const [deptRows, causeRows] = await Promise.all([
-      apiFetch("/api/departments").catch(() => []),
-      apiFetch("/api/department-finance/causes").catch(() => []),
-    ]);
-    const list = Array.isArray(deptRows) ? deptRows : [];
-    const causes = Array.isArray(causeRows) ? causeRows : [];
-    setDepartments(list);
-    setDeptCauses(causes);
-
-    const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
-    const foundLeaderIds = await detectLeaderDepartments(list, userId);
-
-    if (list.length > 0) {
-      const defaultDeptId =
-        deptIdOverride ||
-        workspaceDeptId ||
-        selectedDeptId ||
-        (foundLeaderIds.size > 0 ? Array.from(foundLeaderIds)[0] : String(list[0].id));
-
-      if (!assignDeptId) setAssignDeptId(defaultDeptId);
-      if (!eventDeptId) setEventDeptId(defaultDeptId);
-      if (!welfareDeptId) setWelfareDeptId(defaultDeptId);
-      if (!projectDeptId) setProjectDeptId(defaultDeptId);
-      setSelectedDeptId(defaultDeptId);
-
-      if (openWorkspace || workspaceDeptId) {
-        const targetWsId = deptIdOverride || workspaceDeptId || defaultDeptId;
-        setWorkspaceDeptId(targetWsId);
-        const ws = await apiFetch(`/api/departments/${targetWsId}/workspace`).catch(() => null);
-        setDeptWorkspace(ws);
-      } else {
-        const ws = await apiFetch(`/api/departments/${defaultDeptId}/workspace`).catch(() => null);
-        setDeptWorkspace(ws);
-      }
-    } else {
-      setDeptWorkspace(null);
-    }
-  }
-
-  async function handleEnterDepartmentWorkspace(dept) {
-    setDeptMsg("");
-    const idStr = String(dept.id);
-    setWorkspaceDeptId(idStr);
-    setSelectedDeptId(idStr);
-    setAssignDeptId(idStr);
-    setProjectDeptId(idStr);
-    if (dept.branch_id) setProjectBranchId(String(dept.branch_id));
+  async function handleForgotPassword(e) {
+    e.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
     try {
-      const ws = await apiFetch(`/api/departments/${dept.id}/workspace`);
-      setDeptWorkspace(ws);
+      const data = await apiFetch("/api/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ identifier: forgotIdentifier }),
+      });
+      if (data?.reset_token) {
+        setResetTokenInput(data.reset_token);
+        setAuthMode("reset");
+        setAuthNotice(
+          "Reset token generated. Enter your new password below to complete reset."
+        );
+      } else {
+        setAuthNotice(
+          data?.message ||
+            "If an active account matches that email or phone, reset instructions were created."
+        );
+      }
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleResetPassword(e) {
+    e.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      await apiFetch("/api/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify({
+          token: resetTokenInput,
+          new_password: newPasswordInput,
+        }),
+      });
+      setNewPasswordInput("");
+      setAuthMode("login");
+      setAuthNotice("Password reset successful. Sign in with your new password.");
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleAcceptInvite(e) {
+    e.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      const data = await apiFetch("/api/auth/accept-invite", {
+        method: "POST",
+        body: JSON.stringify({
+          token: resetTokenInput,
+          new_password: newPasswordInput,
+        }),
+      });
+      storeTokens(data.access_token, data.refresh_token);
+      setTokens({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+      });
+      setProfile(data.user);
+      setNewPasswordInput("");
+      window.history.replaceState({}, document.title, "/");
+      const rName = (data.user?.role_name || "").trim().toLowerCase();
+      setActiveTab(rName === "member" ? "my_profile" : "dashboard");
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      if (tokens.refreshToken) {
+        await apiFetch("/api/auth/logout", {
+          method: "POST",
+          body: JSON.stringify({ refresh_token: tokens.refreshToken }),
+        });
+      }
+    } catch {
+      // Ignore logout errors
+    } finally {
+      clearTokens();
+      setTokens({ accessToken: "", refreshToken: "" });
+      setProfile(null);
+      setDrawerOpen(false);
+    }
+  }
+
+  // --- Data Loaders ---
+
+  const loadBranchesAndChurch = useCallback(async () => {
+    try {
+      const branchList = await apiFetch("/api/branches");
+      const safeBranches = Array.isArray(branchList) ? branchList : [];
+      setBranches(safeBranches);
+      const defaultBranch =
+        safeBranches.find((b) => b.is_main)?.id || safeBranches[0]?.id || "";
+      if (defaultBranch) {
+        setNewDeptBranchId((prev) => prev || String(defaultBranch));
+        setProjectBranchId((prev) => prev || String(defaultBranch));
+        setEventBranchId((prev) => prev || String(defaultBranch));
+        setWelfareBranchId((prev) => prev || String(defaultBranch));
+        setContribBranchId((prev) => prev || String(defaultBranch));
+      }
+    } catch {
+      // Ignore if restricted
+    }
+
+    try {
+      const ch = await apiFetch("/api/church");
+      if (ch) {
+        setChurch(ch);
+        setChurchNameInput(ch.name || "");
+        setChurchTimezoneInput(ch.timezone || "Africa/Accra");
+        setChurchAddressInput(ch.address || "");
+        setChurchPhoneInput(ch.phone || "");
+        setPlanNameInput(ch.plan_name || "pilot");
+        setBillingStatusInput(ch.is_exempt ? "active" : ch.billing_status || "active");
+      }
+    } catch {
+      // Ignore if endpoint unavailable
+    }
+  }, [apiFetch]);
+
+  const loadSelfMemberContext = useCallback(async () => {
+    try {
+      const res = await apiFetch("/api/me/member");
+      setMyMemberProfile(res?.member || null);
+      setMyMemberDepts(Array.isArray(res?.departments) ? res.departments : []);
+      if (res?.member) {
+        setMyEditPhone(res.member.phone || "");
+        setMyEditEmail(res.member.email || "");
+        setMyEditAddress(res.member.address || "");
+      }
+    } catch {
+      setMyMemberProfile(null);
+      setMyMemberDepts([]);
+    }
+  }, [apiFetch]);
+
+  const loadDashboardOverview = useCallback(
+    async (
+      categoryIdOverride = dashboardCategoryFilter,
+      branchIdOverride = dashboardBranchFilter
+    ) => {
+      const effectiveBranchId = isGlobalAdmin
+        ? branchIdOverride
+        : profile?.branch_id
+        ? String(profile.branch_id)
+        : "";
+      const branchQuery = effectiveBranchId
+        ? `?branch_id=${encodeURIComponent(effectiveBranchId)}`
+        : "";
+
+      try {
+        const [summaryRes, memberList, deptList, annList, catList] = await Promise.all([
+          apiFetch(`/api/reports/contributions-summary${branchQuery}`).catch(() => null),
+          apiFetch(`/api/members${branchQuery}`).catch(() => []),
+          apiFetch(`/api/departments${branchQuery}`).catch(() => []),
+          apiFetch(`/api/announcements${branchQuery}`).catch(() => []),
+          apiFetch("/api/contribution-categories").catch(() => []),
+        ]);
+        setDashboardSummary(summaryRes);
+        setMembers(Array.isArray(memberList) ? memberList : []);
+        setDepartments(Array.isArray(deptList) ? deptList : []);
+        setAnnouncements(Array.isArray(annList) ? annList : []);
+        setCategories(Array.isArray(catList) ? catList : []);
+
+        const params = new URLSearchParams();
+        if (effectiveBranchId) params.set("branch_id", effectiveBranchId);
+        if (categoryIdOverride) params.set("category_id", categoryIdOverride);
+        const qs = params.toString() ? `?${params.toString()}` : "";
+        const recent = await apiFetch(`/api/contributions${qs}`).catch(() => []);
+        setDashboardRecentContribs(Array.isArray(recent) ? recent.slice(0, 10) : []);
+      } catch {
+        // Handled per sub-request
+      }
+    },
+    [apiFetch, dashboardCategoryFilter, dashboardBranchFilter, isGlobalAdmin, profile]
+  );
+
+  const loadMembers = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (memberSearch.trim()) params.set("q", memberSearch.trim());
+      if (memberBranchFilter) params.set("branch_id", memberBranchFilter);
+      if (memberStatusFilter) params.set("status", memberStatusFilter);
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      const list = await apiFetch(`/api/members${qs}`);
+      setMembers(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }, [apiFetch, memberSearch, memberBranchFilter, memberStatusFilter]);
+
+  const loadMyContributionsAndReceipts = useCallback(async () => {
+    try {
+      const [cList, rList] = await Promise.all([
+        apiFetch("/api/me/contributions").catch(() => []),
+        apiFetch("/api/me/receipts").catch(() => []),
+      ]);
+      setMyContributions(Array.isArray(cList) ? cList : []);
+      setMyReceipts(Array.isArray(rList) ? rList : []);
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }, [apiFetch]);
+
+  const loadDepartments = useCallback(async () => {
+    try {
+      const [deptList, memberList, causesList] = await Promise.all([
+        apiFetch("/api/departments"),
+        apiFetch("/api/members").catch(() => []),
+        apiFetch("/api/department-causes").catch(() => []),
+      ]);
+      const safeDepts = Array.isArray(deptList) ? deptList : [];
+      const safeMembers = Array.isArray(memberList) ? memberList : [];
+      setDepartments(safeDepts);
+      setMembers(safeMembers);
+      setDeptCauses(Array.isArray(causesList) ? causesList : []);
+      if (safeDepts.length > 0) {
+        setAssignDeptId((prev) => prev || String(safeDepts[0].id));
+        setProjectDeptId((prev) => prev || String(safeDepts[0].id));
+      }
+      if (safeMembers.length > 0) {
+        setAssignMemberId((prev) => prev || String(safeMembers[0].id));
+      }
     } catch (err) {
       setDeptMsg(err.message);
     }
-  }
+  }, [apiFetch]);
 
-  function handleExitDepartmentWorkspace() {
-    setWorkspaceDeptId("");
-    setDeptMsg("");
-  }
+  const loadDepartmentWorkspace = useCallback(
+    async (deptId) => {
+      if (!deptId) return;
+      try {
+        const ws = await apiFetch(`/api/departments/${deptId}/workspace`);
+        setDeptWorkspace(ws);
+      } catch (err) {
+        setDeptMsg(err.message);
+      }
+    },
+    [apiFetch]
+  );
 
-  async function loadTruancyMembers(streakOverride = null) {
-    if (!token || !isGlobalAdmin) return;
-    const streak = streakOverride ?? truancyStreakFilter;
-    const rows = await apiFetch(
-      `/api/attendance/truancy?missed_streak=${encodeURIComponent(streak)}`
-    ).catch(() => []);
-    setTruantMembers(Array.isArray(rows) ? rows : []);
-  }
+  const loadTruancyMembers = useCallback(
+    async (streakOverride = truancyStreakFilter) => {
+      if (!isGlobalAdmin) return;
+      try {
+        const list = await apiFetch(
+          `/api/attendance/truancy?missed_streak=${encodeURIComponent(streakOverride)}`
+        );
+        setTruantMembers(Array.isArray(list) ? list : []);
+      } catch {
+        setTruantMembers([]);
+      }
+    },
+    [apiFetch, isGlobalAdmin, truancyStreakFilter]
+  );
 
-  async function handleFollowUpTruantMember(truant) {
-    setAttendanceMsg("");
+  const loadEventsAndAttendance = useCallback(
+    async (overrideEventId) => {
+      try {
+        const [evList, memberList, deptList] = await Promise.all([
+          apiFetch("/api/events"),
+          apiFetch("/api/members").catch(() => []),
+          apiFetch("/api/departments").catch(() => []),
+        ]);
+        const safeEvents = Array.isArray(evList) ? evList : [];
+        const safeMembers = Array.isArray(memberList) ? memberList : [];
+        setEvents(safeEvents);
+        setMembers(safeMembers);
+        setDepartments(Array.isArray(deptList) ? deptList : []);
+        if (safeMembers.length > 0) {
+          setManualMemberId((prev) => prev || String(safeMembers[0].id));
+        }
+
+        const targetId = overrideEventId || selectedEventId || safeEvents[0]?.id || "";
+        if (targetId) {
+          setSelectedEventId(String(targetId));
+          const attList = await apiFetch(`/api/events/${targetId}/attendance`).catch(() => []);
+          setEventAttendance(Array.isArray(attList) ? attList : []);
+        } else {
+          setEventAttendance([]);
+        }
+      } catch (err) {
+        setAttendanceMsg(err.message);
+      }
+    },
+    [apiFetch, selectedEventId]
+  );
+
+  const loadWelfare = useCallback(async () => {
     try {
-      await apiFetch(`/api/attendance/truancy/${truant.member_id}/follow-up`, {
-        method: "POST",
-        body: JSON.stringify({
-          missed_streak: truant.missed_streak,
-          notes: `Missed ${truant.missed_streak} consecutive event(s). Last attended: ${
-            truant.last_attended_date || "Never"
-          }.`,
-        }),
-      });
-      setAttendanceMsg(`Created welfare follow-up for ${truant.full_name}.`);
-      await loadTruancyMembers();
+      const [reportsList, memberList] = await Promise.all([
+        apiFetch("/api/welfare-reports"),
+        apiFetch("/api/members").catch(() => []),
+      ]);
+      setWelfareReports(Array.isArray(reportsList) ? reportsList : []);
+      setMembers(Array.isArray(memberList) ? memberList : []);
     } catch (err) {
-      setAttendanceMsg(err.message);
+      setWelfareMsg(err.message);
     }
-  }
+  }, [apiFetch]);
 
-  async function loadEventsAndAttendance(eventIdOverride = null) {
-    if (!token) return;
-    const evRows = await apiFetch("/api/events").catch(() => []);
-    const list = Array.isArray(evRows) ? evRows : [];
-    setEvents(list);
-    const activeEvId = eventIdOverride || selectedEventId || (list[0] ? String(list[0].id) : "");
-    if (activeEvId) {
-      setSelectedEventId(activeEvId);
-      const attRows = await apiFetch(`/api/events/${activeEvId}/attendance`).catch(() => []);
-      setEventAttendance(Array.isArray(attRows) ? attRows : []);
-    } else {
-      setEventAttendance([]);
-    }
-    await loadTruancyMembers();
-  }
+  const loadContributionsData = useCallback(
+    async (overrides = {}) => {
+      const targetMemberId =
+        overrides.memberId !== undefined ? overrides.memberId : contribMemberFilter;
+      const targetCategoryId =
+        overrides.categoryId !== undefined ? overrides.categoryId : contribCategoryFilter;
 
-  async function handleCopyUsherCheckInLink(ev) {
-    if (!ev?.id || !ev?.qr_token) return;
-    const base = `${window.location.origin}${window.location.pathname}`;
-    const link = `${base}?checkin_event=${encodeURIComponent(
-      ev.id
-    )}&checkin_token=${encodeURIComponent(ev.qr_token)}`;
+      try {
+        const params = new URLSearchParams();
+        if (targetMemberId) params.set("member_id", targetMemberId);
+        if (targetCategoryId) params.set("category_id", targetCategoryId);
+        const qs = params.toString() ? `?${params.toString()}` : "";
+
+        const [contribList, catList, memberList] = await Promise.all([
+          apiFetch(`/api/contributions${qs}`).catch(() => []),
+          apiFetch("/api/contribution-categories").catch(() => []),
+          apiFetch("/api/members").catch(() => []),
+        ]);
+        const safeCats = Array.isArray(catList) ? catList : [];
+        const safeMembers = Array.isArray(memberList) ? memberList : [];
+        setContributions(Array.isArray(contribList) ? contribList : []);
+        setCategories(safeCats);
+        setMembers(safeMembers);
+        if (safeCats.length > 0) {
+          setContribCategoryId((prev) => prev || String(safeCats[0].id));
+        }
+      } catch (err) {
+        setContribMsg(err.message);
+      }
+    },
+    [apiFetch, contribMemberFilter, contribCategoryFilter]
+  );
+
+  const loadReportsAndAudits = useCallback(
+    async (branchIdOverride = reportBranchFilter, typeOverride = reportType) => {
+      setReportMsg("");
+      try {
+        if (hasPermission("reports.view")) {
+          const endpointMap = {
+            daily: "/api/reports/daily",
+            weekly: "/api/reports/weekly",
+            monthly: "/api/reports/monthly",
+            yearly: "/api/reports/yearly",
+            categories: "/api/reports/contributions-summary",
+            departments: "/api/reports/departments",
+            voided: "/api/reports/voided",
+          };
+          const baseEp = endpointMap[typeOverride] || "/api/reports/daily";
+          const qs = branchIdOverride
+            ? `?branch_id=${encodeURIComponent(branchIdOverride)}`
+            : "";
+          const rep = await apiFetch(`${baseEp}${qs}`);
+          setReportResult(rep);
+        }
+        if (hasPermission("audit.view")) {
+          const qs = auditFilter.trim()
+            ? `?action=${encodeURIComponent(auditFilter.trim())}`
+            : "";
+          const logs = await apiFetch(`/api/audit-logs${qs}`);
+          setAuditLogs(Array.isArray(logs) ? logs : []);
+        }
+      } catch (err) {
+        setReportMsg(err.message);
+      }
+    },
+    [apiFetch, reportBranchFilter, reportType, auditFilter, hasPermission]
+  );
+
+  const loadAnnouncements = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(link);
-      setAttendanceMsg(`Copied Usher Check-In Link for "${ev.title}". Send this link to the gate device.`);
-    } catch {
-      setAttendanceMsg(`Usher Check-In Link: ${link}`);
+      const qs =
+        categoryFilter && categoryFilter !== "all"
+          ? `?category=${encodeURIComponent(categoryFilter)}`
+          : "";
+      const list = await apiFetch(`/api/announcements${qs}`);
+      setAnnouncements(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setFeedMsg(err.message);
     }
-  }
+  }, [apiFetch, categoryFilter]);
 
-  async function handleCopyMemberSignupLink(branchId = "") {
-    const churchId = church?.id || me?.church_id;
-    if (!churchId) return;
-    const base = `${window.location.origin}${window.location.pathname}`;
-    const branchParam = branchId ? `&branch=${encodeURIComponent(branchId)}` : "";
-    const link = `${base}?join_church=${encodeURIComponent(churchId)}${branchParam}`;
+  const loadRoles = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(link);
-      setMemberMsg("Copied Member Self-Signup Link. Share this link with members to register.");
-    } catch {
-      setMemberMsg(`Member Signup Link: ${link}`);
+      const list = await apiFetch("/api/roles");
+      const safeList = Array.isArray(list) ? list : [];
+      setRoles(safeList);
+      if (safeList.length > 0 && !selectedRoleId) {
+        setSelectedRoleId(String(safeList[0].id));
+        setEditRoleDesc(safeList[0].description || "");
+        setEditRolePerms(
+          Array.isArray(safeList[0].permissions) ? safeList[0].permissions : []
+        );
+      }
+    } catch (err) {
+      setRoleStatusMsg(err.message);
     }
-  }
+  }, [apiFetch, selectedRoleId]);
 
-  async function loadWelfare() {
-    if (!token) return;
-    const rows = await apiFetch("/api/welfare").catch(() => []);
-    setWelfareReports(Array.isArray(rows) ? rows : []);
-  }
-
-  async function loadBranchesAndChurch() {
-    if (!token) return;
-    const [bRows, cData] = await Promise.all([
-      apiFetch("/api/branches").catch(() => []),
-      apiFetch("/api/church").catch(() => null),
-    ]);
-    const bList = Array.isArray(bRows) ? bRows : [];
-    setBranches(bList);
-    if (cData) {
-      setChurch(cData);
-      setChurchNameInput(cData.name || "");
-      setChurchCurrencyInput(cData.currency || "GHS");
-      setChurchTimezoneInput(cData.timezone || "Africa/Accra");
-      setChurchAddressInput(cData.address || "");
-      setChurchPhoneInput(cData.phone || "");
-      setPlanNameInput(cData.plan_name || "pilot");
-      setBillingStatusInput(
-        cData.billing_status === "exempt" ? "active" : cData.billing_status || "active"
-      );
-      setExemptionEnabledInput(Boolean(cData.is_exempt));
-      setExemptionReasonInput(cData.exemption_reason || "");
+  const loadUsers = useCallback(async () => {
+    try {
+      const list = await apiFetch("/api/users");
+      const safeUsers = Array.isArray(list) ? list : [];
+      setUsers(safeUsers);
+      if (safeUsers.length > 0) {
+        setSelectedUserId((prev) => prev || String(safeUsers[0].id));
+        setSelectedUserRoleId((prev) => prev || String(safeUsers[0].role_id || ""));
+      }
+    } catch (err) {
+      setRoleStatusMsg(err.message);
     }
-  }
+  }, [apiFetch]);
+
+  useEffect(() => {
+    if (!profile) return;
+    loadBranchesAndChurch();
+    loadSelfMemberContext();
+  }, [profile, loadBranchesAndChurch, loadSelfMemberContext]);
+
+  useEffect(() => {
+    if (!profile) return;
+    if (activeTab === "dashboard") loadDashboardOverview();
+    if (activeTab === "members") {
+      loadMembers();
+      if (isGlobalAdmin || hasPermission("users.manage")) {
+        loadUsers();
+      }
+    }
+    if (activeTab === "my_profile") loadSelfMemberContext();
+    if (activeTab === "my_contributions") loadMyContributionsAndReceipts();
+    if (activeTab === "departments") loadDepartments();
+    if (activeTab === "events") {
+      loadEventsAndAttendance();
+      loadTruancyMembers();
+    }
+    if (activeTab === "welfare") loadWelfare();
+    if (activeTab === "contributions") loadContributionsData();
+    if (activeTab === "reports") loadReportsAndAudits();
+    if (activeTab === "announcements") loadAnnouncements();
+    if (activeTab === "roles") {
+      loadRoles();
+      loadUsers();
+    }
+  }, [
+    profile,
+    activeTab,
+    isGlobalAdmin,
+    hasPermission,
+    loadDashboardOverview,
+    loadMembers,
+    loadUsers,
+    loadSelfMemberContext,
+    loadMyContributionsAndReceipts,
+    loadDepartments,
+    loadEventsAndAttendance,
+    loadTruancyMembers,
+    loadWelfare,
+    loadContributionsData,
+    loadReportsAndAudits,
+    loadAnnouncements,
+    loadRoles,
+  ]);
+
+  // --- Branch & Church Settings Handlers ---
 
   async function handleSaveBillingAndExemption(e) {
     e.preventDefault();
@@ -1030,914 +1273,6 @@ export default function App() {
     }
   }
 
-  async function fetchCategoriesWithFallback() {
-    const primary = await apiFetch("/api/contribution-categories").catch(() => null);
-    if (Array.isArray(primary)) return primary;
-    const fallback = await apiFetch("/api/categories").catch(() => []);
-    return Array.isArray(fallback) ? fallback : [];
-  }
-
-  async function loadContributionsData(overrides = {}) {
-    if (!token) return;
-    const memberFilterVal =
-      overrides.memberId !== undefined ? overrides.memberId : contribMemberFilter;
-    const categoryFilterVal =
-      overrides.categoryId !== undefined ? overrides.categoryId : contribCategoryFilter;
-
-    const params = new URLSearchParams();
-    if (memberFilterVal) params.set("member_id", memberFilterVal);
-    if (categoryFilterVal) params.set("category_id", categoryFilterVal);
-    const qs = params.toString() ? `?${params.toString()}` : "";
-
-    const [contribRows, catList, myContribRows, myReceiptRows] = await Promise.all([
-      canViewAllContributions ? apiFetch(`/api/contributions${qs}`).catch(() => []) : Promise.resolve([]),
-      fetchCategoriesWithFallback(),
-      apiFetch("/api/me/contributions").catch(() => []),
-      apiFetch("/api/me/receipts").catch(() => []),
-    ]);
-    const cList = Array.isArray(contribRows) ? contribRows : [];
-    setContributions(cList);
-    if (!memberFilterVal && !categoryFilterVal) {
-      setRecentContributions(cList.slice(0, 8));
-    }
-    setCategories(catList);
-    setMyContributions(Array.isArray(myContribRows) ? myContribRows : []);
-    setMyReceipts(Array.isArray(myReceiptRows) ? myReceiptRows : []);
-    if (!contribCategoryId && catList.length > 0) {
-      setContribCategoryId(String(catList[0].id));
-    }
-  }
-
-  async function handleViewMemberContributions(member) {
-    if (!member?.id) return;
-    const mId = String(member.id);
-    setViewedMember(null);
-    setContribMemberFilter(mId);
-    setContribCategoryFilter("");
-    setActiveTab("contributions");
-    await loadContributionsData({ memberId: mId, categoryId: "" });
-  }
-
-  async function loadOverviewData() {
-    if (!token) return;
-    const [sumData, mySumData, deptRows, memRows, contribRows, postsData, catList] = await Promise.all([
-      canViewAllContributions
-        ? apiFetch("/api/reports/contributions-summary").catch(() => null)
-        : Promise.resolve(null),
-      !canViewAllContributions ? apiFetch("/api/me/summary").catch(() => null) : Promise.resolve(null),
-      apiFetch("/api/departments").catch(() => []),
-      hasPermission("members.view") ? apiFetch("/api/members").catch(() => []) : Promise.resolve([]),
-      canViewAllContributions
-        ? apiFetch("/api/contributions").catch(() => [])
-        : apiFetch("/api/me/contributions").catch(() => []),
-      apiFetch("/api/announcements?category=all").catch(() => []),
-      fetchCategoriesWithFallback(),
-    ]);
-    const deptList = Array.isArray(deptRows) ? deptRows : [];
-    setSummary(
-      sumData ||
-        (mySumData
-          ? {
-              posted_total: mySumData.posted_total,
-              currency: church?.currency || "GHS",
-            }
-          : null)
-    );
-    setDepartments(deptList);
-    if (Array.isArray(memRows)) setMembers(memRows);
-    const cList = Array.isArray(contribRows) ? contribRows : [];
-    setContributions(cList);
-    setRecentContributions(cList.slice(0, 8));
-    setCategories(catList);
-    if (Array.isArray(postsData)) setAnnouncements(postsData);
-    const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
-    await detectLeaderDepartments(deptList, userId);
-  }
-
-  async function loadReportsAndAudits() {
-    if (!token) return;
-    const endpointMap = {
-      daily: "/api/reports/daily",
-      weekly: "/api/reports/weekly",
-      monthly: "/api/reports/monthly",
-      yearly: "/api/reports/yearly",
-      categories: "/api/reports/categories",
-      departments: "/api/reports/departments",
-      voided: "/api/reports/voided",
-    };
-    const qs = auditFilter.trim() ? `?action=${encodeURIComponent(auditFilter.trim())}` : "";
-    const [repData, logsData] = await Promise.all([
-      apiFetch(endpointMap[reportType] || "/api/reports/monthly").catch(() => null),
-      apiFetch(`/api/audit-logs${qs}`).catch(() => []),
-    ]);
-    setReportResult(repData);
-    setAuditLogs(Array.isArray(logsData) ? logsData : []);
-  }
-
-  async function loadUsers() {
-    if (!token || !canManageRoles) return;
-    const rows = await apiFetch("/api/users").catch(() => []);
-    const list = Array.isArray(rows) ? rows : [];
-    setUsers(list);
-    if (list.length > 0) {
-      const target = list.find((u) => String(u.id) === String(selectedUserId)) || list[0];
-      setSelectedUserId(String(target.id));
-      setSelectedUserRoleId(String(target.role_id || (roles[0]?.id ?? "")));
-    }
-  }
-
-  function onSelectUserToAssign(userIdStr) {
-    setSelectedUserId(userIdStr);
-    const u = users.find((item) => String(item.id) === String(userIdStr));
-    if (u?.role_id) {
-      setSelectedUserRoleId(String(u.role_id));
-    }
-  }
-
-  async function handleAssignUserRole(e) {
-    e.preventDefault();
-    if (!selectedUserId || !selectedUserRoleId) return;
-    setRoleStatusMsg("");
-    try {
-      const updated = await apiFetch(`/api/users/${selectedUserId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ role_id: selectedUserRoleId }),
-      });
-      const roleObj = roles.find((r) => String(r.id) === String(selectedUserRoleId));
-      setRoleStatusMsg(
-        `Updated ${updated?.full_name || "user"} to role "${roleObj?.name || "selected role"}".`
-      );
-      await loadUsers();
-      const currentUserId = me?.id || me?.user_id;
-      if (currentUserId && String(currentUserId) === String(selectedUserId)) {
-        await loadSessionAndData();
-      }
-    } catch (err) {
-      setRoleStatusMsg(err.message);
-    }
-  }
-
-  async function loadSessionAndData() {
-    if (!token) return;
-    try {
-      const profile = await apiFetch("/api/auth/me");
-      setMe(profile);
-
-      const [rolesData, branchesData, churchData, deptData, postsData, memberSelf] = await Promise.all([
-        apiFetch("/api/roles").catch(() => []),
-        apiFetch("/api/branches").catch(() => []),
-        apiFetch("/api/church").catch(() => null),
-        apiFetch("/api/departments").catch(() => []),
-        apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(() => []),
-        apiFetch("/api/me/member").catch(() => null),
-      ]);
-
-      const branchList = Array.isArray(branchesData) ? branchesData : [];
-      const deptList = Array.isArray(deptData) ? deptData : [];
-      const roleList = Array.isArray(rolesData) ? rolesData : [];
-      setRoles(roleList);
-      setBranches(branchList);
-      setDepartments(deptList);
-      setAnnouncements(Array.isArray(postsData) ? postsData : []);
-      if (memberSelf) {
-        if (!memberSelf.qr_payload && memberSelf.id && memberSelf.qr_token) {
-          memberSelf.qr_payload = `VY-MEM:${memberSelf.id}:${memberSelf.qr_token}`;
-        }
-        setMyProfile(memberSelf);
-      }
-
-      const userId = profile?.id || profile?.user_id || jwtClaims.sub || jwtClaims.user_id;
-      await detectLeaderDepartments(deptList, userId);
-
-      if (churchData) {
-        setChurch(churchData);
-        setChurchNameInput(churchData.name || "");
-        setChurchCurrencyInput(churchData.currency || "GHS");
-        setChurchTimezoneInput(churchData.timezone || "Africa/Accra");
-        setChurchAddressInput(churchData.address || "");
-        setChurchPhoneInput(churchData.phone || "");
-        setPlanNameInput(churchData.plan_name || "pilot");
-        setBillingStatusInput(
-          churchData.billing_status === "exempt" ? "active" : churchData.billing_status || "active"
-        );
-        setExemptionEnabledInput(Boolean(churchData.is_exempt));
-        setExemptionReasonInput(churchData.exemption_reason || "");
-      }
-
-      if (branchList.length > 0) {
-        const firstBranchId = String(branchList[0].id);
-        setMemberForm((prev) => ({
-          ...prev,
-          branch_id: prev.branch_id || firstBranchId,
-        }));
-        setNewDeptBranchId((prev) => prev || firstBranchId);
-        setProjectBranchId((prev) => prev || firstBranchId);
-        setEventBranchId((prev) => prev || firstBranchId);
-        setWelfareBranchId((prev) => prev || firstBranchId);
-        setContribBranchId((prev) => prev || firstBranchId);
-      }
-
-      if (roleList.length > 0) {
-        const currentSel = selectedRoleId || String(roleList[0].id);
-        const found = roleList.find((r) => String(r.id) === String(currentSel)) || roleList[0];
-        setSelectedRoleId(String(found.id));
-        setEditRolePerms(Array.isArray(found.permissions) ? found.permissions : []);
-        setEditRoleDesc(found.description || "");
-        if (!selectedUserRoleId) {
-          setSelectedUserRoleId(String(found.id));
-        }
-      }
-    } catch (err) {
-      setAuthError(err.message);
-    }
-  }
-
-  useEffect(() => {
-    loadSessionAndData();
-  }, [token, categoryFilter]);
-
-  useEffect(() => {
-    if (!token) return;
-    if (activeTab === "my_profile") loadMyProfile();
-    else if (activeTab === "members") loadMembers();
-    else if (activeTab === "departments") {
-      if (hasPermission("members.view")) loadMembers();
-      loadDepartmentsAndWorkspace();
-    } else if (activeTab === "events") {
-      if (hasPermission("members.view")) loadMembers();
-      loadDepartmentsAndWorkspace();
-      loadEventsAndAttendance();
-    } else if (activeTab === "welfare") {
-      if (hasPermission("members.view")) loadMembers();
-      loadDepartmentsAndWorkspace();
-      loadWelfare();
-    } else if (activeTab === "branches") {
-      loadBranchesAndChurch();
-    } else if (activeTab === "contributions" || activeTab === "my_contributions") {
-      if (hasPermission("members.view")) loadMembers();
-      loadContributionsData();
-    } else if (activeTab === "overview") loadOverviewData();
-    else if (activeTab === "reports") loadReportsAndAudits();
-    else if (activeTab === "roles") loadUsers();
-  }, [token, activeTab, me, memberBranchFilter, memberStatusFilter, reportType]);
-
-  async function handleLogin(e) {
-    e.preventDefault();
-    setAuthError("");
-    try {
-      const data = await fetch(`${API_BASE}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier, password }),
-      }).then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.detail || "Login failed");
-        return d;
-      });
-      applySessionTokens(data);
-    } catch (err) {
-      setAuthError(err.message);
-    }
-  }
-
-  async function handleChurchSignup(e) {
-    e.preventDefault();
-    setAuthError("");
-    try {
-      const payload = {
-        church_name: signupForm.church_name.trim(),
-        currency: signupForm.currency.trim().toUpperCase() || "GHS",
-        main_branch_name: signupForm.main_branch_name.trim() || "Main Branch",
-        branch_address: signupForm.branch_address.trim() || null,
-        branch_phone: signupForm.branch_phone.trim() || null,
-        admin_full_name: signupForm.admin_full_name.trim(),
-        admin_email: signupForm.admin_email.trim() || null,
-        admin_phone: signupForm.admin_phone.trim() || null,
-        password: signupForm.password,
-      };
-      const data = await fetch(`${API_BASE}/api/auth/signup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      }).then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.detail || "Church signup failed");
-        return d;
-      });
-      applySessionTokens(data);
-    } catch (err) {
-      setAuthError(err.message);
-    }
-  }
-
-  async function handleRequestPasswordReset(e) {
-    e.preventDefault();
-    setAuthError("");
-    setForgotMsg("");
-    try {
-      const data = await fetch(`${API_BASE}/api/auth/forgot-password`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier: forgotIdentifier.trim() }),
-      }).then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.detail || "Could not request password reset");
-        return d;
-      });
-      if (data.reset_token) {
-        setResetTokenInput(data.reset_token);
-      }
-      setForgotMsg(
-        data.message || "If an active account matches that email or phone, a reset token has been generated."
-      );
-    } catch (err) {
-      setAuthError(err.message);
-    }
-  }
-
-  async function handleResetPassword(e) {
-    e.preventDefault();
-    setAuthError("");
-    setForgotMsg("");
-    try {
-      const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          token: resetTokenInput.trim(),
-          new_password: resetNewPassword,
-        }),
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        throw new Error(d.detail || "Password reset failed");
-      }
-      setResetTokenInput("");
-      setResetNewPassword("");
-      setForgotIdentifier("");
-      setAuthMode("login");
-      setAuthError("");
-      setForgotMsg("");
-      setMemberMsg("Password reset complete. You can now sign in with your new password.");
-    } catch (err) {
-      setAuthError(err.message);
-    }
-  }
-
-  async function handleChangePassword(e) {
-    e.preventDefault();
-    setChangePwError("");
-    setChangePwMsg("");
-    try {
-      await apiFetch("/api/auth/change-password", {
-        method: "POST",
-        body: JSON.stringify({
-          current_password: currentPasswordInput,
-          new_password: newPasswordInput,
-        }),
-      });
-      setCurrentPasswordInput("");
-      setNewPasswordInput("");
-      setChangePwMsg("Password changed successfully.");
-      setTimeout(() => {
-        setChangePwOpen(false);
-        setChangePwMsg("");
-      }, 1000);
-    } catch (err) {
-      setChangePwError(err.message);
-    }
-  }
-
-  async function handleLogout() {
-    try {
-      if (refreshToken) {
-        await fetch(`${API_BASE}/api/auth/logout`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-      }
-    } catch {
-      // ignore network logout error
-    }
-    localStorage.removeItem("vy_access_token");
-    localStorage.removeItem("vy_refresh_token");
-    setToken("");
-    setRefreshToken("");
-    setMe(null);
-    setMyProfile(null);
-    setLeaderDeptIds(new Set());
-    setWorkspaceDeptId("");
-  }
-
-  async function handleCopyText(text, label = "Link") {
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setMemberMsg(`${label} copied to clipboard.`);
-    } catch {
-      setMemberMsg(`Copy manually: ${text}`);
-    }
-  }
-
-  function handlePrintMemberPass(member) {
-    if (!member) return;
-    const qrPayload =
-      member.qr_payload || (member.qr_token ? `VY-MEM:${member.id}:${member.qr_token}` : "");
-    if (!qrPayload) {
-      setMemberMsg("No QR pass payload available for this member.");
-      return;
-    }
-
-    const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
-    const branchLabel = branchNameById[String(member.branch_id)] || "";
-    const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-      qrPayload
-    )}`;
-
-    const printWin = window.open("", "_blank", "width=420,height=560");
-    if (!printWin) {
-      setMemberMsg("Pop-up blocked. Allow pop-ups to print the member QR pass.");
-      return;
-    }
-
-    printWin.document.write(`
-      <!doctype html>
-      <html>
-        <head>
-          <title>Member QR Pass - ${fullName}</title>
-          <style>
-            body {
-              font-family: system-ui, -apple-system, sans-serif;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              min-height: 100vh;
-              margin: 0;
-              background: #f8fafc;
-              color: #064e3b;
-            }
-            .pass-card {
-              width: 320px;
-              background: #ffffff;
-              border: 2px solid #10b981;
-              border-radius: 16px;
-              padding: 24px;
-              text-align: center;
-            }
-            .church {
-              font-size: 12px;
-              font-weight: 700;
-              text-transform: uppercase;
-              letter-spacing: 0.06em;
-              color: #047857;
-            }
-            .name {
-              font-size: 20px;
-              font-weight: 700;
-              margin: 8px 0 4px;
-              color: #022c22;
-            }
-            .meta {
-              font-size: 12px;
-              color: #475569;
-              margin-bottom: 16px;
-            }
-            img {
-              width: 200px;
-              height: 200px;
-              border: 1px solid #d1fae5;
-              border-radius: 10px;
-              padding: 8px;
-              background: #fff;
-            }
-            .payload {
-              margin-top: 12px;
-              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-              font-size: 11px;
-              word-break: break-all;
-              background: #ecfdf5;
-              padding: 8px;
-              border-radius: 8px;
-              color: #064e3b;
-            }
-          </style>
-        </head>
-        <body>
-          <div class="pass-card">
-            <div class="church">${church?.name || "The Vineyard"}</div>
-            <div class="name">${fullName}</div>
-            <div class="meta">${branchLabel ? `Branch: ${branchLabel}` : "Check-In Pass"}</div>
-            <img src="${qrImgUrl}" alt="QR Code for ${fullName}" onload="window.print();" />
-            <div class="payload">${qrPayload}</div>
-          </div>
-        </body>
-      </html>
-    `);
-    printWin.document.close();
-  }
-
-  function closeMemberModal() {
-    setMemberModalMode(null);
-    setEditingMemberId(null);
-    setMemberForm({
-      ...EMPTY_MEMBER_FORM,
-      branch_id: branches[0] ? String(branches[0].id) : "",
-    });
-  }
-
-  function handleOpenCreateMember() {
-    setMemberMsg("");
-    setEditingMemberId(null);
-    setMemberForm({
-      ...EMPTY_MEMBER_FORM,
-      branch_id: branches[0] ? String(branches[0].id) : "",
-    });
-    setMemberModalMode("create");
-  }
-
-  function handleStartEditMember(member) {
-    setMemberMsg("");
-    setViewedMember(null);
-    setEditingMemberId(member.id);
-    setMemberForm({
-      branch_id: member.branch_id ? String(member.branch_id) : "",
-      first_name: member.first_name || "",
-      last_name: member.last_name || "",
-      phone: member.phone || "",
-      email: member.email || "",
-      gender: member.gender || "",
-      date_of_birth: member.date_of_birth ? String(member.date_of_birth).slice(0, 10) : "",
-      address: member.address || "",
-      membership_status: member.membership_status || "active",
-      inactive_reason: member.inactive_reason || inactiveReasons[String(member.id)] || "",
-    });
-    setMemberModalMode("edit");
-  }
-
-  async function handleViewMemberDetails(member) {
-    setMemberMsg("");
-    setViewedMember(member);
-    setViewedMemberDepts([]);
-    try {
-      const [detail, depts] = await Promise.all([
-        apiFetch(`/api/members/${member.id}`).catch(() => member),
-        apiFetch(`/api/members/${member.id}/departments`).catch(() => []),
-      ]);
-      const merged = { ...(member || {}), ...(detail || {}) };
-      if (!merged.qr_payload && merged.id && merged.qr_token) {
-        merged.qr_payload = `VY-MEM:${merged.id}:${merged.qr_token}`;
-      }
-      setViewedMember(merged);
-      setViewedMemberDepts(Array.isArray(depts) ? depts : []);
-    } catch (err) {
-      setMemberMsg(err.message);
-    }
-  }
-
-  async function handleGenerateInviteLink(member) {
-    if (!member?.id) return;
-    setMemberMsg("");
-    try {
-      const res = await apiFetch(`/api/members/${member.id}/invite`, {
-        method: "POST",
-      });
-      const inviteLink = res?.invite_url || "";
-      const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
-      if (inviteLink) {
-        setMemberInviteLinks((prev) => ({ ...prev, [String(member.id)]: inviteLink }));
-        setLatestCreatedInvite({ memberName: fullName, inviteUrl: inviteLink });
-        if (viewedMember && String(viewedMember.id) === String(member.id)) {
-          setViewedMember((prev) => (prev ? { ...prev, invite_url: inviteLink } : prev));
-        }
-        setMemberMsg(`Generated new invite link for ${fullName}.`);
-      } else {
-        setMemberMsg(`Invite sent for ${fullName}.`);
-      }
-    } catch (err) {
-      setMemberMsg(err.message);
-    }
-  }
-
-  function openMarkInactiveModal(member) {
-    setInactiveTargetMember(member);
-    setInactiveReasonInput(member.inactive_reason || inactiveReasons[String(member.id)] || "");
-    setInactiveError("");
-  }
-
-  async function handleConfirmMarkInactive(e) {
-    e.preventDefault();
-    if (!inactiveTargetMember) return;
-    const reason = inactiveReasonInput.trim();
-    if (!reason) {
-      setInactiveError("Please provide a reason for marking this member as inactive.");
-      return;
-    }
-    setInactiveError("");
-    setMemberMsg("");
-    try {
-      const updated = await apiFetch(`/api/members/${inactiveTargetMember.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          membership_status: "inactive",
-          inactive_reason: reason,
-        }),
-      });
-      const memberIdStr = String(inactiveTargetMember.id);
-      setInactiveReasons((prev) => ({ ...prev, [memberIdStr]: reason }));
-      if (viewedMember && String(viewedMember.id) === memberIdStr) {
-        setViewedMember({
-          ...(updated || inactiveTargetMember),
-          membership_status: "inactive",
-          inactive_reason: reason,
-        });
-      }
-      setMemberMsg(
-        `Marked ${inactiveTargetMember.first_name} ${inactiveTargetMember.last_name} as inactive (${reason}).`
-      );
-      setInactiveTargetMember(null);
-      setInactiveReasonInput("");
-      await loadMembers();
-    } catch (err) {
-      setInactiveError(err.message);
-    }
-  }
-
-  async function handleSaveMember(e) {
-    e.preventDefault();
-    setMemberMsg("");
-    const payload = {
-      branch_id: memberForm.branch_id || null,
-      first_name: memberForm.first_name.trim(),
-      last_name: memberForm.last_name.trim(),
-      phone: memberForm.phone.trim(),
-      email: memberForm.email.trim() || null,
-      gender: memberForm.gender.trim() || null,
-      date_of_birth: memberForm.date_of_birth || null,
-      address: memberForm.address.trim() || null,
-      membership_status: memberForm.membership_status || "active",
-      ...(memberForm.membership_status === "inactive" && memberForm.inactive_reason.trim()
-        ? { inactive_reason: memberForm.inactive_reason.trim() }
-        : {}),
-    };
-    try {
-      if (memberModalMode === "edit" && editingMemberId) {
-        const updated = await apiFetch(`/api/members/${editingMemberId}`, {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        });
-        if (memberForm.membership_status === "inactive" && memberForm.inactive_reason.trim()) {
-          setInactiveReasons((prev) => ({
-            ...prev,
-            [String(editingMemberId)]: memberForm.inactive_reason.trim(),
-          }));
-        }
-        setMemberMsg("Member information updated.");
-        setViewedMember(updated);
-      } else {
-        const created = await apiFetch("/api/members", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        const inviteLink = created?.invite_url || "";
-        const fullName = `${created?.first_name || payload.first_name} ${created?.last_name || payload.last_name}`.trim();
-        if (created?.id && inviteLink) {
-          setMemberInviteLinks((prev) => ({ ...prev, [String(created.id)]: inviteLink }));
-          setLatestCreatedInvite({
-            memberName: fullName,
-            inviteUrl: inviteLink,
-          });
-          setMemberMsg(`Member "${fullName}" created. Login invite link ready below.`);
-        } else {
-          setMemberMsg(`Member "${fullName}" created.`);
-        }
-      }
-      closeMemberModal();
-      await loadMembers();
-    } catch (err) {
-      setMemberMsg(err.message);
-    }
-  }
-
-  async function handleCreateDepartment(e) {
-    e.preventDefault();
-    setDeptMsg("");
-    try {
-      const created = await apiFetch("/api/departments", {
-        method: "POST",
-        body: JSON.stringify({
-          branch_id: newDeptBranchId,
-          name: newDeptName.trim(),
-          description: newDeptDesc.trim() || null,
-        }),
-      });
-      setNewDeptName("");
-      setNewDeptDesc("");
-      setDeptModalMode(null);
-      setDeptMsg(`Created department "${created.name}".`);
-      await loadDepartmentsAndWorkspace(String(created.id));
-    } catch (err) {
-      setDeptMsg(err.message);
-    }
-  }
-
-  async function handleAssignDeptRole(e) {
-    e.preventDefault();
-    const targetDeptId = assignDeptId || workspaceDeptId;
-    if (!assignMemberId || !targetDeptId) return;
-    setDeptMsg("");
-    try {
-      await apiFetch(`/api/members/${assignMemberId}/departments`, {
-        method: "POST",
-        body: JSON.stringify({
-          department_id: targetDeptId,
-          role: assignDeptRole,
-          is_primary: assignPrimary,
-        }),
-      });
-      setDeptModalMode(null);
-      setDeptMsg(`Assigned ${assignDeptRole} role.`);
-      await loadDepartmentsAndWorkspace(targetDeptId, Boolean(workspaceDeptId));
-    } catch (err) {
-      setDeptMsg(err.message);
-    }
-  }
-
-  async function handleCreateDepartmentProject(e) {
-    e.preventDefault();
-    const targetDeptId = projectDeptId || workspaceDeptId;
-    if (!targetDeptId) return;
-    const targetBranchId =
-      projectBranchId ||
-      activeWorkspaceDept?.branch_id ||
-      deptWorkspace?.department?.branch_id ||
-      (branches[0] ? String(branches[0].id) : "");
-    setDeptMsg("");
-    try {
-      await apiFetch("/api/department-finance/causes", {
-        method: "POST",
-        body: JSON.stringify({
-          branch_id: targetBranchId,
-          department_id: targetDeptId,
-          title: projectTitle.trim(),
-          description: projectDesc.trim() || null,
-          target_amount: Number(projectTarget || 0),
-          currency: church?.currency || "GHS",
-        }),
-      });
-      setProjectTitle("");
-      setProjectDesc("");
-      setProjectTarget("0.00");
-      setDeptModalMode(null);
-      setDeptMsg("Department project created.");
-      await loadDepartmentsAndWorkspace(targetDeptId, Boolean(workspaceDeptId));
-    } catch (err) {
-      setDeptMsg(err.message);
-    }
-  }
-
-  function openCreateEventModal(lockedDeptId = "", lockedBranchId = "") {
-    setEventLockedDeptId(lockedDeptId ? String(lockedDeptId) : "");
-    setEventDeptId(lockedDeptId ? String(lockedDeptId) : "");
-    if (lockedBranchId) {
-      setEventBranchId(String(lockedBranchId));
-    } else if (branches[0] && !eventBranchId) {
-      setEventBranchId(String(branches[0].id));
-    }
-    setEventModalOpen(true);
-  }
-
-  async function handleCreateEvent(e) {
-    e.preventDefault();
-    setAttendanceMsg("");
-    setDeptMsg("");
-    const effectiveDeptId = eventLockedDeptId || eventDeptId || null;
-    try {
-      const created = await apiFetch("/api/events", {
-        method: "POST",
-        body: JSON.stringify({
-          branch_id: eventBranchId,
-          title: eventTitle.trim(),
-          event_type: eventType.trim() || "service",
-          department_id: effectiveDeptId,
-          event_date: eventDate,
-          start_time: eventStartTime.trim() || null,
-          notes: eventNotes.trim() || null,
-        }),
-      });
-      setEventTitle("");
-      setEventStartTime("");
-      setEventNotes("");
-      setEventLockedDeptId("");
-      setEventModalOpen(false);
-      if (effectiveDeptId && workspaceDeptId) {
-        setDeptMsg(`Created department event "${created.title}".`);
-        await loadDepartmentsAndWorkspace(String(effectiveDeptId), true);
-      } else {
-        setAttendanceMsg(`Created event "${created.title}".`);
-        await loadEventsAndAttendance(String(created.id));
-      }
-    } catch (err) {
-      if (effectiveDeptId && workspaceDeptId) setDeptMsg(err.message);
-      else setAttendanceMsg(err.message);
-    }
-  }
-
-  async function handleRecordManualAttendance(e) {
-    e.preventDefault();
-    if (!selectedEventId || !manualMemberId) return;
-    setAttendanceMsg("");
-    try {
-      await apiFetch(`/api/events/${selectedEventId}/attendance`, {
-        method: "POST",
-        body: JSON.stringify({
-          member_id: manualMemberId,
-          status: manualStatus,
-        }),
-      });
-      setAttendanceMsg("Manual attendance recorded.");
-      await loadEventsAndAttendance(selectedEventId);
-    } catch (err) {
-      setAttendanceMsg(err.message);
-    }
-  }
-
-  async function submitScannedQrPayload(rawPayload) {
-    if (!selectedEventId || !rawPayload.trim()) return;
-    setAttendanceMsg("");
-    try {
-      const res = await apiFetch("/api/attendance/scan-member", {
-        method: "POST",
-        body: JSON.stringify({
-          event_id: selectedEventId,
-          member_qr_payload: rawPayload.trim(),
-          status: scanStatus,
-        }),
-      });
-      setMemberQrPayloadInput("");
-      setAttendanceMsg(`Checked in ${res.member_name} (${res.status}) via QR.`);
-      await loadEventsAndAttendance(selectedEventId);
-    } catch (err) {
-      setAttendanceMsg(err.message);
-    }
-  }
-
-  async function handleScanMemberQr(e) {
-    e.preventDefault();
-    if (!selectedEventId || !memberQrPayloadInput.trim()) return;
-    await submitScannedQrPayload(memberQrPayloadInput.trim());
-  }
-
-  async function handleCreateWelfareReport(e) {
-    e.preventDefault();
-    setWelfareMsg("");
-    try {
-      await apiFetch("/api/welfare", {
-        method: "POST",
-        body: JSON.stringify({
-          branch_id: welfareBranchId,
-          department_id: welfareDeptId || null,
-          member_id: welfareMemberId || null,
-          summary: welfareSummary.trim(),
-          category: welfareCategory,
-          wellbeing_status: wellbeingStatus,
-          details: welfareDetails.trim() || null,
-        }),
-      });
-      setWelfareSummary("");
-      setWelfareDetails("");
-      setWelfareModalOpen(false);
-      setWelfareMsg("Welfare report submitted.");
-      await loadWelfare();
-    } catch (err) {
-      setWelfareMsg(err.message);
-    }
-  }
-
-  async function handleCreateBranch(e) {
-    e.preventDefault();
-    setBranchSettingsMsg("");
-    try {
-      await apiFetch("/api/branches", {
-        method: "POST",
-        body: JSON.stringify({
-          name: newBranchName.trim(),
-          address: newBranchAddress.trim() || null,
-          phone: newBranchPhone.trim() || null,
-          is_main: newBranchIsMain,
-        }),
-      });
-      setNewBranchName("");
-      setNewBranchAddress("");
-      setNewBranchPhone("");
-      setNewBranchIsMain(false);
-      setBranchSettingsMsg("Branch created.");
-      await loadBranchesAndChurch();
-    } catch (err) {
-      setBranchSettingsMsg(err.message);
-    }
-  }
-
   async function handleSaveChurchSettings(e) {
     e.preventDefault();
     setBranchSettingsMsg("");
@@ -1951,7 +1286,6 @@ export default function App() {
         method: "PATCH",
         body: JSON.stringify({
           name: trimmedName,
-          currency: churchCurrencyInput.trim().toUpperCase(),
           timezone: churchTimezoneInput.trim(),
           address: churchAddressInput.trim() || null,
           phone: churchPhoneInput.trim() || null,
@@ -1967,88 +1301,664 @@ export default function App() {
     }
   }
 
+  async function handleCreateBranch(e) {
+    e.preventDefault();
+    setBranchSettingsMsg("");
+    try {
+      await apiFetch("/api/branches", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newBranchName,
+          currency: newBranchCurrency.trim().toUpperCase() || "GHS",
+          address: newBranchAddress || null,
+          phone: newBranchPhone || null,
+          is_main: newBranchIsMain,
+        }),
+      });
+      setNewBranchName("");
+      setNewBranchCurrency("GHS");
+      setNewBranchAddress("");
+      setNewBranchPhone("");
+      setNewBranchIsMain(false);
+      setBranchSettingsMsg("Branch created successfully.");
+      await loadBranchesAndChurch();
+    } catch (err) {
+      setBranchSettingsMsg(err.message);
+    }
+  }
+
+  function startEditingBranch(b) {
+    setEditingBranchId(String(b.id));
+    setEditBranchName(b.name || "");
+    setEditBranchCurrency((b.currency || "GHS").toUpperCase());
+    setEditBranchAddress(b.address || "");
+    setEditBranchPhone(b.phone || "");
+    setEditBranchIsMain(Boolean(b.is_main));
+    setEditBranchStatus(b.status || "active");
+  }
+
+  async function handleUpdateBranch(e) {
+    e.preventDefault();
+    if (!editingBranchId) return;
+    setBranchSettingsMsg("");
+    try {
+      await apiFetch(`/api/branches/${editingBranchId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: editBranchName,
+          currency: editBranchCurrency.trim().toUpperCase() || "GHS",
+          address: editBranchAddress || null,
+          phone: editBranchPhone || null,
+          is_main: editBranchIsMain,
+          status: editBranchStatus,
+        }),
+      });
+      setEditingBranchId(null);
+      setBranchSettingsMsg("Branch updated.");
+      await loadBranchesAndChurch();
+    } catch (err) {
+      setBranchSettingsMsg(err.message);
+    }
+  }
+
+  // --- Member Modal, View Details, QR Pass & Invite Link Handlers ---
+
+  function handleOpenCreateMember() {
+    const defaultBranchId =
+      memberBranchFilter ||
+      (profile?.branch_id ? String(profile.branch_id) : "") ||
+      (branches.find((b) => b.is_main)?.id
+        ? String(branches.find((b) => b.is_main).id)
+        : "") ||
+      (branches[0]?.id ? String(branches[0].id) : "");
+
+    setMemberModalMode("create");
+    setEditingMemberId(null);
+    setMemberForm({
+      ...EMPTY_MEMBER_FORM,
+      branch_id: defaultBranchId,
+    });
+  }
+
+  function handleStartEditMember(member) {
+    setViewedMember(null);
+    setMemberModalMode("edit");
+    setEditingMemberId(String(member.id));
+    setMemberForm({
+      branch_id: member.branch_id ? String(member.branch_id) : "",
+      user_id: member.user_id ? String(member.user_id) : "",
+      first_name: member.first_name || "",
+      last_name: member.last_name || "",
+      phone: member.phone || "",
+      email: member.email || "",
+      gender: member.gender || "",
+      date_of_birth: member.date_of_birth || "",
+      address: member.address || "",
+      membership_status: member.membership_status || "active",
+      inactive_reason:
+        member.inactive_reason || inactiveReasons[String(member.id)] || "",
+    });
+  }
+
+  function closeMemberModal() {
+    setMemberModalMode(null);
+    setEditingMemberId(null);
+    setMemberForm(EMPTY_MEMBER_FORM);
+  }
+
+  async function handleSaveMember(e) {
+    e.preventDefault();
+    setMemberMsg("");
+    try {
+      const payload = {
+        branch_id: memberForm.branch_id || null,
+        user_id: memberForm.user_id || null,
+        first_name: memberForm.first_name.trim(),
+        last_name: memberForm.last_name.trim(),
+        phone: memberForm.phone.trim(),
+        email: memberForm.email.trim() || null,
+        gender: memberForm.gender || null,
+        date_of_birth: memberForm.date_of_birth || null,
+        address: memberForm.address.trim() || null,
+        membership_status: memberForm.membership_status,
+        inactive_reason:
+          memberForm.membership_status === "inactive"
+            ? memberForm.inactive_reason.trim() || null
+            : null,
+      };
+
+      if (memberModalMode === "edit" && editingMemberId) {
+        await apiFetch(`/api/members/${editingMemberId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        if (payload.membership_status === "inactive" && payload.inactive_reason) {
+          setInactiveReasons((prev) => ({
+            ...prev,
+            [String(editingMemberId)]: payload.inactive_reason,
+          }));
+        }
+        setMemberMsg("Member information updated.");
+      } else {
+        const created = await apiFetch("/api/members", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (created?.invite_url) {
+          setMemberInviteLinks((prev) => ({
+            ...prev,
+            [String(created.id)]: created.invite_url,
+          }));
+          setLatestCreatedInvite({
+            memberName: `${created.first_name} ${created.last_name}`,
+            inviteUrl: created.invite_url,
+          });
+        }
+        setMemberMsg("Member created successfully.");
+      }
+      closeMemberModal();
+      await loadMembers();
+      await loadSelfMemberContext();
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
+  async function handleViewMemberDetails(member) {
+    setViewedMember(member);
+    setViewedMemberDepts([]);
+    try {
+      const detail = await apiFetch(`/api/members/${member.id}`);
+      if (detail?.member) {
+        setViewedMember(detail.member);
+        setViewedMemberDepts(
+          Array.isArray(detail.departments) ? detail.departments : []
+        );
+      }
+    } catch {
+      // Keep basic member row data if detail call fails
+    }
+  }
+
+  async function handleGenerateInviteLink(member) {
+    setMemberMsg("");
+    try {
+      const res = await apiFetch(`/api/members/${member.id}/invite-link`, {
+        method: "POST",
+      });
+      if (res?.invite_url) {
+        setMemberInviteLinks((prev) => ({
+          ...prev,
+          [String(member.id)]: res.invite_url,
+        }));
+        setLatestCreatedInvite({
+          memberName: `${member.first_name} ${member.last_name}`,
+          inviteUrl: res.invite_url,
+        });
+        if (viewedMember && String(viewedMember.id) === String(member.id)) {
+          setViewedMember((prev) =>
+            prev ? { ...prev, invite_url: res.invite_url } : prev
+          );
+        }
+      }
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
+  async function handleCopyText(text, label = "Link") {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMemberMsg(`${label} copied to clipboard.`);
+    } catch {
+      setMemberMsg(`${label}: ${text}`);
+    }
+  }
+
+  async function handleCopyMemberSignupLink(branchId = "") {
+    if (!profile?.church_id) return;
+    const url = new URL(window.location.origin);
+    url.searchParams.set("join_church", String(profile.church_id));
+    if (branchId) {
+      url.searchParams.set("join_branch", String(branchId));
+    }
+    await handleCopyText(url.toString(), "Member self-signup link");
+  }
+
+  function handleViewMemberContributions(member) {
+    setViewedMember(null);
+    setContribMemberFilter(String(member.id));
+    setActiveTab("contributions");
+  }
+
+  function openMarkInactiveModal(member) {
+    setViewedMember(null);
+    setInactiveTargetMember(member);
+    setInactiveReasonInput(inactiveReasons[String(member.id)] || "");
+    setInactiveError("");
+  }
+
+  async function handleConfirmMarkInactive(e) {
+    e.preventDefault();
+    if (!inactiveTargetMember) return;
+    const reason = inactiveReasonInput.trim();
+    if (!reason) {
+      setInactiveError("Please provide a reason for marking this member inactive.");
+      return;
+    }
+    setInactiveError("");
+    setMemberMsg("");
+    try {
+      await apiFetch(`/api/members/${inactiveTargetMember.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          membership_status: "inactive",
+          inactive_reason: reason,
+        }),
+      });
+      setInactiveReasons((prev) => ({
+        ...prev,
+        [String(inactiveTargetMember.id)]: reason,
+      }));
+      setMemberMsg(
+        `${inactiveTargetMember.first_name} ${inactiveTargetMember.last_name} marked inactive.`
+      );
+      setInactiveTargetMember(null);
+      setInactiveReasonInput("");
+      await loadMembers();
+    } catch (err) {
+      setInactiveError(err.message);
+    }
+  }
+
+  function handlePrintMemberPass(member) {
+    if (!member) return;
+    const payload =
+      member.qr_payload ||
+      (member.qr_token ? `VY-MEM:${member.id}:${member.qr_token}` : String(member.id));
+    const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+      payload
+    )}`;
+    const branchLabel = branchNameById[String(member.branch_id)] || "Main Branch";
+
+    const popup = window.open("", "_blank", "width=460,height=640");
+    if (!popup) return;
+    popup.document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Member Pass - ${escapeHtml(member.first_name)} ${escapeHtml(member.last_name)}</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; padding: 28px; color: #064e3b; text-align: center; }
+      .card { max-width: 340px; margin: 0 auto; border: 2px solid #059669; border-radius: 16px; padding: 24px; }
+      .brand { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #059669; }
+      .church { font-size: 16px; font-weight: 700; margin-top: 4px; color: #022c22; }
+      .name { font-size: 20px; font-weight: 700; margin: 14px 0 4px; color: #022c22; }
+      .meta { font-size: 13px; color: #065f46; margin-bottom: 16px; }
+      img { width: 210px; height: 210px; border: 1px solid #d1fae5; border-radius: 10px; padding: 8px; }
+      .code { font-family: monospace; font-size: 11px; color: #064e3b; margin-top: 12px; word-break: break-all; }
+      .btn { margin-top: 18px; padding: 8px 18px; background: #059669; color: #fff; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; }
+      @media print { .btn { display: none; } }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="brand">VineYard Member Pass</div>
+      <div class="church">${escapeHtml(headerOrganizationLabel || "VineYard Church")}</div>
+      <div class="name">${escapeHtml(member.first_name)} ${escapeHtml(member.last_name)}</div>
+      <div class="meta">${escapeHtml(branchLabel)} • ${escapeHtml(member.phone || "")}</div>
+      <img src="${qrImgUrl}" alt="Member QR Pass" />
+      <div class="code">${escapeHtml(payload)}</div>
+      <button class="btn" onclick="window.print()">Print Pass</button>
+    </div>
+  </body>
+</html>`);
+    popup.document.close();
+  }
+
+  async function handleSaveMyProfile(e) {
+    e.preventDefault();
+    setMyProfileMsg("");
+    try {
+      await apiFetch("/api/me/member", {
+        method: "PATCH",
+        body: JSON.stringify({
+          phone: myEditPhone.trim(),
+          email: myEditEmail.trim() || null,
+          address: myEditAddress.trim() || null,
+        }),
+      });
+      setMyProfileMsg("Your profile details were updated.");
+      await loadSelfMemberContext();
+    } catch (err) {
+      setMyProfileMsg(err.message);
+    }
+  }
+
+  // --- Department & Workspace Handlers ---
+
+  async function handleCreateDepartment(e) {
+    e.preventDefault();
+    setDeptMsg("");
+    try {
+      await apiFetch("/api/departments", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: newDeptBranchId,
+          name: newDeptName,
+          description: newDeptDesc || null,
+        }),
+      });
+      setNewDeptName("");
+      setNewDeptDesc("");
+      setDeptModalMode(null);
+      setDeptMsg("Department created.");
+      await loadDepartments();
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleAssignDeptRole(e) {
+    e.preventDefault();
+    setDeptMsg("");
+    try {
+      await apiFetch(`/api/members/${assignMemberId}/departments`, {
+        method: "POST",
+        body: JSON.stringify({
+          department_id: assignDeptId,
+          role: assignDeptRole,
+          is_primary: assignPrimary,
+        }),
+      });
+      setDeptModalMode(null);
+      setDeptMsg("Department role assigned.");
+      if (workspaceDeptId) {
+        await loadDepartmentWorkspace(workspaceDeptId);
+      }
+      await loadSelfMemberContext();
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleCreateDepartmentProject(e) {
+    e.preventDefault();
+    setDeptMsg("");
+    try {
+      await apiFetch("/api/department-causes", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: projectBranchId,
+          department_id: projectDeptId,
+          title: projectTitle.trim(),
+          target_amount: projectTarget ? Number(projectTarget) : 0,
+          description: projectDesc.trim() || null,
+        }),
+      });
+      setProjectTitle("");
+      setProjectTarget("");
+      setProjectDesc("");
+      setDeptModalMode(null);
+      setDeptMsg("Department project created.");
+      await loadDepartments();
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleEnterDepartmentWorkspace(dept) {
+    setDeptMsg("");
+    setWorkspaceDeptId(String(dept.id));
+    await loadDepartmentWorkspace(String(dept.id));
+  }
+
+  function handleExitDepartmentWorkspace() {
+    setWorkspaceDeptId("");
+    setDeptWorkspace(null);
+  }
+
+  // --- Events, Attendance & Truancy Handlers ---
+
+  function openCreateEventModal(lockedDeptId = "", lockedBranchId = "") {
+    setEventLockedDeptId(lockedDeptId ? String(lockedDeptId) : "");
+    setEventDeptId(lockedDeptId ? String(lockedDeptId) : "");
+    if (lockedBranchId) {
+      setEventBranchId(String(lockedBranchId));
+    }
+    setEventModalOpen(true);
+  }
+
+  async function handleCreateEvent(e) {
+    e.preventDefault();
+    setAttendanceMsg("");
+    const effectiveDept = eventLockedDeptId || eventDeptId || null;
+    try {
+      const created = await apiFetch("/api/events", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: eventBranchId,
+          department_id: effectiveDept,
+          title: eventTitle,
+          event_type: eventType,
+          event_date: eventDate,
+          start_time: eventStartTime || null,
+        }),
+      });
+      setEventTitle("");
+      setEventLockedDeptId("");
+      setEventModalOpen(false);
+      setAttendanceMsg("Event created.");
+      await loadEventsAndAttendance(created?.id);
+      if (workspaceDeptId) {
+        await loadDepartmentWorkspace(workspaceDeptId);
+      }
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
+  }
+
+  async function handleCopyUsherCheckInLink(eventObj) {
+    if (!eventObj?.qr_token) return;
+    const url = new URL(window.location.origin);
+    url.searchParams.set("checkin_event", String(eventObj.id));
+    url.searchParams.set("checkin_token", String(eventObj.qr_token));
+    const linkStr = url.toString();
+    try {
+      await navigator.clipboard.writeText(linkStr);
+      setAttendanceMsg(
+        `Usher check-in link copied for "${eventObj.title}". Share with ushers so they can scan member passes without logging in.`
+      );
+    } catch {
+      setAttendanceMsg(`Usher Check-In Link: ${linkStr}`);
+    }
+  }
+
+  const submitScannedQrPayload = useCallback(
+    async (rawQr) => {
+      if (!selectedEventId) return;
+      const trimmed = (rawQr || "").trim();
+      if (!trimmed) return;
+      setAttendanceMsg("");
+      try {
+        const res = await apiFetch(`/api/events/${selectedEventId}/scan-member`, {
+          method: "POST",
+          body: JSON.stringify({
+            qr_payload: trimmed,
+            status: scanStatus,
+          }),
+        });
+        setMemberQrPayloadInput("");
+        setAttendanceMsg(
+          `Checked in ${res.member_name} (${res.status}) via QR scan.`
+        );
+        await loadEventsAndAttendance(selectedEventId);
+      } catch (err) {
+        setAttendanceMsg(err.message);
+      }
+    },
+    [selectedEventId, scanStatus, apiFetch, loadEventsAndAttendance]
+  );
+
+  async function handleScanMemberQr(e) {
+    e.preventDefault();
+    await submitScannedQrPayload(memberQrPayloadInput);
+  }
+
+  async function handleRecordManualAttendance(e) {
+    e.preventDefault();
+    if (!selectedEventId) return;
+    setAttendanceMsg("");
+    try {
+      await apiFetch(`/api/events/${selectedEventId}/attendance`, {
+        method: "POST",
+        body: JSON.stringify({
+          member_id: manualMemberId,
+          status: manualStatus,
+          check_in_method: "manual",
+        }),
+      });
+      setAttendanceMsg("Attendance recorded.");
+      await loadEventsAndAttendance(selectedEventId);
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
+  }
+
+  async function handleFollowUpTruantMember(truant) {
+    setAttendanceMsg("");
+    try {
+      const res = await apiFetch(
+        `/api/attendance/truancy/${truant.member_id}/follow-up`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            notes: `Missed ${truant.missed_streak} consecutive events. Assigned for pastoral/welfare care follow-up.`,
+          }),
+        }
+      );
+      setAttendanceMsg(
+        res?.message || `Welfare follow-up created for ${truant.full_name}.`
+      );
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
+  }
+
+  // --- Welfare Handlers ---
+
+  async function handleCreateWelfareReport(e) {
+    e.preventDefault();
+    setWelfareMsg("");
+    try {
+      await apiFetch("/api/welfare-reports", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: welfareBranchId,
+          member_id: welfareMemberId || null,
+          summary: welfareSummary,
+          details: welfareDetails || null,
+          wellbeing_status: wellbeingStatus,
+        }),
+      });
+      setWelfareSummary("");
+      setWelfareDetails("");
+      setWelfareModalOpen(false);
+      setWelfareMsg("Welfare report submitted.");
+      await loadWelfare();
+    } catch (err) {
+      setWelfareMsg(err.message);
+    }
+  }
+
+  // --- Contributions, Categories & Printable Receipt Handlers ---
+
+  const filteredDropdownMembers = useMemo(() => {
+    const q = memberDropdownSearch.trim().toLowerCase();
+    if (!q) return members;
+    return members.filter((m) => {
+      const fullName = `${m.first_name || ""} ${m.last_name || ""}`.toLowerCase();
+      return (
+        fullName.includes(q) ||
+        (m.phone || "").toLowerCase().includes(q) ||
+        (m.email || "").toLowerCase().includes(q)
+      );
+    });
+  }, [members, memberDropdownSearch]);
+
+  const selectedContribMember = useMemo(
+    () => members.find((m) => String(m.id) === String(contribMemberId)) || null,
+    [members, contribMemberId]
+  );
+
+  useEffect(() => {
+    if (!memberDropdownOpen) return undefined;
+    function handleOutsideClick(e) {
+      if (memberDropdownRef.current && !memberDropdownRef.current.contains(e.target)) {
+        setMemberDropdownOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [memberDropdownOpen]);
+
+  function handleOpenRecordContributionModal() {
+    setMemberDropdownSearch("");
+    setMemberDropdownOpen(false);
+    setContribModalMode("record");
+  }
+
   async function handleCreateCategory(e) {
     e.preventDefault();
     setContribMsg("");
-    const bodyPayload = JSON.stringify({
-      name: newCategoryName.trim(),
-      description: newCategoryDesc.trim() || null,
-      is_active: true,
-    });
     try {
-      let created = null;
-      try {
-        created = await apiFetch("/api/contribution-categories", {
-          method: "POST",
-          body: bodyPayload,
-        });
-      } catch (primaryErr) {
-        if (
-          String(primaryErr.message).includes("404") ||
-          String(primaryErr.message).toLowerCase().includes("not found")
-        ) {
-          created = await apiFetch("/api/categories", {
-            method: "POST",
-            body: bodyPayload,
-          });
-        } else {
-          throw primaryErr;
-        }
-      }
+      await apiFetch("/api/contribution-categories", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newCategoryName.trim(),
+          description: newCategoryDesc.trim() || null,
+          is_active: true,
+        }),
+      });
       setNewCategoryName("");
       setNewCategoryDesc("");
       setContribModalMode(null);
-      setContribMsg(`Added category "${created?.name || "New Category"}".`);
+      setContribMsg("Contribution category added.");
       await loadContributionsData();
-      if (created?.id) setContribCategoryId(String(created.id));
     } catch (err) {
       setContribMsg(err.message);
     }
   }
 
-  function handleOpenRecordContributionModal() {
-    setContribMsg("");
-    setContribMemberId("");
-    setMemberDropdownOpen(false);
-    setMemberDropdownSearch("");
-    setContributorName("");
-    setContribModalMode("record");
-  }
-
   async function handleCreateContribution(e) {
     e.preventDefault();
     setContribMsg("");
-    const contributorType = contribMemberId ? "member" : "anonymous";
-    const resolvedContributorName = contribMemberId
-      ? contributorName.trim() ||
-        (selectedContribMember
-          ? `${selectedContribMember.first_name} ${selectedContribMember.last_name}`.trim()
-          : null)
-      : contributorName.trim() || "Whole Church";
-
     try {
+      const resolvedContributorType = contribMemberId ? "member" : "external";
+      const resolvedContributorName = contribMemberId
+        ? contributorName.trim() || null
+        : contributorName.trim() || "Whole Church";
+
       await apiFetch("/api/contributions", {
         method: "POST",
         body: JSON.stringify({
           branch_id: contribBranchId,
           category_id: contribCategoryId,
-          contributor_type: contributorType,
+          contributor_type: resolvedContributorType,
           member_id: contribMemberId || null,
           contributor_name: resolvedContributorName,
           amount: Number(contribAmount),
           payment_method: paymentMethod,
           transaction_date: transactionDate,
-          reference_number: referenceNumber.trim() || null,
-          notes: contribNotes.trim() || null,
+          reference_number: referenceNumber || null,
+          notes: contribNotes || null,
         }),
       });
       setContribAmount("");
-      setContribMemberId("");
-      setMemberDropdownOpen(false);
-      setMemberDropdownSearch("");
       setContributorName("");
       setReferenceNumber("");
       setContribNotes("");
+      setMemberDropdownOpen(false);
       setContribModalMode(null);
       setContribMsg("Contribution recorded.");
       await loadContributionsData();
@@ -2057,14 +1967,16 @@ export default function App() {
     }
   }
 
-  async function handleVoidContribution(item) {
-    const reason = window.prompt("Enter reason for voiding this contribution:");
+  async function handleVoidContribution(contrib) {
+    const reason = window.prompt(
+      "Enter a reason for voiding this contribution (required):"
+    );
     if (!reason || !reason.trim()) return;
     setContribMsg("");
     try {
-      await apiFetch(`/api/contributions/${item.id}/void`, {
+      await apiFetch(`/api/contributions/${contrib.id}/void`, {
         method: "POST",
-        body: JSON.stringify({ reason: reason.trim() }),
+        body: JSON.stringify({ void_reason: reason.trim() }),
       });
       setContribMsg("Contribution voided.");
       await loadContributionsData();
@@ -2073,62 +1985,276 @@ export default function App() {
     }
   }
 
-  async function handleOpenPrintableReceipt(contrib, knownReceipt = null) {
+  async function handleOpenPrintableReceipt(contrib, existingReceipt = null) {
     setContribMsg("");
     try {
-      let detail = null;
-      try {
-        detail = await apiFetch(`/api/contributions/${contrib.id}/receipt`);
-      } catch {
-        const allReceipts = await apiFetch("/api/receipts").catch(() => []);
-        detail =
-          (Array.isArray(allReceipts)
-            ? allReceipts.find((r) => String(r.contribution_id) === String(contrib.id))
-            : null) || knownReceipt;
+      let receipt = existingReceipt || contrib?.receipt || null;
+      if (!receipt && contrib?.id) {
+        receipt = await apiFetch(`/api/contributions/${contrib.id}/receipt`);
       }
-
-      if (!detail) {
-        setContribMsg("No receipt record found for this contribution yet.");
+      if (!receipt) {
+        setContribMsg("No receipt record found for this contribution.");
         return;
       }
 
-      setReceiptModalData({
-        receiptNumber: detail.receipt_number || knownReceipt?.receipt_number || "Receipt",
-        issuedDate: detail.issued_date || contrib.transaction_date,
-        transactionDate: contrib.transaction_date,
-        categoryName:
-          contrib.category_name || categoryNameById[String(contrib.category_id)] || "Contribution",
-        contributorName:
-          contrib.contributor_name ||
-          contrib.member_name ||
-          (myProfile ? `${myProfile.first_name} ${myProfile.last_name}`.trim() : "Member"),
-        paymentMethod: contrib.payment_method,
-        amount: contrib.amount,
-        status: contrib.status,
-        referenceNumber: contrib.reference_number || "",
-        notes: contrib.notes || "",
-      });
+      const churchTitle = headerOrganizationLabel || "VineYard Church";
+      const branchLabel = branchNameById[String(contrib?.branch_id)] || "Main Branch";
+      const categoryLabel =
+        contrib?.category_name ||
+        categoryNameById[String(contrib?.category_id)] ||
+        "Contribution";
+      const contributorLabel =
+        contrib?.contributor_name ||
+        contrib?.member_name ||
+        (myMemberProfile
+          ? `${myMemberProfile.first_name} ${myMemberProfile.last_name}`
+          : "Contributor");
+      const currency = contrib?.currency || getBranchCurrency(contrib?.branch_id);
+      const amount = contrib?.amount ?? "";
+      const dateStr = contrib?.transaction_date || receipt.issued_date || "";
+      const methodStr = contrib?.payment_method || "—";
+      const refStr = contrib?.reference_number || "—";
+      const isVoided = contrib?.status === "voided";
+
+      const popup = window.open("", "_blank", "width=540,height=720");
+      if (!popup) {
+        setContribMsg("Popup blocked. Allow popups to view and print receipts.");
+        return;
+      }
+      popup.document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Receipt ${escapeHtml(receipt.receipt_number)}</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; padding: 32px; color: #064e3b; background: #f8fafc; }
+      .sheet { max-width: 440px; margin: 0 auto; background: #fff; border: 1px solid #a7f3d0; border-radius: 14px; padding: 28px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
+      .header { text-align: center; border-bottom: 1px dashed #6ee7b7; padding-bottom: 16px; margin-bottom: 18px; }
+      .brand { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #059669; }
+      .church { font-size: 18px; font-weight: 700; color: #022c22; margin-top: 4px; }
+      .branch { font-size: 12px; color: #065f46; margin-top: 2px; }
+      .void-banner { background: #fee2e2; color: #b91c1c; font-weight: 700; text-align: center; padding: 6px; border-radius: 6px; margin-bottom: 14px; font-size: 12px; }
+      .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #ecfdf5; font-size: 13px; }
+      .label { color: #065f46; }
+      .val { font-weight: 600; color: #022c22; text-align: right; }
+      .total { display: flex; justify-content: space-between; padding: 14px 0 4px; font-size: 16px; font-weight: 700; color: #022c22; }
+      .footer { text-align: center; margin-top: 22px; font-size: 11px; color: #047857; }
+      .actions { text-align: center; margin-top: 20px; }
+      .btn { padding: 9px 20px; background: #059669; color: #fff; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px; }
+      @media print { body { background: #fff; padding: 0; } .sheet { box-shadow: none; border: 1px solid #ccc; } .actions { display: none; } }
+    </style>
+  </head>
+  <body>
+    <div class="sheet">
+      <div class="header">
+        <div class="brand">Official Contribution Receipt</div>
+        <div class="church">${escapeHtml(churchTitle)}</div>
+        <div class="branch">${escapeHtml(branchLabel)}</div>
+      </div>
+      ${isVoided ? '<div class="void-banner">VOIDED RECEIPT</div>' : ""}
+      <div class="row"><span class="label">Receipt Number</span><span class="val">${escapeHtml(receipt.receipt_number)}</span></div>
+      <div class="row"><span class="label">Transaction Date</span><span class="val">${escapeHtml(dateStr)}</span></div>
+      <div class="row"><span class="label">Contributor</span><span class="val">${escapeHtml(contributorLabel)}</span></div>
+      <div class="row"><span class="label">Category</span><span class="val">${escapeHtml(categoryLabel)}</span></div>
+      <div class="row"><span class="label">Payment Method</span><span class="val">${escapeHtml(methodStr)}</span></div>
+      <div class="row"><span class="label">Reference</span><span class="val">${escapeHtml(refStr)}</span></div>
+      <div class="total"><span>Amount Paid</span><span>${escapeHtml(currency)} ${escapeHtml(amount)}</span></div>
+      <div class="footer">Generated by VineYard Church Management</div>
+      <div class="actions"><button class="btn" onclick="window.print()">Print / Save as PDF</button></div>
+    </div>
+  </body>
+</html>`);
+      popup.document.close();
     } catch (err) {
       setContribMsg(err.message);
     }
   }
 
-  async function handleDownloadCsv(path, filename) {
+  async function handleDownloadCsv(endpoint, filename) {
     setReportMsg("");
     try {
-      const res = await fetch(`${API_BASE}${path}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      const current = getStoredTokens();
+      const res = await fetch(`${API_BASE}${endpoint}`, {
+        headers: current.accessToken
+          ? { Authorization: `Bearer ${current.accessToken}` }
+          : {},
       });
       if (!res.ok) throw new Error(`Export failed (${res.status})`);
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
+      const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
       a.download = filename;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) {
       setReportMsg(err.message);
+    }
+  }
+
+  // --- Announcements & Newsletter Handlers ---
+
+  async function handleFlierFileChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFeedMsg("");
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const uploaded = await apiFetch("/api/announcements/upload-flier", {
+        method: "POST",
+        body: formData,
+      });
+      if (uploaded?.url) {
+        setFlierUrl(`${API_BASE}${uploaded.url}`);
+      }
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  function openNewPostModal() {
+    setEditingPostId(null);
+    setPostCategory("announcement");
+    setPostBranchId("");
+    setPostTitle("");
+    setScriptureRef("");
+    setScriptureText("");
+    setFlierUrl("");
+    setPostBody("");
+    setPostModalOpen(true);
+  }
+
+  function startEditingPost(post) {
+    setEditingPostId(post.id);
+    setPostCategory(post.category || "announcement");
+    setPostBranchId(post.branch_id ? String(post.branch_id) : "");
+    setPostTitle(post.title || "");
+    setScriptureRef(post.scripture_reference || "");
+    setScriptureText(post.scripture_text || "");
+    setFlierUrl(post.flier_url || "");
+    setPostBody(post.body || "");
+    setPostModalOpen(true);
+  }
+
+  function closePostModal() {
+    setEditingPostId(null);
+    setPostCategory("announcement");
+    setPostBranchId("");
+    setPostTitle("");
+    setScriptureRef("");
+    setScriptureText("");
+    setFlierUrl("");
+    setPostBody("");
+    setPostModalOpen(false);
+  }
+
+  async function handleSaveAnnouncement(e) {
+    e.preventDefault();
+    setFeedMsg("");
+    try {
+      const payload = {
+        branch_id: postBranchId || null,
+        category: postCategory,
+        title: postTitle,
+        scripture_reference: scriptureRef || null,
+        scripture_text: scriptureText || null,
+        flier_url: flierUrl || null,
+        body: postBody,
+      };
+      if (editingPostId) {
+        await apiFetch(`/api/announcements/${editingPostId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        setFeedMsg("Post updated.");
+      } else {
+        await apiFetch("/api/announcements", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        setFeedMsg("Post published.");
+      }
+      closePostModal();
+      await loadAnnouncements();
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  async function handleDeleteAnnouncement(post) {
+    if (!window.confirm(`Delete "${post.title}"?`)) return;
+    setFeedMsg("");
+    try {
+      await apiFetch(`/api/announcements/${post.id}`, {
+        method: "DELETE",
+      });
+      setFeedMsg("Post deleted.");
+      await loadAnnouncements();
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  async function handleToggleLike(postId) {
+    try {
+      await apiFetch(`/api/announcements/${postId}/like`, { method: "POST" });
+      await loadAnnouncements();
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  async function handleAddComment(e, postId) {
+    e.preventDefault();
+    const content = (commentDrafts[postId] || "").trim();
+    if (!content) return;
+    try {
+      await apiFetch(`/api/announcements/${postId}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      });
+      setCommentDrafts((prev) => ({ ...prev, [postId]: "" }));
+      await loadAnnouncements();
+    } catch (err) {
+      setFeedMsg(err.message);
+    }
+  }
+
+  // --- Roles & Permissions Handlers ---
+
+  function onSelectUserToAssign(userId) {
+    setSelectedUserId(userId);
+    const foundUser = users.find((u) => String(u.id) === String(userId));
+    if (foundUser && foundUser.role_id) {
+      setSelectedUserRoleId(String(foundUser.role_id));
+    }
+  }
+
+  async function handleAssignUserRole(e) {
+    e.preventDefault();
+    if (!selectedUserId || !selectedUserRoleId) return;
+    setRoleStatusMsg("");
+    try {
+      await apiFetch(`/api/users/${selectedUserId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ role_id: selectedUserRoleId }),
+      });
+      setRoleStatusMsg("User role updated successfully.");
+      await loadUsers();
+    } catch (err) {
+      setRoleStatusMsg(err.message);
+    }
+  }
+
+  function onSelectRoleToEdit(roleId) {
+    setSelectedRoleId(roleId);
+    const found = roles.find((r) => String(r.id) === String(roleId));
+    if (found) {
+      setEditRoleDesc(found.description || "");
+      setEditRolePerms(Array.isArray(found.permissions) ? found.permissions : []);
     }
   }
 
@@ -2140,30 +2266,21 @@ export default function App() {
     e.preventDefault();
     setRoleStatusMsg("");
     try {
-      const created = await apiFetch("/api/roles", {
+      await apiFetch("/api/roles", {
         method: "POST",
         body: JSON.stringify({
           name: newRoleName,
-          description: newRoleDesc,
+          description: newRoleDesc || null,
           permissions: newRolePerms,
         }),
       });
       setNewRoleName("");
       setNewRoleDesc("");
-      setRoleStatusMsg(`Created custom role "${created.name}".`);
-      await loadSessionAndData();
-      setSelectedRoleId(String(created.id));
+      setNewRolePerms([]);
+      setRoleStatusMsg("Custom role created.");
+      await loadRoles();
     } catch (err) {
       setRoleStatusMsg(err.message);
-    }
-  }
-
-  function onSelectRoleToEdit(idStr) {
-    setSelectedRoleId(idStr);
-    const r = roles.find((item) => String(item.id) === idStr);
-    if (r) {
-      setEditRolePerms(Array.isArray(r.permissions) ? r.permissions : []);
-      setEditRoleDesc(r.description || "");
     }
   }
 
@@ -2180,701 +2297,497 @@ export default function App() {
         }),
       });
       setRoleStatusMsg("Role permissions updated.");
-      await loadSessionAndData();
+      await loadRoles();
     } catch (err) {
       setRoleStatusMsg(err.message);
     }
   }
 
-  function handleFlierFileChange(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setFlierUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function openNewPostModal() {
-    setEditingPostId(null);
-    setPostBranchId("");
-    setPostCategory("announcement");
-    setPostTitle("");
-    setScriptureRef("");
-    setScriptureText("");
-    setFlierUrl("");
-    setPostBody("");
-    setPostModalOpen(true);
-  }
-
-  function startEditingPost(post) {
-    setEditingPostId(post.id);
-    setPostBranchId(post.branch_id || "");
-    setPostCategory(post.category || "announcement");
-    setPostTitle(post.title || "");
-    setScriptureRef(post.scripture_reference || "");
-    setScriptureText(post.scripture_text || "");
-    setFlierUrl(post.flier_url || "");
-    setPostBody(post.body || "");
-    setPostModalOpen(true);
-  }
-
-  function closePostModal() {
-    setPostModalOpen(false);
-    setEditingPostId(null);
-  }
-
-  async function handleSaveAnnouncement(e) {
-    e.preventDefault();
-    setFeedMsg("");
-    const payload = {
-      branch_id: postBranchId || null,
-      category: postCategory,
-      title: postTitle,
-      scripture_reference: scriptureRef || null,
-      scripture_text: scriptureText || null,
-      flier_url: flierUrl || null,
-      body: postBody,
-    };
-    try {
-      if (editingPostId) {
-        await apiFetch(`/api/announcements/${editingPostId}`, {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        });
-        setFeedMsg("Announcement updated.");
-      } else {
-        await apiFetch("/api/announcements", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        setFeedMsg("Announcement published.");
-      }
-      closePostModal();
-      await loadSessionAndData();
-    } catch (err) {
-      setFeedMsg(err.message);
-    }
-  }
-
-  async function handleDeleteAnnouncement(post) {
-    if (!canEditAnnouncements) return;
-    const confirmed = window.confirm(`Delete "${post.title}"? This action cannot be undone.`);
-    if (!confirmed) return;
-    setFeedMsg("");
-    try {
-      await apiFetch(`/api/announcements/${post.id}`, { method: "DELETE" });
-      if (editingPostId === post.id) closePostModal();
-      setAnnouncements((prev) => prev.filter((p) => p.id !== post.id));
-      setFeedMsg("Announcement deleted.");
-    } catch (err) {
-      setFeedMsg(err.message);
-    }
-  }
-
-  async function handleToggleLike(postId) {
-    try {
-      const updated = await apiFetch(`/api/announcements/${postId}/like`, { method: "POST" });
-      setAnnouncements((prev) => prev.map((p) => (p.id === postId ? updated : p)));
-    } catch (err) {
-      setFeedMsg(err.message);
-    }
-  }
-
-  async function handleAddComment(e, postId) {
-    e.preventDefault();
-    const text = (commentDrafts[postId] || "").trim();
-    if (!text) return;
-    try {
-      const updated = await apiFetch(`/api/announcements/${postId}/comments`, {
-        method: "POST",
-        body: JSON.stringify({ content: text }),
-      });
-      setAnnouncements((prev) => prev.map((p) => (p.id === postId ? updated : p)));
-      setCommentDrafts((prev) => ({ ...prev, [postId]: "" }));
-    } catch (err) {
-      setFeedMsg(err.message);
-    }
-  }
+  // --- Navigation Items ---
 
   const navItems = useMemo(() => {
-    const items = [
-      { key: "overview", label: "Dashboard Overview", allowed: hasPermission("dashboard.view") },
-      { key: "my_profile", label: "My Profile & QR Pass", allowed: true },
-      { key: "members", label: "Members & Directory", allowed: hasPermission("members.view") },
-      { key: "announcements", label: "Newsletter & Announcements", allowed: true },
-      { key: "departments", label: "Departments & Projects", allowed: canViewDepartments },
-      { key: "events", label: "Events & Attendance", allowed: true },
-      { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
-      {
-        key: "my_contributions",
-        label: "My Contributions",
-        allowed: !canViewAllContributions || roleName === "member",
-      },
-      {
-        key: "contributions",
-        label: "Contributions",
-        allowed: canViewAllContributions,
-      },
-      {
-        key: "reports",
-        label: "Reports & Audits",
-        allowed: hasPermission("reports.view") || hasPermission("audit.view"),
-      },
-      { key: "branches", label: "Branches & Settings", allowed: canManageBranchesAndChurch },
-      { key: "roles", label: "Roles & Permissions", allowed: canManageRoles },
-    ];
-    return items.filter((item) => item.allowed);
-  }, [
-    permissions,
-    canViewDepartments,
-    canViewAllContributions,
-    roleName,
-    canManageRoles,
-    canManageBranchesAndChurch,
-  ]);
-
-  // Member Self-Signup View via Membership Link (?join_church=...)
-  if (memberJoinParams && !token) {
+    const items = [];
+    if (!isMemberOnly) {
+      items.push({ id: "dashboard", label: "Dashboard" });
+    }
+    if (hasPermission("members.view")) {
+      items.push({ id: "members", label: "Members & Directory" });
+    }
+    items.push({ id: "my_profile", label: "My Profile & QR Pass" });
+    if (isMemberOnly || myMemberProfile) {
+      items.push({ id: "my_contributions", label: "My Contributions" });
+    }
+    if (hasPermission("departments.view") || isAnyDeptLeader) {
+      items.push({ id: "departments", label: "Departments" });
+    }
+    if (hasPermission("events.view") || isAnyDeptLeader) {
+      items.push({ id: "events", label: "Events & Attendance" });
+    }
+    if (hasPermission("welfare.view")) {
+      items.push({ id: "welfare", label: "Welfare" });
+    }
+    if (hasPermission("contributions.view")) {
+      items.push({ id: "contributions", label: "Contributions" });
+    }
+    if (hasPermission("reports.view") || hasPermission("audit.view")) {
+      items.push({ id: "reports", label: "Reports & Audits" });
+    }
+    items.push({ id: "announcements", label: "Newsletter & Feed" });
+    if (isGlobalAdmin || hasPermission("branches.manage") || hasPermission("church.manage")) {
+      items.push({ id: "branches", label: "Branches & Settings" });
+    }
+    if (isGlobalAdmin || hasPermission("roles.manage")) {
+      items.push({ id: "roles", label: "Roles & Permissions" });
+    }
+    return items;
+  }, [isMemberOnly, myMemberProfile, hasPermission, isGlobalAdmin, isAnyDeptLeader]);
+if (loadingAuth) {
     return (
-      <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
-        <div
-          className="absolute inset-0 bg-cover bg-center"
-          style={{ backgroundImage: `url(${VINEYARD_BG_URL})` }}
-        />
-        <div className="absolute inset-0 bg-emerald-950/50" />
-
-        <div className="relative z-10 w-full max-w-lg bg-white/95 backdrop-blur-sm rounded-2xl border border-emerald-100 shadow-xl p-6 space-y-5">
-          <div className="flex items-start justify-between border-b border-emerald-100 pb-3 gap-2">
-            <div>
-              <span className="text-xs font-semibold uppercase text-emerald-700">
-                The Vineyard • Member Registration
-              </span>
-              <h1 className="text-xl font-bold text-emerald-950 mt-0.5">
-                Join the Congregation
-              </h1>
-              <p className="text-xs text-emerald-800 mt-0.5">
-                Fill in your details below to receive your login link and set your password.
-              </p>
-            </div>
-            <a
-              href={`${window.location.origin}${window.location.pathname}`}
-              className="text-xs text-emerald-700 underline shrink-0"
-            >
-              Sign In
-            </a>
-          </div>
-
-          {memberSignupError && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-              {memberSignupError}
-            </div>
-          )}
-
-          {memberSignupResult ? (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3 text-sm">
-              <div className="font-semibold text-emerald-950">
-                Welcome, {memberSignupResult.full_name}!
-              </div>
-              <p className="text-xs text-emerald-800">{memberSignupResult.message}</p>
-              <div className="p-2.5 rounded-lg bg-white border border-emerald-200 break-all text-xs">
-                <a
-                  href={memberSignupResult.invite_url}
-                  className="font-medium text-emerald-700 underline"
-                >
-                  {memberSignupResult.invite_url}
-                </a>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <a
-                  href={memberSignupResult.invite_url}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                >
-                  Set Password & Open Profile
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setMemberSignupResult(null)}
-                  className="text-xs text-emerald-700 underline"
-                >
-                  Register Another Member
-                </button>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleMemberSelfSignup} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">First Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={memberSignupForm.first_name}
-                    onChange={(e) =>
-                      setMemberSignupForm((p) => ({ ...p, first_name: e.target.value }))
-                    }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Last Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={memberSignupForm.last_name}
-                    onChange={(e) =>
-                      setMemberSignupForm((p) => ({ ...p, last_name: e.target.value }))
-                    }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Phone Number</label>
-                  <input
-                    type="text"
-                    required
-                    value={memberSignupForm.phone}
-                    onChange={(e) =>
-                      setMemberSignupForm((p) => ({ ...p, phone: e.target.value }))
-                    }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Email (Optional)</label>
-                  <input
-                    type="email"
-                    value={memberSignupForm.email}
-                    onChange={(e) =>
-                      setMemberSignupForm((p) => ({ ...p, email: e.target.value }))
-                    }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Gender (Optional)</label>
-                  <select
-                    value={memberSignupForm.gender}
-                    onChange={(e) =>
-                      setMemberSignupForm((p) => ({ ...p, gender: e.target.value }))
-                    }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  >
-                    <option value="">Select gender</option>
-                    <option value="male">Male</option>
-                    <option value="female">Female</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">
-                    Date of Birth (Optional)
-                  </label>
-                  <input
-                    type="date"
-                    value={memberSignupForm.date_of_birth}
-                    onChange={(e) =>
-                      setMemberSignupForm((p) => ({ ...p, date_of_birth: e.target.value }))
-                    }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-emerald-950">
-                  Residential Address (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={memberSignupForm.address}
-                  onChange={(e) =>
-                    setMemberSignupForm((p) => ({ ...p, address: e.target.value }))
-                  }
-                  placeholder="Street, suburb, city"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700"
-              >
-                Complete Member Signup
-              </button>
-            </form>
-          )}
-        </div>
+      <div className="min-h-screen bg-[#f5faf7] flex items-center justify-center text-emerald-900">
+        Loading VineYard...
       </div>
     );
   }
 
-  // Provisioned Usher Gate Check-In View (no admin login required)
-  if (usherParams) {
+  // --- Public / Unauthenticated Views ---
+
+  if (!profile) {
     return (
-      <div className="min-h-screen bg-emerald-50/40 text-emerald-950 p-4 flex items-center justify-center">
-        <div className="w-full max-w-lg bg-white rounded-2xl border border-emerald-100 shadow-sm p-6 space-y-5">
-          <div className="border-b border-emerald-100 pb-3 flex items-start justify-between gap-2">
-            <div>
-              <span className="text-xs font-semibold uppercase text-emerald-700">
-                {usherEventInfo?.church_name || "The Vineyard"} • Usher Check-In
-              </span>
-              <h1 className="text-xl font-bold text-emerald-950 mt-0.5">
-                {usherEventInfo?.title || "Event Gate Check-In"}
-              </h1>
-              {usherEventInfo && (
-                <p className="text-xs text-emerald-800 mt-0.5">
-                  {usherEventInfo.event_date}
-                  {usherEventInfo.department_name ? ` • ${usherEventInfo.department_name}` : ""} •{" "}
-                  <span className="font-semibold">{usherEventInfo.attendance_count ?? 0}</span> checked in
-                </p>
-              )}
-            </div>
-            <a
-              href={`${window.location.origin}${window.location.pathname}`}
-              className="text-xs text-emerald-700 underline shrink-0"
-            >
-              Portal Login
-            </a>
+      <div className="min-h-screen bg-[#f5faf7] flex flex-col justify-center items-center p-4 text-emerald-950">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-emerald-100 p-6 sm:p-8 space-y-5">
+          <div className="text-center space-y-1">
+            <h1 className="text-2xl font-bold text-emerald-950">VineYard</h1>
+            <p className="text-sm text-emerald-700">Church Management & Operations Platform</p>
           </div>
 
-          {usherError && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm">
-              {usherError}
+          {authError && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {authError}
+            </div>
+          )}
+          {authNotice && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+              {authNotice}
             </div>
           )}
 
-          {usherMsg && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-medium">
-              {usherMsg}
-            </div>
-          )}
+          {authMode === "usher_checkin" && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-emerald-950">Usher QR Check-In</h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.history.replaceState({}, document.title, "/");
+                    setAuthMode("login");
+                  }}
+                  className="text-xs text-emerald-700 underline"
+                >
+                  Staff Login
+                </button>
+              </div>
+              <p className="text-xs text-emerald-800/80">
+                Scan congregant member QR passes with your camera or barcode scanner to record attendance.
+              </p>
 
-          {!usherError && (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <label className="text-xs font-medium text-emerald-800">Status:</label>
-                  <select
-                    value={usherStatus}
-                    onChange={(e) => setUsherStatus(e.target.value)}
-                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
-                  >
-                    <option value="present">Present</option>
-                    <option value="late">Late</option>
-                    <option value="excused">Excused</option>
-                  </select>
+              {usherCheckinMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs">
+                  {usherCheckinMsg}
                 </div>
+              )}
+              {usherCheckinError && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                  {usherCheckinError}
+                </div>
+              )}
 
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  value={usherStatus}
+                  onChange={(e) => setUsherStatus(e.target.value)}
+                  className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                >
+                  <option value="present">Present</option>
+                  <option value="late">Late</option>
+                </select>
                 <button
                   type="button"
                   onClick={() => setUsherCameraOpen((v) => !v)}
                   className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                 >
-                  {usherCameraOpen ? "Camera Active" : "Open Camera"}
+                  {usherCameraOpen ? "Close Camera" : "Open Camera Scanner"}
                 </button>
               </div>
 
               <CameraQrScanner
                 active={usherCameraOpen}
-                onDetected={submitUsherQrPayload}
+                onDetected={submitPublicUsherQr}
                 onStop={() => setUsherCameraOpen(false)}
               />
 
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  submitUsherQrPayload(usherQrInput);
+                  submitPublicUsherQr(usherQrInput);
                 }}
-                className="flex gap-2 pt-1"
+                className="flex gap-2"
               >
                 <input
                   type="text"
                   value={usherQrInput}
                   onChange={(e) => setUsherQrInput(e.target.value)}
-                  placeholder="Scan with camera or hardware scanner..."
+                  placeholder="Or paste / scan QR payload..."
                   className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 text-xs"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
+                  className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
                 >
                   Check In
                 </button>
               </form>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // Sign-In / Church Signup / Forgot Password View with Biblical Vineyard Background
-  if (!token) {
-    return (
-      <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
-        <div
-          className="absolute inset-0 bg-cover bg-center"
-          style={{ backgroundImage: `url(${VINEYARD_BG_URL})` }}
-        />
-        <div className="absolute inset-0 bg-emerald-950/45" />
-
-        <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-emerald-100 shadow-xl p-6 space-y-5">
-          <div className="border-b border-emerald-100 pb-4 text-center">
-            <h1 className="text-3xl font-extrabold tracking-tight text-emerald-950">
-              The VineYard
-            </h1>
-            <p className="text-sm font-medium text-emerald-700 mt-1">
-              {authMode === "signup"
-                ? "Create Church Account"
-                : authMode === "forgot"
-                ? "Reset Password"
-                : "Sign In"}
-            </p>
-          </div>
-
-          {memberMsg && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
-              {memberMsg}
             </div>
           )}
-          {authError && <p className="text-sm text-rose-600">{authError}</p>}
+
+          {authMode === "member_signup" && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-emerald-950">
+                  Member Self-Registration
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.history.replaceState({}, document.title, "/");
+                    setAuthMode("login");
+                  }}
+                  className="text-xs text-emerald-700 underline"
+                >
+                  Sign In Instead
+                </button>
+              </div>
+
+              {selfSignupResult ? (
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3 text-xs text-emerald-950">
+                  <p className="font-semibold text-sm">Registration Complete!</p>
+                  <p>{selfSignupResult.message}</p>
+                  {selfSignupResult.invite_url && (
+                    <a
+                      href={selfSignupResult.invite_url}
+                      className="block w-full text-center py-2.5 px-3 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+                    >
+                      Set Password & Open Profile
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handleMemberSelfSignup} className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">First Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={selfFirstName}
+                        onChange={(e) => setSelfFirstName(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Last Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={selfLastName}
+                        onChange={(e) => setSelfLastName(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                      <input
+                        type="text"
+                        required
+                        value={selfPhone}
+                        onChange={(e) => setSelfPhone(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Email (Optional)</label>
+                      <input
+                        type="email"
+                        value={selfEmail}
+                        onChange={(e) => setSelfEmail(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Gender</label>
+                      <select
+                        value={selfGender}
+                        onChange={(e) => setSelfGender(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="">Select</option>
+                        <option value="male">Male</option>
+                        <option value="female">Female</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Date of Birth</label>
+                      <input
+                        type="date"
+                        value={selfDob}
+                        onChange={(e) => setSelfDob(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Residential Address</label>
+                    <input
+                      type="text"
+                      value={selfAddress}
+                      onChange={(e) => setSelfAddress(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                  >
+                    Complete Registration
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
 
           {authMode === "login" && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-emerald-950">Email or Phone</label>
+                <label className="block text-xs font-medium text-emerald-800">Email or Phone</label>
                 <input
                   type="text"
                   required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  placeholder="admin@church.org or +233..."
                 />
               </div>
               <div>
-                <div className="flex items-center justify-between">
-                  <label className="block text-sm font-medium text-emerald-950">Password</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode("forgot");
-                      setAuthError("");
-                      setForgotMsg("");
-                      setForgotIdentifier(identifier);
-                    }}
-                    className="text-xs font-medium text-emerald-700 hover:underline"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
+                <label className="block text-xs font-medium text-emerald-800">Password</label>
                 <input
                   type="password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <button
                 type="submit"
-                className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700"
+                className="w-full py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
               >
                 Sign In
               </button>
-
-              <p className="text-center text-xs text-emerald-900 pt-1">
-                Don&apos;t have an account yet?{" "}
+              <div className="flex items-center justify-between text-xs pt-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setAuthMode("signup");
-                    setAuthError("");
-                  }}
-                  className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+                  onClick={() => setAuthMode("forgot")}
+                  className="text-emerald-700 hover:underline"
                 >
-                  Sign up instead
+                  Forgot password?
                 </button>
-              </p>
-            </form>
-          )}
-
-          {authMode === "forgot" && (
-            <div className="space-y-4">
-              <form onSubmit={handleRequestPasswordReset} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">
-                    Account Email or Phone
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={forgotIdentifier}
-                    onChange={(e) => setForgotIdentifier(e.target.value)}
-                    placeholder="Enter your email or phone number"
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
                 <button
-                  type="submit"
-                  className="w-full bg-emerald-700 text-white rounded-lg py-2 text-xs font-medium hover:bg-emerald-800"
+                  type="button"
+                  onClick={() => setAuthMode("signup")}
+                  className="font-semibold text-emerald-800 hover:underline"
                 >
-                  Request Reset Token
+                  Register a Church Account
                 </button>
-              </form>
-
-              {forgotMsg && (
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs">
-                  {forgotMsg}
-                </div>
-              )}
-
-              <form onSubmit={handleResetPassword} className="space-y-3 pt-3 border-t border-emerald-100">
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Reset Token</label>
-                  <input
-                    type="text"
-                    required
-                    value={resetTokenInput}
-                    onChange={(e) => setResetTokenInput(e.target.value)}
-                    placeholder="Paste reset token"
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">New Password</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={resetNewPassword}
-                    onChange={(e) => setResetNewPassword(e.target.value)}
-                    placeholder="At least 8 characters"
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode("login");
-                      setAuthError("");
-                    }}
-                    className="text-xs text-emerald-700 underline"
-                  >
-                    Back to Sign In
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                  >
-                    Reset Password
-                  </button>
-                </div>
-              </form>
-            </div>
+              </div>
+            </form>
           )}
 
           {authMode === "signup" && (
             <form onSubmit={handleChurchSignup} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Church Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={signupForm.church_name}
-                    onChange={(e) => setSignupForm((p) => ({ ...p, church_name: e.target.value }))}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Currency</label>
-                  <input
-                    type="text"
-                    value={signupForm.currency}
-                    onChange={(e) => setSignupForm((p) => ({ ...p, currency: e.target.value }))}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Church Name</label>
+                <input
+                  type="text"
+                  required
+                  value={signupChurchName}
+                  onChange={(e) => setSignupChurchName(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Main Branch Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={signupForm.main_branch_name}
-                    onChange={(e) => setSignupForm((p) => ({ ...p, main_branch_name: e.target.value }))}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-emerald-950">Admin Full Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={signupForm.admin_full_name}
-                    onChange={(e) => setSignupForm((p) => ({ ...p, admin_full_name: e.target.value }))}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Main Branch Name</label>
+                <input
+                  type="text"
+                  required
+                  value={signupBranchName}
+                  onChange={(e) => setSignupBranchName(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">Admin Email</label>
+                  <label className="block text-xs font-medium text-emerald-800">Branch Address</label>
                   <input
-                    type="email"
-                    value={signupForm.admin_email}
-                    onChange={(e) => setSignupForm((p) => ({ ...p, admin_email: e.target.value }))}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    type="text"
+                    value={signupBranchAddress}
+                    onChange={(e) => setSignupBranchAddress(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">Admin Phone</label>
+                  <label className="block text-xs font-medium text-emerald-800">Branch Phone</label>
                   <input
                     type="text"
-                    value={signupForm.admin_phone}
-                    onChange={(e) => setSignupForm((p) => ({ ...p, admin_phone: e.target.value }))}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    value={signupBranchPhone}
+                    onChange={(e) => setSignupBranchPhone(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-950">Password</label>
+                <label className="block text-xs font-medium text-emerald-800">Admin Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={signupAdminName}
+                  onChange={(e) => setSignupAdminName(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Admin Email</label>
+                  <input
+                    type="email"
+                    value={signupAdminEmail}
+                    onChange={(e) => setSignupAdminEmail(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Admin Phone</label>
+                  <input
+                    type="text"
+                    value={signupAdminPhone}
+                    onChange={(e) => setSignupAdminPhone(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Password (min 8 chars)</label>
                 <input
                   type="password"
                   required
                   minLength={8}
-                  value={signupForm.password}
-                  onChange={(e) => setSignupForm((p) => ({ ...p, password: e.target.value }))}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  value={signupPassword}
+                  onChange={(e) => setSignupPassword(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <button
                 type="submit"
-                className="w-full bg-emerald-600 text-white rounded-lg py-2 text-sm font-medium hover:bg-emerald-700"
+                className="w-full py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
               >
-                Register Church & Admin
+                Create Church Account
               </button>
-              <div className="text-center pt-1">
+              <div className="text-center text-xs pt-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setAuthMode("login");
-                    setAuthError("");
-                  }}
-                  className="text-xs font-medium text-emerald-700 underline"
+                  onClick={() => setAuthMode("login")}
+                  className="text-emerald-700 hover:underline"
                 >
-                  Already have an account? Sign in
+                  Already have an account? Sign In
+                </button>
+              </div>
+            </form>
+          )}
+
+          {authMode === "forgot" && (
+            <form onSubmit={handleForgotPassword} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Account Email or Phone</label>
+                <input
+                  type="text"
+                  required
+                  value={forgotIdentifier}
+                  onChange={(e) => setForgotIdentifier(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+              >
+                Request Reset Token
+              </button>
+              <div className="text-center text-xs">
+                <button
+                  type="button"
+                  onClick={() => setAuthMode("login")}
+                  className="text-emerald-700 hover:underline"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            </form>
+          )}
+
+          {(authMode === "reset" || authMode === "invite") && (
+            <form
+              onSubmit={authMode === "invite" ? handleAcceptInvite : handleResetPassword}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  {authMode === "invite" ? "Invite Token" : "Reset Token"}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={resetTokenInput}
+                  onChange={(e) => setResetTokenInput(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">New Password (min 8 chars)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPasswordInput}
+                  onChange={(e) => setNewPasswordInput(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+              >
+                {authMode === "invite" ? "Set Password & Open Profile" : "Reset Password"}
+              </button>
+              <div className="text-center text-xs">
+                <button
+                  type="button"
+                  onClick={() => setAuthMode("login")}
+                  className="text-emerald-700 hover:underline"
+                >
+                  Back to Sign In
                 </button>
               </div>
             </form>
@@ -2884,438 +2797,402 @@ export default function App() {
     );
   }
 
-  return (
-    <div className="min-h-screen bg-emerald-50/30 text-emerald-950">
-      <style>{`
-        @media print {
-          body * {
-            visibility: hidden;
-          }
-          #printable-receipt-card,
-          #printable-receipt-card * {
-            visibility: visible;
-          }
-          #printable-receipt-card {
-            position: fixed;
-            left: 50%;
-            top: 24px;
-            transform: translateX(-50%);
-            width: 380px;
-            max-width: 100%;
-            box-shadow: none !important;
-            border: 1px solid #064e3b !important;
-          }
-          .no-print {
-            display: none !important;
-          }
-        }
-      `}</style>
+  // --- Authenticated Workspace ---
 
-      {/* Top Bar */}
-      <header className="no-print bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center gap-3">
+  const canWriteMembers = hasPermission("members.write");
+  const canWriteDepartments = hasPermission("departments.write");
+  const canAssignDeptRoles =
+    canWriteDepartments || hasPermission("members.write") || isAnyDeptLeader;
+  const canWriteEvents = hasPermission("events.write") || isAnyDeptLeader;
+  const canViewAllContributions = hasPermission("contributions.view");
+  const canWriteContributions = hasPermission("contributions.write");
+  const canVoidContributions = hasPermission("contributions.void");
+  const canManageCategories = hasPermission("categories.manage");
+  const canEditAnnouncements = hasPermission("announcements.write");
+  const canManageBranchesAndChurch =
+    isGlobalAdmin || hasPermission("branches.manage") || hasPermission("church.manage");
+  const canManageRoles = isGlobalAdmin || hasPermission("roles.manage");
+
+  const activeDashboardCurrency = dashboardBranchFilter
+    ? getBranchCurrency(dashboardBranchFilter)
+    : dashboardSummary?.currency || getBranchCurrency("");
+
+  return (
+    <div className="min-h-screen bg-[#f5faf7] text-emerald-950 flex flex-col">
+      {/* Top Bar with Centered Bold Brand & Church/Branch Header */}
+      <header className="sticky top-0 z-30 bg-white border-b border-emerald-100 px-4 py-3 grid grid-cols-[auto_1fr_auto] items-center gap-3">
         <button
           type="button"
-          aria-label="Toggle navigation menu"
-          onClick={() => setDrawerOpen((v) => !v)}
-          className="p-2 rounded-lg border border-emerald-200 text-emerald-800 hover:bg-emerald-50 shrink-0"
+          onClick={() => setDrawerOpen(true)}
+          aria-label="Open menu"
+          className="p-2 rounded-lg border border-emerald-200 text-emerald-900 hover:bg-emerald-50 justify-self-start"
         >
-          <svg
-            className="w-5 h-5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <line x1="3" y1="12" x2="21" y2="12" />
-            <line x1="3" y1="18" x2="21" y2="18" />
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
-        <span className="font-semibold text-sm sm:text-base text-emerald-950 truncate">
-          {appBarTitle}
-        </span>
+
+        <div className="text-center min-w-0 px-2">
+          <div className="font-extrabold text-xl tracking-tight text-emerald-950 leading-tight">
+            VineYard
+          </div>
+          {headerOrganizationLabel && (
+            <div className="font-bold text-xs sm:text-sm text-emerald-800 truncate">
+              {headerOrganizationLabel}
+            </div>
+          )}
+        </div>
+
+        <div className="w-9" aria-hidden="true" />
       </header>
 
-      {/* Change Password Modal */}
-      {changePwOpen && (
-        <div className="no-print fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleChangePassword}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">Change Password</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setChangePwOpen(false);
-                  setChangePwError("");
-                  setChangePwMsg("");
-                }}
-                className="text-xs text-emerald-700 underline"
-              >
-                Close
-              </button>
-            </div>
-            {changePwError && <p className="text-xs text-rose-600">{changePwError}</p>}
-            {changePwMsg && <p className="text-xs text-emerald-700 font-medium">{changePwMsg}</p>}
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">Current Password</label>
-              <input
-                type="password"
-                required
-                value={currentPasswordInput}
-                onChange={(e) => setCurrentPasswordInput(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">New Password</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={newPasswordInput}
-                onChange={(e) => setNewPasswordInput(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setChangePwOpen(false)}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-              >
-                Update Password
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Printable Receipt Modal */}
-      {receiptModalData && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+      {/* Slide-Over Navigation Drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 flex">
           <div
-            id="printable-receipt-card"
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
-          >
-            <div className="flex items-start justify-between border-b border-emerald-100 pb-3">
-              <div>
-                <span className="text-xs font-semibold uppercase text-emerald-700">
-                  {church?.name || "The Vineyard"}
-                </span>
-                <h3 className="text-lg font-bold text-emerald-950">
-                  Official Contribution Receipt
-                </h3>
-                <p className="text-xs text-emerald-800">
-                  Receipt #: <span className="font-semibold">{receiptModalData.receiptNumber}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReceiptModalData(null)}
-                className="no-print text-xs text-emerald-700 underline"
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-emerald-700">Date:</span>
-                <span className="font-medium">{receiptModalData.transactionDate}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-emerald-700">Category:</span>
-                <span className="font-medium">{receiptModalData.categoryName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-emerald-700">Contributor:</span>
-                <span className="font-medium">{receiptModalData.contributorName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-emerald-700">Payment Method:</span>
-                <span className="font-medium">{receiptModalData.paymentMethod}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-emerald-700">Status:</span>
-                <span className="font-medium">{receiptModalData.status}</span>
-              </div>
-              {receiptModalData.referenceNumber && (
-                <div className="flex justify-between">
-                  <span className="text-emerald-700">Reference:</span>
-                  <span className="font-medium">{receiptModalData.referenceNumber}</span>
+            className="fixed inset-0 bg-emerald-950/30"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className="relative z-50 w-72 max-w-[85vw] bg-white h-full border-r border-emerald-100 flex flex-col justify-between p-4">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-emerald-100">
+                <div>
+                  <div className="font-extrabold text-lg text-emerald-950">VineYard</div>
+                  {headerOrganizationLabel && (
+                    <div className="text-xs font-semibold text-emerald-800">
+                      {headerOrganizationLabel}
+                    </div>
+                  )}
                 </div>
-              )}
-              <div className="flex justify-between pt-2 border-t border-emerald-100 text-base font-bold text-emerald-950">
-                <span>Amount:</span>
-                <span>
-                  {church?.currency || "GHS"} {receiptModalData.amount}
-                </span>
-              </div>
-            </div>
-
-            <div className="no-print flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setReceiptModalData(null)}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-              >
-                Print Receipt
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="flex">
-        {/* Side Drawer */}
-        {drawerOpen && (
-          <aside className="no-print w-64 bg-white border-r border-emerald-100 min-h-[calc(100vh-57px)] p-3 flex flex-col justify-between">
-            <div className="space-y-1">
-              {navItems.map((item) => (
                 <button
-                  key={item.key}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(item.key);
-                    setDrawerOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium ${
-                    activeTab === item.key
-                      ? "bg-emerald-50 text-emerald-800 font-semibold"
-                      : "text-emerald-950 hover:bg-emerald-50/60"
-                  }`}
+                  onClick={() => setDrawerOpen(false)}
+                  className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-50"
                 >
-                  {item.label}
+                  ✕
                 </button>
-              ))}
+              </div>
+
+              <nav className="space-y-1">
+                {navItems.map((item) => {
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setDrawerOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium transition ${
+                        active
+                          ? "bg-emerald-600 text-white"
+                          : "text-emerald-900 hover:bg-emerald-50"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </nav>
             </div>
 
-            <div className="pt-3 border-t border-emerald-100 space-y-2">
-              <div className="px-3 py-1 text-xs font-medium text-emerald-900 truncate">
-                {me?.full_name || "User"} ({roleName || "role"})
+            <div className="pt-4 border-t border-emerald-100 space-y-2">
+              <div className="px-2 text-xs text-emerald-800">
+                <div className="font-semibold text-emerald-950 truncate">{profile.full_name}</div>
+                <div className="truncate">{profile.email || profile.phone || ""}</div>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setDrawerOpen(false);
-                  setChangePwError("");
-                  setChangePwMsg("");
-                  setChangePwOpen(true);
-                }}
-                className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-emerald-800 hover:bg-emerald-50"
-              >
-                Change Password
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDrawerOpen(false);
-                  handleLogout();
-                }}
-                className="w-full text-left px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
+                onClick={handleLogout}
+                className="w-full py-2 px-3 rounded-lg bg-rose-50 text-rose-700 text-sm font-medium hover:bg-rose-100 text-left"
               >
                 Sign Out
               </button>
             </div>
           </aside>
-        )}
+        </div>
+      )}
 
-        {/* Main Content */}
-        <main className="flex-1 max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
-          {activeTab === "overview" && (
-            <section className="space-y-6">
-              <div>
-                <h2 className="text-xl font-bold text-emerald-950">Dashboard Overview</h2>
-                <p className="text-sm text-emerald-800/80">
-                  Live church directory, department, and contribution totals.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-white rounded-xl border border-emerald-100 p-4">
-                  <span className="text-xs text-emerald-700 block">Posted Contributions</span>
-                  <span className="text-xl font-bold text-emerald-950">
-                    {summary?.currency || church?.currency || "GHS"} {summary?.posted_total ?? "0.00"}
-                  </span>
-                </div>
-                <div className="bg-white rounded-xl border border-emerald-100 p-4">
-                  <span className="text-xs text-emerald-700 block">Members</span>
-                  <span className="text-xl font-bold text-emerald-950">{members.length}</span>
-                </div>
-                <div className="bg-white rounded-xl border border-emerald-100 p-4">
-                  <span className="text-xs text-emerald-700 block">Departments</span>
-                  <span className="text-xl font-bold text-emerald-950">{departments.length}</span>
-                </div>
-                <div className="bg-white rounded-xl border border-emerald-100 p-4">
-                  <span className="text-xs text-emerald-700 block">Announcements</span>
-                  <span className="text-xl font-bold text-emerald-950">{announcements.length}</span>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-semibold text-base text-emerald-950">Recent Contributions</h3>
-                  <select
-                    value={recentContribCategoryFilter}
-                    onChange={(e) => setRecentContribCategoryFilter(e.target.value)}
-                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-emerald-950"
-                  >
-                    <option value="">All Categories</option>
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {filteredRecentContributions.length === 0 ? (
-                  <p className="text-sm text-emerald-800/70">No recent contributions to display.</p>
-                ) : (
-                  <div className="divide-y divide-emerald-50 text-sm">
-                    {filteredRecentContributions.map((c) => {
-                      const catLabel =
-                        c.category_name || categoryNameById[String(c.category_id)] || "";
-                      const partyLabel =
-                        c.contributor_name ||
-                        c.member_name ||
-                        (catLabel ? "" : "Whole Church");
-                      const headingLabel = catLabel || partyLabel || "Contribution";
-                      return (
-                        <div
-                          key={c.id}
-                          className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-medium text-emerald-950 block sm:inline">
-                              {headingLabel}
-                            </span>
-                            {catLabel && partyLabel && (
-                              <span className="text-xs text-emerald-800 sm:ml-2">
-                                {partyLabel}
-                              </span>
-                            )}
-                            <span className="text-xs text-emerald-700 sm:ml-2">
-                              {c.transaction_date} • {c.payment_method}
-                            </span>
-                          </div>
-                          <div className="font-semibold text-emerald-900 whitespace-nowrap shrink-0">
-                            {c.amount} ({c.status})
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {activeTab === "my_profile" && (
+      {/* Main Content Area */}
+      <div className="flex-1 flex">
+        <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 space-y-6">
+          {/* Dashboard Overview with Branch Switcher for super_admin & church_admin */}
+          {activeTab === "dashboard" && !isMemberOnly && (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-bold text-emerald-950">My Profile & QR Pass</h2>
+                  <h2 className="text-xl font-bold text-emerald-950">Dashboard Overview</h2>
                   <p className="text-sm text-emerald-800/80">
-                    Your member profile and scannable QR code for event check-ins.
+                    {dashboardBranchFilter
+                      ? `Showing metrics for ${
+                          branchNameById[String(dashboardBranchFilter)] || "Selected Branch"
+                        }.`
+                      : "Consolidated church directory, department, and contribution totals."}
                   </p>
                 </div>
-                {myProfile && (myProfile.qr_payload || myProfile.qr_token) && (
-                  <button
-                    type="button"
-                    onClick={() => handlePrintMemberPass(myProfile)}
-                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                  >
-                    Print QR Pass
-                  </button>
+
+                {isGlobalAdmin && (
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-medium text-emerald-800">Branch View:</label>
+                    <select
+                      value={dashboardBranchFilter}
+                      onChange={(e) => {
+                        const bId = e.target.value;
+                        setDashboardBranchFilter(bId);
+                        loadDashboardOverview(dashboardCategoryFilter, bId);
+                      }}
+                      className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white font-medium text-emerald-950"
+                    >
+                      <option value="">All Branches (Consolidated)</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} ({(b.currency || "GHS").toUpperCase()})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
               </div>
 
-              {!myProfile ? (
-                <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/70">
-                  No member profile is linked to this account yet.
-                </div>
-              ) : (
-                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-5">
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 pb-4 border-b border-emerald-100">
-                    {(myProfile.qr_payload || myProfile.qr_token) && (
-                      <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-                          myProfile.qr_payload || `VY-MEM:${myProfile.id}:${myProfile.qr_token}`
-                        )}`}
-                        alt={`QR pass for ${myProfile.first_name} ${myProfile.last_name}`}
-                        className="w-40 h-40 rounded-xl border border-emerald-200 bg-white p-2 shrink-0"
-                      />
-                    )}
-                    <div className="space-y-2 min-w-0 flex-1">
-                      <h3 className="text-lg font-bold text-emerald-950">
-                        {myProfile.first_name} {myProfile.last_name}
-                      </h3>
-                      <p className="text-xs text-emerald-700">
-                        Branch: {branchNameById[String(myProfile.branch_id)] || "Main Branch"} • Status:{" "}
-                        {myProfile.membership_status || "active"}
-                      </p>
-                      <div>
-                        <span className="text-xs text-emerald-700 block">Check-In QR Payload</span>
-                        <code className="text-xs bg-emerald-50 text-emerald-950 px-2.5 py-1 rounded inline-block mt-1 break-all">
-                          {myProfile.qr_payload ||
-                            (myProfile.qr_token
-                              ? `VY-MEM:${myProfile.id}:${myProfile.qr_token}`
-                              : "—")}
-                        </code>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white rounded-xl border border-emerald-100 p-4">
+                  <div className="text-xs text-emerald-700 font-medium">Posted Contributions</div>
+                  <div className="text-2xl font-bold mt-1">
+                    {activeDashboardCurrency} {dashboardSummary?.posted_total ?? "0.00"}
+                  </div>
+                  {!dashboardBranchFilter &&
+                    Array.isArray(dashboardSummary?.by_branch) &&
+                    dashboardSummary.by_branch.length > 1 && (
+                      <div className="mt-2 pt-2 border-t border-emerald-50 space-y-0.5 text-[11px] text-emerald-800">
+                        {dashboardSummary.by_branch.map((bb) => (
+                          <div key={bb.branch_id} className="flex justify-between">
+                            <span className="truncate pr-2">{bb.branch_name}:</span>
+                            <span className="font-semibold">
+                              {bb.currency} {bb.posted_total}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    </div>
+                    )}
+                </div>
+                <div className="bg-white rounded-xl border border-emerald-100 p-4">
+                  <div className="text-xs text-emerald-700 font-medium">Members</div>
+                  <div className="text-2xl font-bold mt-1">{members.length}</div>
+                </div>
+                <div className="bg-white rounded-xl border border-emerald-100 p-4">
+                  <div className="text-xs text-emerald-700 font-medium">Departments</div>
+                  <div className="text-2xl font-bold mt-1">{departments.length}</div>
+                </div>
+                <div className="bg-white rounded-xl border border-emerald-100 p-4">
+                  <div className="text-xs text-emerald-700 font-medium">Announcements</div>
+                  <div className="text-2xl font-bold mt-1">{announcements.length}</div>
+                </div>
+              </div>
+
+              {hasPermission("contributions.view") && (
+                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold text-base text-emerald-950">Recent Contributions</h3>
+                    <select
+                      value={dashboardCategoryFilter}
+                      onChange={(e) => {
+                        const catId = e.target.value;
+                        setDashboardCategoryFilter(catId);
+                        loadDashboardOverview(catId, dashboardBranchFilter);
+                      }}
+                      className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                    >
+                      <option value="">All Categories</option>
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                  {dashboardRecentContribs.length === 0 ? (
+                    <p className="text-sm text-emerald-800/70">No contributions recorded yet.</p>
+                  ) : (
+                    <div className="divide-y divide-emerald-50 text-sm">
+                      {dashboardRecentContribs.map((c) => {
+                        const currCode = c.currency || getBranchCurrency(c.branch_id);
+                        return (
+                          <div key={c.id} className="py-2.5 flex items-center justify-between gap-3">
+                            <div>
+                              <span className="font-medium">
+                                {c.category_name || categoryNameById[String(c.category_id)] || "Contribution"}
+                              </span>
+                              <span className="text-xs text-emerald-700 ml-2">
+                                {c.contributor_name || c.member_name || "Whole Church"}
+                              </span>
+                              <span className="text-xs text-emerald-600 ml-2">
+                                {c.transaction_date} • {c.payment_method}
+                              </span>
+                            </div>
+                            <span className="font-semibold">
+                              {currCode} {c.amount} ({c.status})
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Self-Service Member Profile & QR Pass */}
+          {activeTab === "my_profile" && (
+            <section className="space-y-6">
+              <div>
+                <h2 className="text-xl font-bold text-emerald-950">My Profile & Member QR Pass</h2>
+                <p className="text-sm text-emerald-800/80">
+                  View your church membership details, assigned departments, and personal QR check-in pass.
+                </p>
+              </div>
+
+              {myProfileMsg && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+                  {myProfileMsg}
+                </div>
+              )}
+
+              {!myMemberProfile ? (
+                <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/80 space-y-1">
+                  <p className="font-semibold text-emerald-950">No linked member record found</p>
+                  <p>
+                    Signed in as <span className="font-medium">{profile.full_name}</span> ({profile.email || profile.phone}).
+                    Ask your church administrator to link your user account to a member profile if you need a personal QR pass.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div className="bg-white rounded-xl border border-emerald-100 p-5 flex flex-col items-center text-center space-y-3">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                      Personal Check-In QR Pass
+                    </span>
+                    {myMemberProfile.qr_payload || myMemberProfile.qr_token ? (
+                      <img
+                        src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
+                          myMemberProfile.qr_payload ||
+                            `VY-MEM:${myMemberProfile.id}:${myMemberProfile.qr_token}`
+                        )}`}
+                        alt="My Member QR Pass"
+                        className="w-48 h-48 rounded-xl border border-emerald-200 bg-white p-2"
+                      />
+                    ) : null}
                     <div>
-                      <span className="text-xs text-emerald-700 block">Phone</span>
-                      <span className="font-medium">{myProfile.phone || "—"}</span>
+                      <div className="font-bold text-base text-emerald-950">
+                        {myMemberProfile.first_name} {myMemberProfile.last_name}
+                      </div>
+                      <div className="text-xs text-emerald-700">
+                        {branchNameById[String(myMemberProfile.branch_id)] || "Main Branch"}
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-xs text-emerald-700 block">Email</span>
-                      <span className="font-medium">{myProfile.email || "—"}</span>
+                    <button
+                      type="button"
+                      onClick={() => handlePrintMemberPass(myMemberProfile)}
+                      className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    >
+                      Print / Save QR Pass
+                    </button>
+                  </div>
+
+                  <div className="lg:col-span-2 bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+                    <h3 className="font-semibold text-base text-emerald-950">Membership Details</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Full Name</span>
+                        <span className="font-medium">
+                          {myMemberProfile.first_name} {myMemberProfile.last_name}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Status</span>
+                        <span className="font-medium capitalize">
+                          {myMemberProfile.membership_status}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Gender</span>
+                        <span className="font-medium">{myMemberProfile.gender || "—"}</span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Date of Birth</span>
+                        <span className="font-medium">{myMemberProfile.date_of_birth || "—"}</span>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <span className="text-xs text-emerald-700 block">Departments</span>
+                        <span className="font-medium">
+                          {myMemberDepts.length > 0
+                            ? myMemberDepts
+                                .map(
+                                  (d) =>
+                                    `${d.department_name}${d.role ? ` (${d.role})` : ""}${
+                                      d.is_primary ? " • Primary" : ""
+                                    }`
+                                )
+                                .join(", ")
+                            : "No departments assigned"}
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-xs text-emerald-700 block">Gender</span>
-                      <span className="font-medium">{myProfile.gender || "—"}</span>
-                    </div>
-                    <div>
-                      <span className="text-xs text-emerald-700 block">Date of Birth</span>
-                      <span className="font-medium">{myProfile.date_of_birth || "—"}</span>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <span className="text-xs text-emerald-700 block">Address</span>
-                      <span className="font-medium">{myProfile.address || "—"}</span>
-                    </div>
+
+                    <form onSubmit={handleSaveMyProfile} className="pt-4 border-t border-emerald-100 space-y-3">
+                      <h4 className="text-xs font-semibold uppercase text-emerald-800">
+                        Update My Contact Information
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                          <input
+                            type="text"
+                            required
+                            value={myEditPhone}
+                            onChange={(e) => setMyEditPhone(e.target.value)}
+                            className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-emerald-800">Email</label>
+                          <input
+                            type="email"
+                            value={myEditEmail}
+                            onChange={(e) => setMyEditEmail(e.target.value)}
+                            className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Residential Address</label>
+                        <input
+                          type="text"
+                          value={myEditAddress}
+                          onChange={(e) => setMyEditAddress(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                      >
+                        Save My Contact Info
+                      </button>
+                    </form>
                   </div>
                 </div>
               )}
             </section>
           )}
 
+          {/* Self-Service Personal Contributions & Receipts */}
           {activeTab === "my_contributions" && (
             <section className="space-y-6">
               <div>
-                <h2 className="text-xl font-bold text-emerald-950">My Contributions</h2>
+                <h2 className="text-xl font-bold text-emerald-950">My Contributions & Receipts</h2>
                 <p className="text-sm text-emerald-800/80">
                   Your personal giving history and receipts.
                 </p>
@@ -3351,16 +3228,19 @@ export default function App() {
                         const matchedReceipt =
                           c.receipt ||
                           myReceipts.find((r) => String(r.contribution_id) === String(c.id));
+                        const currCode = c.currency || getBranchCurrency(c.branch_id);
                         return (
                           <tr key={c.id} className="hover:bg-emerald-50/40">
-                            <td className="py-3 px-4">{c.transaction_date}</td>
-                            <td className="py-3 px-4">
+                            <td className="py-3 px-4 whitespace-nowrap">{c.transaction_date}</td>
+                            <td className="py-3 px-4 whitespace-nowrap">
                               {c.category_name || categoryNameById[String(c.category_id)] || "—"}
                             </td>
-                            <td className="py-3 px-4">{c.payment_method}</td>
-                            <td className="py-3 px-4 font-medium">{c.amount}</td>
-                            <td className="py-3 px-4">{c.status}</td>
-                            <td className="py-3 px-4 text-right">
+                            <td className="py-3 px-4 whitespace-nowrap">{c.payment_method}</td>
+                            <td className="py-3 px-4 font-medium whitespace-nowrap">
+                              {currCode} {c.amount}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">{c.status}</td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
                               {matchedReceipt ? (
                                 <button
                                   type="button"
@@ -3383,6 +3263,7 @@ export default function App() {
             </section>
           )}
 
+          {/* Departments & Workspace */}
           {activeTab === "departments" && (
             <section className="space-y-6">
               {workspaceDeptId && activeWorkspaceDept ? (
@@ -3514,20 +3395,23 @@ export default function App() {
                       <div className="divide-y divide-emerald-50 text-sm">
                         {deptCauses
                           .filter((c) => String(c.department_id) === String(activeWorkspaceDept.id))
-                          .map((c) => (
-                            <div key={c.id} className="py-2 flex items-center justify-between gap-2">
-                              <div>
-                                <div className="font-medium text-emerald-950">{c.title}</div>
-                                {c.description && (
-                                  <div className="text-xs text-emerald-700">{c.description}</div>
-                                )}
+                          .map((c) => {
+                            const projCurr = c.currency || getBranchCurrency(c.branch_id);
+                            return (
+                              <div key={c.id} className="py-2 flex items-center justify-between gap-2">
+                                <div>
+                                  <div className="font-medium text-emerald-950">{c.title}</div>
+                                  {c.description && (
+                                    <div className="text-xs text-emerald-700">{c.description}</div>
+                                  )}
+                                </div>
+                                <span className="text-xs font-semibold text-emerald-900">
+                                  {projCurr} {c.collected_amount ?? "0.00"} /{" "}
+                                  {c.target_amount ?? "0.00"}
+                                </span>
                               </div>
-                              <span className="text-xs font-semibold text-emerald-900">
-                                {c.currency || church?.currency || "GHS"} {c.collected_amount ?? "0.00"} /{" "}
-                                {c.target_amount ?? "0.00"}
-                              </span>
-                            </div>
-                          ))}
+                            );
+                          })}
                       </div>
                     )}
                   </div>
@@ -3598,7 +3482,7 @@ export default function App() {
                         ) : (
                           departments.map((d) => (
                             <tr key={d.id} className="hover:bg-emerald-50/40">
-                              <td className="py-3 px-4 font-medium">
+                              <td className="py-3 px-4 font-medium whitespace-nowrap">
                                 <span>{d.name}</span>
                                 {leaderDeptIds.has(String(d.id)) && (
                                   <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
@@ -3606,9 +3490,11 @@ export default function App() {
                                   </span>
                                 )}
                               </td>
-                              <td className="py-3 px-4">{branchNameById[String(d.branch_id)] || "—"}</td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                {branchNameById[String(d.branch_id)] || "—"}
+                              </td>
                               <td className="py-3 px-4">{d.description || "—"}</td>
-                              <td className="py-3 px-4 text-right">
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
                                 <button
                                   type="button"
                                   onClick={() => handleEnterDepartmentWorkspace(d)}
@@ -3630,25 +3516,28 @@ export default function App() {
                       <p className="text-sm text-emerald-800/70">No department projects or causes yet.</p>
                     ) : (
                       <div className="divide-y divide-emerald-50 text-sm">
-                        {deptCauses.map((c) => (
-                          <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <span className="font-medium text-emerald-950">{c.title}</span>
-                              <span className="text-xs text-emerald-700 ml-2">
-                                {c.department_name || branchNameById[String(c.department_id)] || "Department"}
-                              </span>
-                              {c.description && (
-                                <p className="text-xs text-emerald-800/75 mt-0.5">{c.description}</p>
-                              )}
+                        {deptCauses.map((c) => {
+                          const projCurr = c.currency || getBranchCurrency(c.branch_id);
+                          return (
+                            <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-medium text-emerald-950">{c.title}</span>
+                                <span className="text-xs text-emerald-700 ml-2">
+                                  {c.department_name || branchNameById[String(c.department_id)] || "Department"}
+                                </span>
+                                {c.description && (
+                                  <p className="text-xs text-emerald-800/75 mt-0.5">{c.description}</p>
+                                )}
+                              </div>
+                              <div className="text-right text-xs">
+                                <span className="font-semibold text-emerald-900">
+                                  {projCurr} {c.collected_amount ?? "0.00"} /{" "}
+                                  {c.target_amount ?? "0.00"}
+                                </span>
+                              </div>
                             </div>
-                            <div className="text-right text-xs">
-                              <span className="font-semibold text-emerald-900">
-                                {c.currency || church?.currency || "GHS"} {c.collected_amount ?? "0.00"} /{" "}
-                                {c.target_amount ?? "0.00"}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -3918,6 +3807,7 @@ export default function App() {
             </section>
           )}
 
+          {/* Events, Attendance & Truancy */}
           {activeTab === "events" && (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -3971,11 +3861,13 @@ export default function App() {
                             String(selectedEventId) === String(ev.id) ? "bg-emerald-50/60" : ""
                           }`}
                         >
-                          <td className="py-3 px-4 font-medium">{ev.title}</td>
-                          <td className="py-3 px-4">{ev.event_date}</td>
-                          <td className="py-3 px-4">{ev.event_type}</td>
-                          <td className="py-3 px-4">{branchNameById[String(ev.branch_id)] || "—"}</td>
-                          <td className="py-3 px-4 text-right font-semibold">
+                          <td className="py-3 px-4 font-medium whitespace-nowrap">{ev.title}</td>
+                          <td className="py-3 px-4 whitespace-nowrap">{ev.event_date}</td>
+                          <td className="py-3 px-4 whitespace-nowrap">{ev.event_type}</td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {branchNameById[String(ev.branch_id)] || "—"}
+                          </td>
+                          <td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
                             {ev.attendance_count ?? 0}
                           </td>
                         </tr>
@@ -4216,136 +4108,138 @@ export default function App() {
             </section>
           )}
 
-          {/* Create Event / Service Modal (Global or Locked to Department Workspace) */}
-          {eventModalOpen && (canWriteEvents || (eventLockedDeptId && canManageDeptWorkspace(eventLockedDeptId))) && (
-            <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-              <form
-                onSubmit={handleCreateEvent}
-                className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="font-semibold text-base text-emerald-950">
-                    {eventLockedDeptId ? "Create Department Event" : "Create Event / Service"}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEventLockedDeptId("");
-                      setEventModalOpen(false);
-                    }}
-                    className="text-xs text-emerald-700 underline"
-                  >
-                    Cancel
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-emerald-800">Branch</label>
-                    <select
-                      required
-                      value={eventBranchId}
-                      onChange={(e) => setEventBranchId(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+          {/* Create Event / Service Modal */}
+          {eventModalOpen &&
+            (canWriteEvents || (eventLockedDeptId && canManageDeptWorkspace(eventLockedDeptId))) && (
+              <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+                <form
+                  onSubmit={handleCreateEvent}
+                  className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold text-base text-emerald-950">
+                      {eventLockedDeptId ? "Create Department Event" : "Create Event / Service"}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEventLockedDeptId("");
+                        setEventModalOpen(false);
+                      }}
+                      className="text-xs text-emerald-700 underline"
                     >
-                      {branches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
+                      Cancel
+                    </button>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-emerald-800">Title</label>
-                    <input
-                      type="text"
-                      required
-                      value={eventTitle}
-                      onChange={(e) => setEventTitle(e.target.value)}
-                      placeholder="e.g., Choir Rehearsal or Sunday Service"
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-emerald-800">Date</label>
-                    <input
-                      type="date"
-                      required
-                      value={eventDate}
-                      onChange={(e) => setEventDate(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-emerald-800">Event Type</label>
-                    <input
-                      type="text"
-                      value={eventType}
-                      onChange={(e) => setEventType(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-emerald-800">Department</label>
-                    {eventLockedDeptId ? (
-                      <input
-                        type="text"
-                        readOnly
-                        value={
-                          departments.find((d) => String(d.id) === String(eventLockedDeptId))?.name ||
-                          "Assigned Department"
-                        }
-                        className="mt-1 w-full border border-emerald-200 bg-emerald-50/60 rounded-lg px-3 py-2 text-sm text-emerald-950"
-                      />
-                    ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Branch</label>
                       <select
-                        value={eventDeptId}
-                        onChange={(e) => setEventDeptId(e.target.value)}
+                        required
+                        value={eventBranchId}
+                        onChange={(e) => setEventBranchId(e.target.value)}
                         className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                       >
-                        <option value="">All Church / General</option>
-                        {departments.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.name}
+                        {branches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
                           </option>
                         ))}
                       </select>
-                    )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Title</label>
+                      <input
+                        type="text"
+                        required
+                        value={eventTitle}
+                        onChange={(e) => setEventTitle(e.target.value)}
+                        placeholder="e.g., Choir Rehearsal or Sunday Service"
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Date</label>
+                      <input
+                        type="date"
+                        required
+                        value={eventDate}
+                        onChange={(e) => setEventDate(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-emerald-800">Start Time</label>
-                    <input
-                      type="text"
-                      value={eventStartTime}
-                      onChange={(e) => setEventStartTime(e.target.value)}
-                      placeholder="e.g., 08:00 AM"
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                    />
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Event Type</label>
+                      <input
+                        type="text"
+                        value={eventType}
+                        onChange={(e) => setEventType(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Department</label>
+                      {eventLockedDeptId ? (
+                        <input
+                          type="text"
+                          readOnly
+                          value={
+                            departments.find((d) => String(d.id) === String(eventLockedDeptId))?.name ||
+                            "Assigned Department"
+                          }
+                          className="mt-1 w-full border border-emerald-200 bg-emerald-50/60 rounded-lg px-3 py-2 text-sm text-emerald-950"
+                        />
+                      ) : (
+                        <select
+                          value={eventDeptId}
+                          onChange={(e) => setEventDeptId(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value="">All Church / General</option>
+                          {departments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Start Time</label>
+                      <input
+                        type="text"
+                        value={eventStartTime}
+                        onChange={(e) => setEventStartTime(e.target.value)}
+                        placeholder="e.g., 08:00 AM"
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
                   </div>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEventLockedDeptId("");
-                      setEventModalOpen(false);
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                  >
-                    Create Event
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEventLockedDeptId("");
+                        setEventModalOpen(false);
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    >
+                      Create Event
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
 
+          {/* Welfare & Care */}
           {activeTab === "welfare" && (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4492,6 +4386,7 @@ export default function App() {
             </section>
           )}
 
+          {/* Branches, Subscription & Settings */}
           {activeTab === "branches" && canManageBranchesAndChurch && (
             <section className="space-y-6">
               <div>
@@ -4499,7 +4394,7 @@ export default function App() {
                   Branches, Subscription & Settings
                 </h2>
                 <p className="text-sm text-emerald-800/80">
-                  Manage church branches, subscription billing/exemptions, and organization profile.
+                  Manage church branches (including each branch&apos;s currency), subscription plan, and organization profile.
                 </p>
               </div>
 
@@ -4509,7 +4404,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Organization Subscription Card (Tenant View Only) */}
+              {/* Organization Subscription Card */}
               <form
                 onSubmit={handleSaveBillingAndExemption}
                 className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4"
@@ -4572,7 +4467,10 @@ export default function App() {
               </form>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <form onSubmit={handleSaveChurchSettings} className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                <form
+                  onSubmit={handleSaveChurchSettings}
+                  className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3"
+                >
                   <h3 className="font-semibold text-base text-emerald-950">Organization Settings</h3>
                   <div>
                     <label className="block text-xs font-medium text-emerald-800">Church Name</label>
@@ -4584,26 +4482,14 @@ export default function App() {
                       className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-xs font-medium text-emerald-800">Currency</label>
-                      <input
-                        type="text"
-                        required
-                        value={churchCurrencyInput}
-                        onChange={(e) => setChurchCurrencyInput(e.target.value)}
-                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-emerald-800">Timezone</label>
-                      <input
-                        type="text"
-                        value={churchTimezoneInput}
-                        onChange={(e) => setChurchTimezoneInput(e.target.value)}
-                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                      />
-                    </div>
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Timezone</label>
+                    <input
+                      type="text"
+                      value={churchTimezoneInput}
+                      onChange={(e) => setChurchTimezoneInput(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-emerald-800">Address</label>
@@ -4631,17 +4517,33 @@ export default function App() {
                   </button>
                 </form>
 
-                <form onSubmit={handleCreateBranch} className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                <form
+                  onSubmit={handleCreateBranch}
+                  className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3"
+                >
                   <h3 className="font-semibold text-base text-emerald-950">Create Branch</h3>
-                  <div>
-                    <label className="block text-xs font-medium text-emerald-800">Branch Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={newBranchName}
-                      onChange={(e) => setNewBranchName(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Branch Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={newBranchName}
+                        onChange={(e) => setNewBranchName(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Currency</label>
+                      <input
+                        type="text"
+                        required
+                        value={newBranchCurrency}
+                        onChange={(e) => setNewBranchCurrency(e.target.value)}
+                        placeholder="GHS, USD, GBP, EUR"
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-emerald-800">Address</label>
@@ -4678,21 +4580,118 @@ export default function App() {
                 </form>
               </div>
 
+              {editingBranchId && (
+                <form
+                  onSubmit={handleUpdateBranch}
+                  className="bg-white rounded-xl border border-emerald-200 p-5 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold text-base text-emerald-950">Edit Branch</h3>
+                    <button
+                      type="button"
+                      onClick={() => setEditingBranchId(null)}
+                      className="text-xs text-emerald-700 underline"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Branch Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={editBranchName}
+                        onChange={(e) => setEditBranchName(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Currency</label>
+                      <input
+                        type="text"
+                        required
+                        value={editBranchCurrency}
+                        onChange={(e) => setEditBranchCurrency(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Status</label>
+                      <select
+                        value={editBranchStatus}
+                        onChange={(e) => setEditBranchStatus(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="active">Active</option>
+                        <option value="inactive">Inactive</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Address</label>
+                      <input
+                        type="text"
+                        value={editBranchAddress}
+                        onChange={(e) => setEditBranchAddress(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                      <input
+                        type="text"
+                        value={editBranchPhone}
+                        onChange={(e) => setEditBranchPhone(e.target.value)}
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-emerald-900">
+                    <input
+                      type="checkbox"
+                      checked={editBranchIsMain}
+                      onChange={(e) => setEditBranchIsMain(e.target.checked)}
+                    />
+                    <span>Set as main branch</span>
+                  </label>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    Save Branch Changes
+                  </button>
+                </form>
+              )}
+
               <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-2">
                 <h3 className="font-semibold text-base text-emerald-950">Branches</h3>
                 <div className="divide-y divide-emerald-50 text-sm">
                   {branches.map((b) => (
-                    <div key={b.id} className="py-2.5 flex items-center justify-between">
+                    <div key={b.id} className="py-2.5 flex items-center justify-between gap-3">
                       <div>
                         <span className="font-medium">{b.name}</span>
+                        <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">
+                          {(b.currency || "GHS").toUpperCase()}
+                        </span>
                         {b.is_main && (
-                          <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                          <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
                             Main Branch
                           </span>
                         )}
                         {b.address && <span className="block text-xs text-emerald-700">{b.address}</span>}
                       </div>
-                      <span className="text-xs text-emerald-800">{b.status}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-emerald-800">{b.status}</span>
+                        <button
+                          type="button"
+                          onClick={() => startEditingBranch(b)}
+                          className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                        >
+                          Edit
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -4700,6 +4699,7 @@ export default function App() {
             </section>
           )}
 
+          {/* Contributions & Categories */}
           {activeTab === "contributions" && canViewAllContributions && (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4822,38 +4822,45 @@ export default function App() {
                         </td>
                       </tr>
                     ) : (
-                      contributions.map((c) => (
-                        <tr key={c.id} className="hover:bg-emerald-50/40">
-                          <td className="py-3 px-4">{c.transaction_date}</td>
-                          <td className="py-3 px-4">{c.contributor_name || c.member_name || "Whole Church"}</td>
-                          <td className="py-3 px-4">
-                            {c.category_name || categoryNameById[String(c.category_id)] || "—"}
-                          </td>
-                          <td className="py-3 px-4">{c.payment_method}</td>
-                          <td className="py-3 px-4 font-medium">{c.amount}</td>
-                          <td className="py-3 px-4">{c.status}</td>
-                          <td className="py-3 px-4 text-right space-x-2">
-                            {hasPermission("receipts.view") && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenPrintableReceipt(c, c.receipt || null)}
-                                className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
-                              >
-                                Receipt
-                              </button>
-                            )}
-                            {canVoidContributions && c.status !== "voided" && (
-                              <button
-                                type="button"
-                                onClick={() => handleVoidContribution(c)}
-                                className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 text-xs font-medium hover:bg-rose-100"
-                              >
-                                Void
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))
+                      contributions.map((c) => {
+                        const currCode = c.currency || getBranchCurrency(c.branch_id);
+                        return (
+                          <tr key={c.id} className="hover:bg-emerald-50/40">
+                            <td className="py-3 px-4 whitespace-nowrap">{c.transaction_date}</td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              {c.contributor_name || c.member_name || "Whole Church"}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              {c.category_name || categoryNameById[String(c.category_id)] || "—"}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">{c.payment_method}</td>
+                            <td className="py-3 px-4 font-medium whitespace-nowrap">
+                              {currCode} {c.amount}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">{c.status}</td>
+                            <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                              {hasPermission("receipts.view") && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenPrintableReceipt(c, c.receipt || null)}
+                                  className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                                >
+                                  Receipt
+                                </button>
+                              )}
+                              {canVoidContributions && c.status !== "voided" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleVoidContribution(c)}
+                                  className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 text-xs font-medium hover:bg-rose-100"
+                                >
+                                  Void
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -4890,7 +4897,7 @@ export default function App() {
                         >
                           {branches.map((b) => (
                             <option key={b.id} value={b.id}>
-                              {b.name}
+                              {b.name} ({(b.currency || "GHS").toUpperCase()})
                             </option>
                           ))}
                         </select>
@@ -4995,7 +5002,9 @@ export default function App() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">Amount</label>
+                        <label className="block text-xs font-medium text-emerald-800">
+                          Amount ({getBranchCurrency(contribBranchId)})
+                        </label>
                         <input
                           type="number"
                           step="0.01"
@@ -5133,13 +5142,14 @@ export default function App() {
             </section>
           )}
 
+          {/* Reports & Audits */}
           {activeTab === "reports" && (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-xl font-bold text-emerald-950">Reports & Audits</h2>
                   <p className="text-sm text-emerald-800/80">
-                    Run contribution reports, download CSV exports, and inspect audit logs.
+                    Run contribution reports by branch currency, download CSV exports, and inspect audit logs.
                   </p>
                 </div>
                 {hasPermission("exports.download") && (
@@ -5169,23 +5179,82 @@ export default function App() {
               )}
 
               {hasPermission("reports.view") && (
-                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-semibold text-base text-emerald-950">Contribution Report</h3>
-                    <select
-                      value={reportType}
-                      onChange={(e) => setReportType(e.target.value)}
-                      className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
-                    >
-                      <option value="daily">Daily</option>
-                      <option value="weekly">Weekly (Sun–Sat)</option>
-                      <option value="monthly">Monthly</option>
-                      <option value="yearly">Yearly</option>
-                      <option value="categories">By Category</option>
-                      <option value="departments">By Department</option>
-                      <option value="voided">Voided Entries</option>
-                    </select>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={reportBranchFilter}
+                        onChange={(e) => {
+                          const bId = e.target.value;
+                          setReportBranchFilter(bId);
+                          loadReportsAndAudits(bId, reportType);
+                        }}
+                        className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                      >
+                        <option value="">All Branches</option>
+                        {branches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name} ({(b.currency || "GHS").toUpperCase()})
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={reportType}
+                        onChange={(e) => setReportType(e.target.value)}
+                        className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                      >
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly (Sun–Sat)</option>
+                        <option value="monthly">Monthly</option>
+                        <option value="yearly">Yearly</option>
+                        <option value="categories">By Category</option>
+                        <option value="departments">By Department</option>
+                        <option value="voided">Voided Entries</option>
+                      </select>
+                    </div>
                   </div>
+
+                  {reportResult && !Array.isArray(reportResult) && reportResult.posted_total !== undefined && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+                      <div className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-100">
+                        <span className="text-xs text-emerald-700 block">Currency</span>
+                        <span className="font-bold text-emerald-950">
+                          {reportResult.currency || getBranchCurrency(reportBranchFilter)}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-100">
+                        <span className="text-xs text-emerald-700 block">Posted Total</span>
+                        <span className="font-bold text-emerald-950">
+                          {reportResult.currency || getBranchCurrency(reportBranchFilter)}{" "}
+                          {reportResult.posted_total}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-100">
+                        <span className="text-xs text-emerald-700 block">Posted Count</span>
+                        <span className="font-bold text-emerald-950">
+                          {reportResult.posted_count ?? 0}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {Array.isArray(reportResult?.by_branch) && reportResult.by_branch.length > 0 && (
+                    <div className="border border-emerald-100 rounded-lg p-3 space-y-1.5 text-xs">
+                      <div className="font-semibold text-emerald-950">Breakdown by Branch Currency</div>
+                      <div className="divide-y divide-emerald-50">
+                        {reportResult.by_branch.map((bb) => (
+                          <div key={bb.branch_id} className="py-1.5 flex items-center justify-between">
+                            <span className="font-medium text-emerald-950">{bb.branch_name}</span>
+                            <span className="font-semibold text-emerald-900">
+                              {bb.currency} {bb.posted_total} ({bb.posted_count})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <pre className="bg-emerald-50/40 border border-emerald-100 rounded-lg p-3 text-xs overflow-x-auto">
                     {JSON.stringify(reportResult, null, 2)}
                   </pre>
@@ -5206,7 +5275,7 @@ export default function App() {
                       />
                       <button
                         type="button"
-                        onClick={loadReportsAndAudits}
+                        onClick={() => loadReportsAndAudits()}
                         className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
                       >
                         Apply
@@ -5238,13 +5307,14 @@ export default function App() {
             </section>
           )}
 
+          {/* Members & Directory — Single-Line Sheet Table with View Modal */}
           {activeTab === "members" && (
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-xl font-bold text-emerald-950">Members & Directory</h2>
                   <p className="text-sm text-emerald-800/80">
-                    Browse the directory list, share the member signup link, view member details, or add/edit records in a modal.
+                    Sheet-style member directory. Click View on any row to inspect full details and actions.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2 w-full sm:w-auto">
@@ -5349,116 +5419,17 @@ export default function App() {
                 </div>
               )}
 
-              {/* Mobile Card List (< md) */}
-              <div className="md:hidden space-y-3">
-                {members.length === 0 ? (
-                  <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
-                    No members found.
-                  </div>
-                ) : (
-                  members.map((m) => {
-                    const reason = m.inactive_reason || inactiveReasons[String(m.id)] || "";
-                    const inviteLink = m.invite_url || memberInviteLinks[String(m.id)] || "";
-                    return (
-                      <div
-                        key={m.id}
-                        className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2.5 text-sm"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="font-semibold text-emerald-950">
-                              {m.first_name} {m.last_name}
-                            </div>
-                            <div className="text-xs text-emerald-800 mt-0.5">{m.phone}</div>
-                            {m.email && (
-                              <div className="text-xs text-emerald-700 break-all">{m.email}</div>
-                            )}
-                          </div>
-                          <span
-                            className={`inline-block text-xs font-medium px-2 py-0.5 rounded shrink-0 ${
-                              m.membership_status === "inactive"
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-emerald-100 text-emerald-800"
-                            }`}
-                          >
-                            {m.membership_status}
-                          </span>
-                        </div>
-
-                        {m.address && (
-                          <div className="text-xs text-emerald-800/80">{m.address}</div>
-                        )}
-
-                        {m.membership_status === "inactive" && reason && (
-                          <div className="text-xs text-amber-800">Reason: {reason}</div>
-                        )}
-
-                        {inviteLink && (
-                          <div>
-                            <a
-                              href={inviteLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-xs text-emerald-700 underline break-all"
-                            >
-                              Member Login Link
-                            </a>
-                          </div>
-                        )}
-
-                        <div className="pt-2 border-t border-emerald-50 flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleViewMemberDetails(m)}
-                            className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
-                          >
-                            View
-                          </button>
-                          {canWriteMembers && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleStartEditMember(m)}
-                                className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium hover:bg-emerald-100"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleGenerateInviteLink(m)}
-                                className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium hover:bg-emerald-100"
-                              >
-                                Resend Invite
-                              </button>
-                              {m.membership_status !== "inactive" && (
-                                <button
-                                  type="button"
-                                  onClick={() => openMarkInactiveModal(m)}
-                                  className="px-2.5 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium hover:bg-amber-100"
-                                >
-                                  Mark Inactive
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* Desktop / Tablet Table (>= md) */}
-              <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
-                <table className="w-full text-left text-sm">
+              {/* Single-Line Sheet Table with Only "View" Action per Row */}
+              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                <table className="w-full text-left text-sm border-collapse">
                   <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
                     <tr>
-                      <th className="py-3 px-4">Name</th>
-                      <th className="py-3 px-4">Phone</th>
-                      <th className="py-3 px-4">Email</th>
-                      <th className="py-3 px-4">Address</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Name</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Branch</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Phone</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Email</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-emerald-50">
@@ -5469,84 +5440,38 @@ export default function App() {
                         </td>
                       </tr>
                     ) : (
-                      members.map((m) => {
-                        const reason = m.inactive_reason || inactiveReasons[String(m.id)] || "";
-                        const inviteLink = m.invite_url || memberInviteLinks[String(m.id)] || "";
-                        return (
-                          <tr key={m.id} className="hover:bg-emerald-50/40">
-                            <td className="py-3 px-4 font-medium">
-                              <div>
-                                {m.first_name} {m.last_name}
-                              </div>
-                              {inviteLink && (
-                                <a
-                                  href={inviteLink}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-xs text-emerald-700 underline"
-                                >
-                                  Member Login Link
-                                </a>
-                              )}
-                            </td>
-                            <td className="py-3 px-4">{m.phone}</td>
-                            <td className="py-3 px-4">{m.email || "—"}</td>
-                            <td className="py-3 px-4">{m.address || "—"}</td>
-                            <td className="py-3 px-4">
-                              <span
-                                className={`inline-block text-xs font-medium px-2 py-0.5 rounded ${
-                                  m.membership_status === "inactive"
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-emerald-100 text-emerald-800"
-                                }`}
-                              >
-                                {m.membership_status}
-                              </span>
-                              {m.membership_status === "inactive" && reason && (
-                                <span className="block text-xs text-emerald-800/75 mt-0.5">
-                                  Reason: {reason}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => handleViewMemberDetails(m)}
-                                className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
-                              >
-                                View
-                              </button>
-                              {canWriteMembers && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartEditMember(m)}
-                                    className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium hover:bg-emerald-100"
-                                  >
-                                    Edit
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleGenerateInviteLink(m)}
-                                    className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium hover:bg-emerald-100"
-                                  >
-                                    Resend Invite
-                                  </button>
-                                  {m.membership_status !== "inactive" && (
-                                    <button
-                                      type="button"
-                                      onClick={() => openMarkInactiveModal(m)}
-                                      className="px-2.5 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium hover:bg-amber-100"
-                                    >
-                                      Mark Inactive
-                                    </button>
-                                  )}
-                                </>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })
+                      members.map((m) => (
+                        <tr key={m.id} className="hover:bg-emerald-50/40">
+                          <td className="py-2.5 px-4 font-medium whitespace-nowrap">
+                            {m.first_name} {m.last_name}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            {branchNameById[String(m.branch_id)] || "—"}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">{m.phone || "—"}</td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">{m.email || "—"}</td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-block text-xs font-medium px-2 py-0.5 rounded ${
+                                m.membership_status === "inactive"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {m.membership_status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleViewMemberDetails(m)}
+                              className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                            >
+                              View
+                            </button>
+                          </td>
+                        </tr>
+                      ))
                     )}
                   </tbody>
                 </table>
@@ -5560,7 +5485,7 @@ export default function App() {
                         <h3 className="text-lg font-bold text-emerald-950">
                           {viewedMember.first_name} {viewedMember.last_name}
                         </h3>
-                        <p className="text-xs text-emerald-700">Member Details & Vital Information</p>
+                        <p className="text-xs text-emerald-700">Member Details & Actions</p>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {canViewAllContributions && (
@@ -5645,8 +5570,17 @@ export default function App() {
                         <span className="text-xs text-emerald-700 block">Membership Status</span>
                         <span className="font-medium">{viewedMember.membership_status || "active"}</span>
                       </div>
+                      <div>
+                        <span className="text-xs text-emerald-700 block">Linked User Account</span>
+                        <span className="font-medium">
+                          {viewedMember.user_id
+                            ? users.find((u) => String(u.id) === String(viewedMember.user_id))?.full_name ||
+                              viewedMember.user_id
+                            : "None"}
+                        </span>
+                      </div>
                       {(viewedMember.inactive_reason || inactiveReasons[String(viewedMember.id)]) && (
-                        <div className="sm:col-span-2 md:col-span-3">
+                        <div className="sm:col-span-2">
                           <span className="text-xs text-emerald-700 block">Inactive Reason</span>
                           <span className="font-medium text-amber-800">
                             {viewedMember.inactive_reason || inactiveReasons[String(viewedMember.id)]}
@@ -5916,15 +5850,33 @@ export default function App() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">Residential Address</label>
-                        <input
-                          type="text"
-                          value={memberForm.address}
-                          onChange={(e) => setMemberForm((p) => ({ ...p, address: e.target.value }))}
-                          placeholder="Street, house/GPS, suburb, city"
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                        />
+                        <label className="block text-xs font-medium text-emerald-800">
+                          Link User Account (Optional)
+                        </label>
+                        <select
+                          value={memberForm.user_id}
+                          onChange={(e) => setMemberForm((p) => ({ ...p, user_id: e.target.value }))}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="">No linked user account</option>
+                          {users.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.full_name} ({u.email || u.phone || "user"})
+                            </option>
+                          ))}
+                        </select>
                       </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-emerald-800">Residential Address</label>
+                      <input
+                        type="text"
+                        value={memberForm.address}
+                        onChange={(e) => setMemberForm((p) => ({ ...p, address: e.target.value }))}
+                        placeholder="Street, house/GPS, suburb, city"
+                        className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      />
                     </div>
 
                     <div className="flex justify-end gap-2 pt-2">
@@ -5948,6 +5900,7 @@ export default function App() {
             </section>
           )}
 
+          {/* Newsletter & Announcements */}
           {activeTab === "announcements" && (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -6232,6 +6185,7 @@ export default function App() {
             </section>
           )}
 
+          {/* Roles & Permissions */}
           {activeTab === "roles" && canManageRoles && (
             <section className="space-y-6">
               <div>
