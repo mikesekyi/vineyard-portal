@@ -94,7 +94,6 @@ class ResetPasswordRequest(BaseModel):
 
 class ChurchSignupRequest(BaseModel):
     church_name: str = Field(..., min_length=2, max_length=200)
-    currency: str = Field(default="GHS", min_length=3, max_length=10)
     main_branch_name: str = Field(default="Main Branch", min_length=1, max_length=150)
     branch_address: Optional[str] = None
     branch_phone: Optional[str] = Field(default=None, max_length=20)
@@ -106,9 +105,11 @@ class ChurchSignupRequest(BaseModel):
 
 def _build_profile_payload(db: Session, user: User) -> dict:
     role_name, perms = get_user_permissions(db, user)
+    church = db.scalar(select(Church).where(Church.id == user.church_id))
     base = UserProfileResponse.model_validate(user).model_dump()
     base["role_name"] = role_name
     base["permissions"] = sorted(perms)
+    base["church_name"] = church.name if church else None
     return base
 
 
@@ -322,7 +323,6 @@ def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -
     church = Church(
         name=payload.church_name.strip(),
         slug=slug,
-        currency=payload.currency.strip().upper(),
     )
     db.add(church)
     db.flush()
@@ -332,6 +332,7 @@ def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -
         name=payload.main_branch_name.strip(),
         address=payload.branch_address.strip() if payload.branch_address else None,
         phone=payload.branch_phone.strip() if payload.branch_phone else None,
+        currency="GHS",
         is_main=True,
         status="active",
     )

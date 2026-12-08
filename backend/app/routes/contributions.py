@@ -33,6 +33,25 @@ FINANCE_WRITE_ROLES = ("super_admin", "church_admin", "treasurer")
 CATEGORY_ADMIN_ROLES = ("super_admin", "church_admin")
 
 
+def _resolve_branch_currency(
+    db: Session,
+    *,
+    church_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    branch: Branch | None = None,
+    church: Church | None = None,
+) -> str:
+    resolved_branch = branch or db.scalar(
+        select(Branch).where(Branch.id == branch_id, Branch.church_id == church_id)
+    )
+    if resolved_branch and resolved_branch.currency:
+        return resolved_branch.currency.strip().upper()
+    resolved_church = church or db.scalar(select(Church).where(Church.id == church_id))
+    if resolved_church and resolved_church.currency:
+        return resolved_church.currency.strip().upper()
+    return "GHS"
+
+
 def _serialize_category(cat: ContributionCategory) -> dict:
     return {
         "id": str(cat.id),
@@ -43,11 +62,16 @@ def _serialize_category(cat: ContributionCategory) -> dict:
     }
 
 
-def _serialize_contribution(contrib: Contribution, receipt_number: str | None = None) -> dict:
+def _serialize_contribution(
+    contrib: Contribution,
+    receipt_number: str | None = None,
+    currency: str | None = None,
+) -> dict:
     return {
         "id": str(contrib.id),
         "church_id": str(contrib.church_id),
         "branch_id": str(contrib.branch_id),
+        "currency": currency,
         "contributor_type": contrib.contributor_type,
         "member_id": str(contrib.member_id) if contrib.member_id else None,
         "contributor_name": contrib.contributor_name,
@@ -68,14 +92,23 @@ def _serialize_contribution(contrib: Contribution, receipt_number: str | None = 
     }
 
 
-def _to_contribution_response(db: Session, contrib: Contribution) -> ContributionResponse:
+def _to_contribution_response(
+    db: Session,
+    contrib: Contribution,
+    branch_currency_map: dict[uuid.UUID, str] | None = None,
+) -> ContributionResponse:
     receipt = db.scalar(
         select(Receipt).where(
             Receipt.contribution_id == contrib.id,
             Receipt.church_id == contrib.church_id,
         )
     )
-    return ContributionResponse(
+    resolved_currency = (
+        branch_currency_map.get(contrib.branch_id)
+        if branch_currency_map and contrib.branch_id in branch_currency_map
+        else _resolve_branch_currency(db, church_id=contrib.church_id, branch_id=contrib.branch_id)
+    )
+    resp = ContributionResponse(
         id=contrib.id,
         church_id=contrib.church_id,
         branch_id=contrib.branch_id,
@@ -98,6 +131,9 @@ def _to_contribution_response(db: Session, contrib: Contribution) -> Contributio
         created_at=contrib.created_at,
         receipt=ReceiptResponse.model_validate(receipt) if receipt else None,
     )
+    if "currency" in ContributionResponse.model_fields:
+        resp.currency = resolved_currency
+    return resp
 
 
 def _enforce_branch_scope_for_write(db: Session, current_user: User, target_branch_id: uuid.UUID) -> None:
@@ -189,6 +225,13 @@ def _create_contribution_with_receipt(
     church.receipt_sequence += 1
     seq = church.receipt_sequence
     receipt_number = f"VY-{transaction_date.year}-{seq:06d}"
+    branch_currency = _resolve_branch_currency(
+        db,
+        church_id=church_id,
+        branch_id=branch_id,
+        branch=branch,
+        church=church,
+    )
 
     contrib = Contribution(
         church_id=church_id,
@@ -227,7 +270,11 @@ def _create_contribution_with_receipt(
             action="contribution.recorded",
             table_name="contributions",
             record_id=contrib.id,
-            new_value=_serialize_contribution(contrib, receipt_number=receipt.receipt_number),
+            new_value=_serialize_contribution(
+                contrib,
+                receipt_number=receipt.receipt_number,
+                currency=branch_currency,
+            ),
         )
     )
     return contrib, receipt
@@ -388,7 +435,12 @@ def list_contributions(
 
     stmt = stmt.order_by(Contribution.transaction_date.desc(), Contribution.created_at.desc())
     items = list(db.scalars(stmt).all())
-    return [_to_contribution_response(db, item) for item in items]
+
+    branches = list(db.scalars(select(Branch).where(Branch.church_id == current_user.church_id)).all())
+    branch_currency_map = {
+        b.id: (b.currency or "GHS").strip().upper() for b in branches
+    }
+    return [_to_contribution_response(db, item, branch_currency_map) for item in items]
 
 
 @router.get("/contributions/{contribution_id}", response_model=ContributionResponse)
@@ -504,7 +556,10 @@ def void_contribution(
             detail=f"Contribution cannot be voided when status is '{contrib.status}'",
         )
 
-    old_snapshot = _serialize_contribution(contrib)
+    branch_currency = _resolve_branch_currency(
+        db, church_id=contrib.church_id, branch_id=contrib.branch_id
+    )
+    old_snapshot = _serialize_contribution(contrib, currency=branch_currency)
     contrib.status = "voided"
     contrib.voided_by = current_user.id
     contrib.voided_at = datetime.now(timezone.utc)
@@ -519,7 +574,7 @@ def void_contribution(
             table_name="contributions",
             record_id=contrib.id,
             old_value=old_snapshot,
-            new_value=_serialize_contribution(contrib),
+            new_value=_serialize_contribution(contrib, currency=branch_currency),
         )
     )
     db.commit()
@@ -562,7 +617,10 @@ def replace_contribution(
             detail="Contribution has already been replaced",
         )
 
-    old_snapshot = _serialize_contribution(original)
+    orig_currency = _resolve_branch_currency(
+        db, church_id=original.church_id, branch_id=original.branch_id
+    )
+    old_snapshot = _serialize_contribution(original, currency=orig_currency)
     now = datetime.now(timezone.utc)
     original.status = "voided"
     original.voided_by = current_user.id
@@ -578,7 +636,7 @@ def replace_contribution(
             table_name="contributions",
             record_id=original.id,
             old_value=old_snapshot,
-            new_value=_serialize_contribution(original),
+            new_value=_serialize_contribution(original, currency=orig_currency),
         )
     )
 

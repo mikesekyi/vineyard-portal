@@ -120,6 +120,7 @@ def _serialize_branch(branch: Branch) -> dict:
         "name": branch.name,
         "address": branch.address,
         "phone": branch.phone,
+        "currency": branch.currency,
         "is_main": branch.is_main,
         "status": branch.status,
     }
@@ -446,6 +447,9 @@ def create_branch(
     current_user: User = Depends(require_roles(*CHURCH_ADMIN_ROLES)),
     db: Session = Depends(get_db),
 ) -> Branch:
+    church = db.scalar(select(Church).where(Church.id == current_user.church_id))
+    default_currency = (church.currency if church and church.currency else "GHS").strip().upper()
+
     if payload.is_main:
         existing_mains = db.scalars(
             select(Branch).where(
@@ -461,6 +465,7 @@ def create_branch(
         name=payload.name.strip(),
         address=payload.address.strip() if payload.address else None,
         phone=payload.phone.strip() if payload.phone else None,
+        currency=(payload.currency.strip().upper() if payload.currency else default_currency),
         is_main=payload.is_main,
         status="active",
     )
@@ -526,6 +531,10 @@ def update_branch(
         branch.address = payload.address.strip() or None
     if payload.phone is not None:
         branch.phone = payload.phone.strip() or None
+    if payload.currency is not None:
+        cleaned_curr = payload.currency.strip().upper()
+        if cleaned_curr:
+            branch.currency = cleaned_curr
     if payload.is_main is not None:
         branch.is_main = payload.is_main
     if payload.status is not None:

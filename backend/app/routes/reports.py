@@ -47,6 +47,32 @@ def _period_bounds(period: str, anchor: date) -> tuple[date, date]:
     raise ValueError(f"Unsupported period: {period}")
 
 
+def _resolve_report_currency(
+    db: Session,
+    *,
+    church_id: uuid.UUID,
+    branch_id: Optional[uuid.UUID] = None,
+) -> tuple[str, Optional[str]]:
+    church = db.scalar(select(Church).where(Church.id == church_id))
+    fallback_currency = (
+        church.currency.strip().upper()
+        if church and getattr(church, "currency", None)
+        else "GHS"
+    )
+    if branch_id is not None:
+        branch = db.scalar(
+            select(Branch).where(Branch.id == branch_id, Branch.church_id == church_id)
+        )
+        if branch is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Branch not found",
+            )
+        branch_curr = (branch.currency or fallback_currency).strip().upper()
+        return branch_curr, branch.name
+    return fallback_currency, None
+
+
 @router.get("/contributions-summary")
 def contributions_summary(
     branch_id: Optional[uuid.UUID] = Query(default=None),
@@ -55,8 +81,9 @@ def contributions_summary(
     current_user: User = Depends(require_roles(*REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> dict:
-    church = db.scalar(select(Church).where(Church.id == current_user.church_id))
-    currency = church.currency if church and getattr(church, "currency", None) else "GHS"
+    currency, branch_name = _resolve_report_currency(
+        db, church_id=current_user.church_id, branch_id=branch_id
+    )
 
     base_filters = [Contribution.church_id == current_user.church_id]
     if branch_id is not None:
@@ -104,16 +131,43 @@ def contributions_summary(
         .order_by(Contribution.payment_method.asc())
     ).all()
 
+    by_branch_rows = db.execute(
+        select(
+            Branch.id,
+            Branch.name,
+            Branch.currency,
+            func.coalesce(func.sum(Contribution.amount), Decimal("0.00")),
+            func.count(Contribution.id),
+        )
+        .join(Contribution, Contribution.branch_id == Branch.id)
+        .where(*base_filters, Contribution.status == "posted")
+        .group_by(Branch.id, Branch.name, Branch.currency)
+        .order_by(Branch.name.asc())
+    ).all()
+
     return {
         "currency": currency,
+        "branch_id": str(branch_id) if branch_id else None,
+        "branch_name": branch_name,
         "posted_total": str(Decimal(posted_total).quantize(Decimal("0.01"))),
         "posted_count": posted_count,
         "voided_total": str(Decimal(voided_total).quantize(Decimal("0.01"))),
         "voided_count": voided_count,
+        "by_branch": [
+            {
+                "branch_id": str(bid),
+                "branch_name": bname,
+                "currency": (bcurr or currency).strip().upper(),
+                "posted_total": str(Decimal(btotal).quantize(Decimal("0.01"))),
+                "posted_count": bcount,
+            }
+            for bid, bname, bcurr, btotal, bcount in by_branch_rows
+        ],
         "by_category": [
             {
                 "category_id": str(cid),
                 "category_name": cname,
+                "currency": currency,
                 "posted_total": str(Decimal(ctotal).quantize(Decimal("0.01"))),
                 "posted_count": ccount,
             }
@@ -122,6 +176,7 @@ def contributions_summary(
         "by_payment_method": [
             {
                 "payment_method": method,
+                "currency": currency,
                 "posted_total": str(Decimal(mtotal).quantize(Decimal("0.01"))),
                 "posted_count": mcount,
             }
@@ -140,6 +195,10 @@ def _build_period_report(
     branch_id: Optional[uuid.UUID] = None,
     category_id: Optional[uuid.UUID] = None,
 ) -> dict:
+    currency, branch_name = _resolve_report_currency(
+        db, church_id=church_id, branch_id=branch_id
+    )
+
     filters = [
         Contribution.church_id == church_id,
         Contribution.status == "posted",
@@ -182,18 +241,45 @@ def _build_period_report(
         .order_by(Contribution.payment_method.asc())
     ).all()
 
+    by_branch_rows = db.execute(
+        select(
+            Branch.id,
+            Branch.name,
+            Branch.currency,
+            func.coalesce(func.sum(Contribution.amount), Decimal("0.00")),
+            func.count(Contribution.id),
+        )
+        .join(Contribution, Contribution.branch_id == Branch.id)
+        .where(*filters)
+        .group_by(Branch.id, Branch.name, Branch.currency)
+        .order_by(Branch.name.asc())
+    ).all()
+
     return {
         "period": period,
         "start_date": start_date.isoformat(),
         "end_date": end_date.isoformat(),
         "branch_id": str(branch_id) if branch_id else None,
+        "branch_name": branch_name,
         "category_id": str(category_id) if category_id else None,
+        "currency": currency,
         "posted_total": str(Decimal(total_amount).quantize(Decimal("0.01"))),
         "posted_count": posted_count,
+        "by_branch": [
+            {
+                "branch_id": str(bid),
+                "branch_name": bname,
+                "currency": (bcurr or currency).strip().upper(),
+                "posted_total": str(Decimal(btotal).quantize(Decimal("0.01"))),
+                "posted_count": bcount,
+            }
+            for bid, bname, bcurr, btotal, bcount in by_branch_rows
+        ],
         "by_category": [
             {
                 "category_id": str(cid),
                 "category_name": cname,
+                "currency": currency,
                 "posted_total": str(Decimal(ctotal).quantize(Decimal("0.01"))),
                 "posted_count": ccount,
             }
@@ -202,6 +288,7 @@ def _build_period_report(
         "by_payment_method": [
             {
                 "payment_method": method,
+                "currency": currency,
                 "posted_total": str(Decimal(mtotal).quantize(Decimal("0.01"))),
                 "posted_count": mcount,
             }
@@ -304,6 +391,13 @@ def department_giving_report(
     current_user: User = Depends(require_roles(*REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[dict]:
+    church = db.scalar(select(Church).where(Church.id == current_user.church_id))
+    default_currency = (
+        church.currency.strip().upper()
+        if church and getattr(church, "currency", None)
+        else "GHS"
+    )
+
     contrib_filters = [
         Contribution.church_id == current_user.church_id,
         Contribution.status == "posted",
@@ -320,6 +414,11 @@ def department_giving_report(
     if branch_id is not None:
         dept_stmt = dept_stmt.where(Department.branch_id == branch_id)
     departments = list(db.scalars(dept_stmt.order_by(Department.name.asc())).all())
+
+    branches = list(db.scalars(select(Branch).where(Branch.church_id == current_user.church_id)).all())
+    currency_by_branch = {
+        b.id: (b.currency or default_currency).strip().upper() for b in branches
+    }
 
     primary_dept_rows = db.execute(
         select(MemberDepartment.member_id, MemberDepartment.department_id).where(
@@ -344,6 +443,7 @@ def department_giving_report(
             "department_id": str(d.id),
             "department_name": d.name,
             "branch_id": str(d.branch_id),
+            "currency": currency_by_branch.get(d.branch_id, default_currency),
             "posted_total": str(totals_by_dept[d.id].quantize(Decimal("0.01"))),
             "posted_count": counts_by_dept[d.id],
         }
@@ -359,6 +459,13 @@ def voided_contributions_report(
     current_user: User = Depends(require_roles(*REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[dict]:
+    church = db.scalar(select(Church).where(Church.id == current_user.church_id))
+    default_currency = (
+        church.currency.strip().upper()
+        if church and getattr(church, "currency", None)
+        else "GHS"
+    )
+
     stmt = (
         select(Contribution, Receipt, ContributionCategory, Branch)
         .outerjoin(Receipt, Receipt.contribution_id == Contribution.id)
@@ -385,6 +492,7 @@ def voided_contributions_report(
             "contributor_name": c.contributor_name or c.contributor_type,
             "category_name": cat.name if cat else None,
             "branch_name": br.name if br else None,
+            "currency": (br.currency if br and br.currency else default_currency).strip().upper(),
             "amount": str(Decimal(c.amount).quantize(Decimal("0.01"))),
             "voided_by": str(c.voided_by) if c.voided_by else None,
             "voided_at": c.voided_at.isoformat() if c.voided_at else None,
@@ -441,9 +549,10 @@ def build_member_statement(
     category_id: Optional[uuid.UUID] = None,
 ) -> dict:
     stmt = (
-        select(Contribution, Receipt, ContributionCategory)
+        select(Contribution, Receipt, ContributionCategory, Branch)
         .outerjoin(Receipt, Receipt.contribution_id == Contribution.id)
         .outerjoin(ContributionCategory, ContributionCategory.id == Contribution.category_id)
+        .outerjoin(Branch, Branch.id == Contribution.branch_id)
         .where(
             Contribution.church_id == member.church_id,
             Contribution.member_id == member.id,
@@ -462,8 +571,9 @@ def build_member_statement(
     posted_count = 0
     entries = []
 
-    for c, r, cat in rows:
+    for c, r, cat, br in rows:
         amt = Decimal(c.amount)
+        entry_currency = (br.currency if br and br.currency else "GHS").strip().upper()
         if c.status == "posted":
             posted_total += amt
             posted_count += 1
@@ -472,6 +582,9 @@ def build_member_statement(
                 "id": str(c.id),
                 "transaction_date": c.transaction_date.isoformat(),
                 "receipt_number": r.receipt_number if r else None,
+                "branch_id": str(c.branch_id),
+                "branch_name": br.name if br else None,
+                "currency": entry_currency,
                 "category_id": str(c.category_id),
                 "category_name": cat.name if cat else None,
                 "payment_method": c.payment_method,

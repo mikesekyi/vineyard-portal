@@ -20,6 +20,7 @@ class BranchCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=150)
     address: Optional[str] = None
     phone: Optional[str] = Field(default=None, max_length=20)
+    currency: Optional[str] = Field(default="GHS", min_length=2, max_length=10)
     is_main: bool = False
 
 
@@ -27,6 +28,7 @@ class BranchUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=150)
     address: Optional[str] = None
     phone: Optional[str] = Field(default=None, max_length=20)
+    currency: Optional[str] = Field(default=None, min_length=2, max_length=10)
     is_main: Optional[bool] = None
     status: Optional[str] = Field(default=None, pattern="^(active|inactive)$")
 
@@ -37,6 +39,7 @@ class BranchResponse(BaseModel):
     name: str
     address: Optional[str] = None
     phone: Optional[str] = None
+    currency: str
     is_main: bool
     status: str
     created_at: datetime
