@@ -4,6 +4,11 @@ import { QRCodeSVG } from "qrcode.react";
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
+const AUTH_BG_IMAGES = [
+  "/auth-bg.jpg",
+  "https://images.unsplash.com/photo-1506377247377-2a5b3b417ebb?auto=format&fit=crop&w=1600&q=80",
+];
+
 const TOKEN_KEYS = {
   access: "vineyard_access_token",
   refresh: "vineyard_refresh_token",
@@ -180,11 +185,21 @@ export default function App() {
     return "login";
   });
 
+  const [bgIndex, setBgIndex] = useState(0);
   const [loginIdentifier, setLoginIdentifier] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [authError, setAuthError] = useState("");
   const [authInfo, setAuthInfo] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  // Change password modal state
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [currentPasswordInput, setCurrentPasswordInput] = useState("");
+  const [changeNewPasswordInput, setChangeNewPasswordInput] = useState("");
+  const [changeConfirmPasswordInput, setChangeConfirmPasswordInput] = useState("");
+  const [changePasswordMsg, setChangePasswordMsg] = useState("");
+  const [changePasswordError, setChangePasswordError] = useState("");
+  const [changePasswordSubmitting, setChangePasswordSubmitting] = useState(false);
 
   // Church signup form
   const [churchSignupForm, setChurchSignupForm] = useState({
@@ -320,6 +335,9 @@ export default function App() {
 
   useEffect(() => {
     profileRef.current = profile;
+    if (profile?.must_change_password) {
+      setChangePasswordOpen(true);
+    }
   }, [profile]);
 
   useEffect(() => {
@@ -784,6 +802,43 @@ export default function App() {
     }
   };
 
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setChangePasswordError("");
+    setChangePasswordMsg("");
+    if (changeNewPasswordInput.length < 8) {
+      setChangePasswordError("New password must be at least 8 characters.");
+      return;
+    }
+    if (changeNewPasswordInput !== changeConfirmPasswordInput) {
+      setChangePasswordError("New passwords do not match.");
+      return;
+    }
+    setChangePasswordSubmitting(true);
+    try {
+      await apiFetch("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          current_password: currentPasswordInput,
+          new_password: changeNewPasswordInput,
+        }),
+      });
+      setCurrentPasswordInput("");
+      setChangeNewPasswordInput("");
+      setChangeConfirmPasswordInput("");
+      setChangePasswordMsg("Password changed successfully.");
+      setProfile((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+      setTimeout(() => {
+        setChangePasswordOpen(false);
+        setChangePasswordMsg("");
+      }, 900);
+    } catch (err) {
+      setChangePasswordError(err.message || "Unable to change password.");
+    } finally {
+      setChangePasswordSubmitting(false);
+    }
+  };
+
   const handleChurchSignup = async (e) => {
     e.preventDefault();
     setAuthError("");
@@ -927,6 +982,7 @@ export default function App() {
       setDepartments([]);
       setMembers([]);
       setDrawerOpen(false);
+      setChangePasswordOpen(false);
       setAuthMode("login");
     }
   };
@@ -1172,18 +1228,37 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#f5faf7] text-emerald-950 flex items-center justify-center p-6">
         <div className="bg-white border border-emerald-200 rounded-2xl px-6 py-5 shadow-sm text-sm font-medium">
-          Loading VineYard workspace...
+          Loading The VineYard workspace...
         </div>
       </div>
     );
   }
 
   if (!profile) {
+    const activeBgUrl = AUTH_BG_IMAGES[bgIndex] || AUTH_BG_IMAGES[0];
+
     return (
-      <div className="min-h-screen bg-[#f5faf7] text-emerald-950 flex items-center justify-center p-4">
-        <div className="w-full max-w-lg bg-white border border-emerald-200 rounded-2xl shadow-sm p-6 space-y-5">
+      <div
+        className="min-h-screen bg-emerald-950 text-emerald-950 flex items-center justify-center p-4 bg-cover bg-center relative"
+        style={{ backgroundImage: `url('${activeBgUrl}')` }}
+      >
+        <img
+          src={activeBgUrl}
+          alt=""
+          aria-hidden="true"
+          onError={() => {
+            if (bgIndex + 1 < AUTH_BG_IMAGES.length) {
+              setBgIndex((idx) => idx + 1);
+            }
+          }}
+          className="hidden"
+        />
+        {/* 45% opacity overlay over background image for all sign-in / sign-up / auth visitors */}
+        <div className="absolute inset-0 bg-emerald-950/45" />
+
+        <div className="relative z-10 w-full max-w-lg bg-white/95 backdrop-blur-sm border border-emerald-200 rounded-2xl shadow-xl p-6 space-y-5">
           <div className="text-center space-y-1">
-            <h1 className="text-2xl font-bold tracking-tight text-emerald-950">VineYard</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-emerald-950">The VineYard</h1>
             <p className="text-sm text-emerald-700">Church Management &amp; Operations Platform</p>
           </div>
 
@@ -1210,7 +1285,7 @@ export default function App() {
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
                   placeholder="admin@vineyard.local or +233..."
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
               <div>
@@ -1223,7 +1298,7 @@ export default function App() {
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
               <button
@@ -1274,7 +1349,7 @@ export default function App() {
                     onChange={(e) =>
                       setChurchSignupForm((p) => ({ ...p, church_name: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
@@ -1288,7 +1363,7 @@ export default function App() {
                       setChurchSignupForm((p) => ({ ...p, currency: e.target.value }))
                     }
                     placeholder="GHS"
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
               </div>
@@ -1303,7 +1378,7 @@ export default function App() {
                   onChange={(e) =>
                     setChurchSignupForm((p) => ({ ...p, main_branch_name: e.target.value }))
                   }
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div>
@@ -1317,7 +1392,7 @@ export default function App() {
                   onChange={(e) =>
                     setChurchSignupForm((p) => ({ ...p, admin_full_name: e.target.value }))
                   }
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1331,7 +1406,7 @@ export default function App() {
                     onChange={(e) =>
                       setChurchSignupForm((p) => ({ ...p, admin_email: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
@@ -1344,7 +1419,7 @@ export default function App() {
                     onChange={(e) =>
                       setChurchSignupForm((p) => ({ ...p, admin_phone: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
               </div>
@@ -1357,7 +1432,7 @@ export default function App() {
                   onChange={(e) =>
                     setChurchSignupForm((p) => ({ ...p, password: e.target.value }))
                   }
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <button
@@ -1392,7 +1467,7 @@ export default function App() {
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, first_name: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
@@ -1406,7 +1481,7 @@ export default function App() {
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, last_name: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
               </div>
@@ -1420,7 +1495,7 @@ export default function App() {
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, phone: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
@@ -1431,7 +1506,7 @@ export default function App() {
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, email: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
               </div>
@@ -1460,7 +1535,7 @@ export default function App() {
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, date_of_birth: e.target.value }))
                     }
-                    className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                   />
                 </div>
               </div>
@@ -1472,7 +1547,7 @@ export default function App() {
                   onChange={(e) =>
                     setMemberSignupForm((p) => ({ ...p, address: e.target.value }))
                   }
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <button
@@ -1519,7 +1594,7 @@ export default function App() {
                   required
                   value={inviteTokenInput}
                   onChange={(e) => setInviteTokenInput(e.target.value)}
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div>
@@ -1531,7 +1606,7 @@ export default function App() {
                   required
                   value={newPasswordInput}
                   onChange={(e) => setNewPasswordInput(e.target.value)}
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div>
@@ -1543,7 +1618,7 @@ export default function App() {
                   required
                   value={confirmPasswordInput}
                   onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <button
@@ -1575,7 +1650,7 @@ export default function App() {
                   required
                   value={forgotIdentifier}
                   onChange={(e) => setForgotIdentifier(e.target.value)}
-                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <button
@@ -1685,7 +1760,7 @@ export default function App() {
 
         <div className="text-center leading-tight">
           <div className="font-bold text-base text-emerald-950">
-            {church?.name || "VineYard"}
+            {church?.name || "The VineYard"}
           </div>
           <div className="text-xs text-emerald-700">
             {currentBranchObj?.name || "Main Branch"} • {roleName || "member"}
@@ -1710,9 +1785,9 @@ export default function App() {
               <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
                 <div>
                   <div className="font-bold text-sm text-emerald-950">
-                    {profile.full_name || profile.email || "Signed In User"}
+                    {church?.name || "The VineYard"}
                   </div>
-                  <div className="text-xs text-emerald-700">{roleName || "member"}</div>
+                  <div className="text-xs text-emerald-700">Menu</div>
                 </div>
                 <button
                   type="button"
@@ -1752,14 +1827,129 @@ export default function App() {
               </nav>
             </div>
 
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full mt-4 py-2 rounded-lg border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 cursor-pointer"
-            >
-              Sign Out
-            </button>
+            <div className="pt-4 mt-4 border-t border-emerald-100 space-y-2">
+              <div className="px-1">
+                <div className="font-bold text-xs text-emerald-950">
+                  {profile.full_name || profile.email || "Signed In User"}
+                </div>
+                <div className="text-[11px] text-emerald-700">{roleName || "member"}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setChangePasswordError("");
+                  setChangePasswordMsg("");
+                  setDrawerOpen(false);
+                  setChangePasswordOpen(true);
+                }}
+                className="w-full py-2 rounded-lg border border-emerald-200 text-emerald-900 text-xs font-semibold hover:bg-emerald-50 cursor-pointer"
+              >
+                Change Password
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full py-2 rounded-lg border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
           </aside>
+        </div>
+      )}
+
+      {/* Change Password Modal */}
+      {changePasswordOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="w-full max-w-md bg-white border border-emerald-200 rounded-2xl shadow-lg p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-emerald-100 pb-2.5">
+              <h2 className="text-base font-bold text-emerald-950">Change Password</h2>
+              {!profile?.must_change_password && (
+                <button
+                  type="button"
+                  onClick={() => setChangePasswordOpen(false)}
+                  className="px-2 py-1 text-xs rounded border border-emerald-200 text-emerald-800 cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
+            {profile?.must_change_password && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg px-3 py-2">
+                You must set a new password before continuing.
+              </div>
+            )}
+            {changePasswordError && (
+              <div className="bg-red-50 border border-red-200 text-red-800 text-xs rounded-lg px-3 py-2">
+                {changePasswordError}
+              </div>
+            )}
+            {changePasswordMsg && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-lg px-3 py-2">
+                {changePasswordMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleChangePassword} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-emerald-900 mb-1">
+                  Current Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={currentPasswordInput}
+                  onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-900 mb-1">
+                  New Password (min 8 characters)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={changeNewPasswordInput}
+                  onChange={(e) => setChangeNewPasswordInput(e.target.value)}
+                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-900 mb-1">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={changeConfirmPasswordInput}
+                  onChange={(e) => setChangeConfirmPasswordInput(e.target.value)}
+                  className="w-full rounded-lg border border-emerald-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                {!profile?.must_change_password && (
+                  <button
+                    type="button"
+                    onClick={() => setChangePasswordOpen(false)}
+                    className="px-3.5 py-2 rounded-lg border border-emerald-200 text-xs font-semibold text-emerald-900 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={changePasswordSubmitting}
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {changePasswordSubmitting ? "Updating..." : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
