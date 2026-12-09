@@ -308,6 +308,32 @@ export default function App() {
   const [qrCheckInEventId, setQrCheckInEventId] = useState("");
   const [statusBanner, setStatusBanner] = useState("");
 
+  const isLoadingWorkspaceRef = useRef(false);
+  const loadedTokenRef = useRef("");
+  const profileRef = useRef(null);
+  const myMemberDeptsRef = useRef([]);
+  const filterStateRef = useRef({
+    memberBranchFilter: "",
+    memberStatusFilter: "",
+    memberSearch: "",
+  });
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  useEffect(() => {
+    myMemberDeptsRef.current = myMemberDepts;
+  }, [myMemberDepts]);
+
+  useEffect(() => {
+    filterStateRef.current = {
+      memberBranchFilter,
+      memberStatusFilter,
+      memberSearch,
+    };
+  }, [memberBranchFilter, memberStatusFilter, memberSearch]);
+
   const roleName = useMemo(
     () => (profile?.role_name || profile?.role?.name || "").toLowerCase(),
     [profile]
@@ -316,7 +342,9 @@ export default function App() {
   const permissionsSet = useMemo(() => {
     const raw = profile?.permissions || profile?.role?.permissions || [];
     if (Array.isArray(raw)) {
-      return new Set(raw.map((p) => (typeof p === "string" ? p : p?.key || p?.name)).filter(Boolean));
+      return new Set(
+        raw.map((p) => (typeof p === "string" ? p : p?.key || p?.name)).filter(Boolean)
+      );
     }
     return new Set();
   }, [profile]);
@@ -412,7 +440,6 @@ export default function App() {
     [branchMap, church, branches]
   );
 
-  // Detect if current user is HOD or Assistant HOD in any department
   const isAnyDeptLeader = useMemo(() => {
     if (!profile) return false;
     const currentUserId = String(profile.id || "");
@@ -458,23 +485,24 @@ export default function App() {
 
   const canManageDepartments =
     hasPermission("departments.write") || isGlobalAdmin || isBranchAdmin;
-  const canAssignDeptRoles =
-    canManageDepartments || isAnyDeptLeader;
+  const canAssignDeptRoles = canManageDepartments || isAnyDeptLeader;
 
   const loadSelfMemberContext = useCallback(async () => {
-    if (!accessToken) return;
+    if (!accessToken) return [];
+    let rawDepts = [];
     try {
       const res = await apiFetch("/api/me/member");
       const resolvedMember =
         res?.member ?? (res && (res.first_name || res.id) ? res : null);
       setMyMemberProfile(resolvedMember);
 
-      const rawDepts = Array.isArray(res?.departments)
+      rawDepts = Array.isArray(res?.departments)
         ? res.departments
         : Array.isArray(resolvedMember?.departments)
         ? resolvedMember.departments
         : [];
       setMyMemberDepts(rawDepts);
+      myMemberDeptsRef.current = rawDepts;
 
       if (resolvedMember) {
         setMyEditForm({
@@ -486,6 +514,7 @@ export default function App() {
     } catch {
       setMyMemberProfile(null);
       setMyMemberDepts([]);
+      myMemberDeptsRef.current = [];
     }
 
     try {
@@ -494,80 +523,92 @@ export default function App() {
     } catch {
       setMyContributions([]);
     }
+
+    return rawDepts;
   }, [accessToken, apiFetch]);
 
-  const loadDepartmentsAndMembers = useCallback(async () => {
-    if (!accessToken) return;
+  const loadDepartmentsAndMembers = useCallback(
+    async (explicitMemberDepts) => {
+      if (!accessToken) return;
+      const sourceMemberDepts = Array.isArray(explicitMemberDepts)
+        ? explicitMemberDepts
+        : myMemberDeptsRef.current || [];
 
-    let deptList = [];
-    try {
-      const res = await apiFetch("/api/departments");
-      deptList = Array.isArray(res) ? res : [];
-    } catch {
-      deptList = [];
-    }
-
-    // Merge any departments from myMemberDepts if /api/departments was empty or filtered
-    const mergedById = new Map();
-    for (const d of deptList) {
-      const id = String(d.id || d.department_id || "");
-      if (id) mergedById.set(id, { ...d, id });
-    }
-    for (const d of myMemberDepts) {
-      const id = String(d.department_id || d.id || "");
-      if (id && !mergedById.has(id)) {
-        mergedById.set(id, {
-          id,
-          name: d.department_name || d.name || "Department",
-          branch_id: d.branch_id || "",
-          description: d.description || "",
-          role: d.role || "member",
-        });
-      }
-    }
-    const finalDepts = Array.from(mergedById.values());
-    setDepartments(finalDepts);
-
-    if (hasPermission("members.view") || isGlobalAdmin || isBranchAdmin) {
+      let deptList = [];
       try {
-        const params = new URLSearchParams();
-        if (memberBranchFilter) params.set("branch_id", memberBranchFilter);
-        if (memberStatusFilter) params.set("membership_status", memberStatusFilter);
-        if (memberSearch.trim()) params.set("q", memberSearch.trim());
-        const qs = params.toString() ? `?${params.toString()}` : "";
-        const mRes = await apiFetch(`/api/members${qs}`);
-        setMembers(Array.isArray(mRes) ? mRes : []);
+        const res = await apiFetch("/api/departments");
+        deptList = Array.isArray(res) ? res : [];
       } catch {
-        setMembers([]);
+        deptList = [];
       }
-    }
 
-    // Load department member rosters so HOD/member roles can be inspected
-    const nextMap = {};
-    await Promise.all(
-      finalDepts.map(async (dept) => {
-        try {
-          const dMembers = await apiFetch(`/api/departments/${dept.id}/members`);
-          if (Array.isArray(dMembers)) {
-            nextMap[String(dept.id)] = dMembers;
-          }
-        } catch {
-          // Ignore if endpoint is not accessible for non-leader member
+      const mergedById = new Map();
+      for (const d of deptList) {
+        const id = String(d.id || d.department_id || "");
+        if (id) mergedById.set(id, { ...d, id });
+      }
+      for (const d of sourceMemberDepts) {
+        const id = String(d.department_id || d.id || "");
+        if (id && !mergedById.has(id)) {
+          mergedById.set(id, {
+            id,
+            name: d.department_name || d.name || "Department",
+            branch_id: d.branch_id || "",
+            description: d.description || "",
+            role: d.role || "member",
+          });
         }
-      })
-    );
-    setMemberDeptMap(nextMap);
-  }, [
-    accessToken,
-    apiFetch,
-    myMemberDepts,
-    hasPermission,
-    isGlobalAdmin,
-    isBranchAdmin,
-    memberBranchFilter,
-    memberStatusFilter,
-    memberSearch,
-  ]);
+      }
+      const finalDepts = Array.from(mergedById.values());
+      setDepartments(finalDepts);
+
+      const currentProfile = profileRef.current;
+      const curRole = String(
+        currentProfile?.role_name || currentProfile?.role?.name || ""
+      ).toLowerCase();
+      const curAdmin =
+        curRole === "super_admin" ||
+        curRole === "church_admin" ||
+        Boolean(currentProfile?.is_superuser) ||
+        curRole === "branch_admin";
+
+      const {
+        memberBranchFilter: brFilter,
+        memberStatusFilter: stFilter,
+        memberSearch: qSearch,
+      } = filterStateRef.current;
+
+      if (curAdmin) {
+        try {
+          const params = new URLSearchParams();
+          if (brFilter) params.set("branch_id", brFilter);
+          if (stFilter) params.set("membership_status", stFilter);
+          if (qSearch.trim()) params.set("q", qSearch.trim());
+          const qs = params.toString() ? `?${params.toString()}` : "";
+          const mRes = await apiFetch(`/api/members${qs}`);
+          setMembers(Array.isArray(mRes) ? mRes : []);
+        } catch {
+          setMembers([]);
+        }
+      }
+
+      const nextMap = {};
+      await Promise.all(
+        finalDepts.map(async (dept) => {
+          try {
+            const dMembers = await apiFetch(`/api/departments/${dept.id}/members`);
+            if (Array.isArray(dMembers)) {
+              nextMap[String(dept.id)] = dMembers;
+            }
+          } catch {
+            // Ignore if endpoint is not accessible for non-leader member
+          }
+        })
+      );
+      setMemberDeptMap(nextMap);
+    },
+    [accessToken, apiFetch]
+  );
 
   const loadDepartmentWorkspace = useCallback(
     async (deptId) => {
@@ -595,7 +636,9 @@ export default function App() {
         setDeptProjects(Array.isArray(projRes) ? projRes : []);
       } catch {
         try {
-          const altProjRes = await apiFetch(`/api/department-finance/projects?department_id=${deptId}`);
+          const altProjRes = await apiFetch(
+            `/api/department-finance/projects?department_id=${deptId}`
+          );
           setDeptProjects(Array.isArray(altProjRes) ? altProjRes : []);
         } catch {
           setDeptProjects([]);
@@ -605,79 +648,90 @@ export default function App() {
     [accessToken, apiFetch]
   );
 
-  const loadCoreWorkspace = useCallback(async () => {
-    if (!accessToken) return;
-    setAuthLoading(true);
-    try {
-      const me = await apiFetch("/api/auth/me");
-      setProfile(me);
+  const loadCoreWorkspace = useCallback(
+    async (forceReload = false) => {
+      if (!accessToken) return;
+      if (isLoadingWorkspaceRef.current) return;
+      if (!forceReload && loadedTokenRef.current === accessToken && profileRef.current) {
+        return;
+      }
 
-      const [churchRes, branchRes] = await Promise.all([
-        apiFetch("/api/church").catch(() => null),
-        apiFetch("/api/branches").catch(() => []),
-      ]);
-      if (churchRes) setChurch(churchRes);
-      if (Array.isArray(branchRes)) setBranches(branchRes);
+      isLoadingWorkspaceRef.current = true;
+      if (!profileRef.current) {
+        setAuthLoading(true);
+      }
 
-      await loadSelfMemberContext();
-      await loadDepartmentsAndMembers();
+      try {
+        const me = await apiFetch("/api/auth/me");
+        setProfile(me);
+        profileRef.current = me;
+        loadedTokenRef.current = accessToken;
 
-      if (hasPermission("contributions.view") || isGlobalAdmin || isBranchAdmin) {
-        const [contribRes, catRes] = await Promise.all([
-          apiFetch("/api/contributions").catch(() => []),
-          apiFetch("/api/contribution-categories").catch(() => []),
+        const [churchRes, branchRes] = await Promise.all([
+          apiFetch("/api/church").catch(() => null),
+          apiFetch("/api/branches").catch(() => []),
         ]);
-        setContributions(Array.isArray(contribRes) ? contribRes : []);
-        setCategories(Array.isArray(catRes) ? catRes : []);
-      }
+        if (churchRes) setChurch(churchRes);
+        if (Array.isArray(branchRes)) setBranches(branchRes);
 
-      if (hasPermission("reports.view") || isGlobalAdmin || isBranchAdmin) {
-        const summaryRes = await apiFetch("/api/reports/daily").catch(() => null);
-        setDashboardSummary(summaryRes);
-      }
+        const loadedMemberDepts = await loadSelfMemberContext();
+        await loadDepartmentsAndMembers(loadedMemberDepts);
 
-      const [annRes, evRes, welRes] = await Promise.all([
-        apiFetch("/api/announcements").catch(() => []),
-        apiFetch("/api/events").catch(() => []),
-        apiFetch("/api/welfare-reports").catch(() => []),
-      ]);
-      setAnnouncements(Array.isArray(annRes) ? annRes : []);
-      setEvents(Array.isArray(evRes) ? evRes : []);
-      setWelfareReports(Array.isArray(welRes) ? welRes : []);
+        const meRole = String(me?.role_name || me?.role?.name || "").toLowerCase();
+        const meAdmin =
+          meRole === "super_admin" ||
+          meRole === "church_admin" ||
+          Boolean(me?.is_superuser) ||
+          meRole === "branch_admin";
 
-      if (isGlobalAdmin || hasPermission("roles.manage")) {
-        const [rolesRes, usersRes] = await Promise.all([
-          apiFetch("/api/roles").catch(() => []),
-          apiFetch("/api/users").catch(() => []),
+        if (meAdmin) {
+          const [contribRes, catRes, summaryRes] = await Promise.all([
+            apiFetch("/api/contributions").catch(() => []),
+            apiFetch("/api/contribution-categories").catch(() => []),
+            apiFetch("/api/reports/daily").catch(() => null),
+          ]);
+          setContributions(Array.isArray(contribRes) ? contribRes : []);
+          setCategories(Array.isArray(catRes) ? catRes : []);
+          if (summaryRes) setDashboardSummary(summaryRes);
+        }
+
+        const [annRes, evRes, welRes] = await Promise.all([
+          apiFetch("/api/announcements").catch(() => []),
+          apiFetch("/api/events").catch(() => []),
+          apiFetch("/api/welfare/reports").catch(() => []),
         ]);
-        setRoles(Array.isArray(rolesRes) ? rolesRes : []);
-        setUsers(Array.isArray(usersRes) ? usersRes : []);
-      }
+        setAnnouncements(Array.isArray(annRes) ? annRes : []);
+        setEvents(Array.isArray(evRes) ? evRes : []);
+        setWelfareReports(Array.isArray(welRes) ? welRes : []);
 
-      if (hasPermission("audit.view") || isGlobalAdmin) {
-        const auditRes = await apiFetch("/api/audit-logs").catch(() => []);
-        setAuditLogs(Array.isArray(auditRes) ? auditRes : []);
+        if (meRole === "super_admin" || meRole === "church_admin" || Boolean(me?.is_superuser)) {
+          const [rolesRes, usersRes, auditRes] = await Promise.all([
+            apiFetch("/api/roles").catch(() => []),
+            apiFetch("/api/users").catch(() => []),
+            apiFetch("/api/audit-logs").catch(() => []),
+          ]);
+          setRoles(Array.isArray(rolesRes) ? rolesRes : []);
+          setUsers(Array.isArray(usersRes) ? usersRes : []);
+          setAuditLogs(Array.isArray(auditRes) ? auditRes : []);
+        }
+      } catch {
+        setProfile(null);
+        profileRef.current = null;
+      } finally {
+        isLoadingWorkspaceRef.current = false;
+        setAuthLoading(false);
       }
-    } catch {
-      setProfile(null);
-    } finally {
-      setAuthLoading(false);
-    }
-  }, [
-    accessToken,
-    apiFetch,
-    loadSelfMemberContext,
-    loadDepartmentsAndMembers,
-    hasPermission,
-    isGlobalAdmin,
-    isBranchAdmin,
-  ]);
+    },
+    [accessToken, apiFetch, loadSelfMemberContext, loadDepartmentsAndMembers]
+  );
 
   useEffect(() => {
     if (accessToken) {
-      loadCoreWorkspace();
+      loadCoreWorkspace(false);
     } else {
+      loadedTokenRef.current = "";
       setProfile(null);
+      profileRef.current = null;
       setAuthLoading(false);
     }
   }, [accessToken, loadCoreWorkspace]);
@@ -715,6 +769,9 @@ export default function App() {
 
       const nextAccess = data.access_token || "";
       const nextRefresh = data.refresh_token || "";
+      loadedTokenRef.current = "";
+      setProfile(null);
+      profileRef.current = null;
       setAccessToken(nextAccess);
       setRefreshToken(nextRefresh);
       setStoredTokens(nextAccess, nextRefresh);
@@ -742,6 +799,7 @@ export default function App() {
         }),
       });
       if (data.access_token) {
+        loadedTokenRef.current = "";
         setAccessToken(data.access_token);
         setRefreshToken(data.refresh_token || "");
         setStoredTokens(data.access_token, data.refresh_token || "");
@@ -816,6 +874,7 @@ export default function App() {
       setNewPasswordInput("");
       setConfirmPasswordInput("");
       if (data?.access_token) {
+        loadedTokenRef.current = "";
         setAccessToken(data.access_token);
         setRefreshToken(data.refresh_token || "");
         setStoredTokens(data.access_token, data.refresh_token || "");
@@ -855,12 +914,16 @@ export default function App() {
     try {
       await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     } finally {
+      loadedTokenRef.current = "";
+      isLoadingWorkspaceRef.current = false;
       setAccessToken("");
       setRefreshToken("");
       setStoredTokens("", "");
       setProfile(null);
+      profileRef.current = null;
       setMyMemberProfile(null);
       setMyMemberDepts([]);
+      myMemberDeptsRef.current = [];
       setDepartments([]);
       setMembers([]);
       setDrawerOpen(false);
@@ -1104,7 +1167,8 @@ export default function App() {
       setStatusBanner(err.message || "Failed to load report");
     }
   };
-if (authLoading) {
+
+  if (authLoading) {
     return (
       <div className="min-h-screen bg-[#f5faf7] text-emerald-950 flex items-center justify-center p-6">
         <div className="bg-white border border-emerald-200 rounded-2xl px-6 py-5 shadow-sm text-sm font-medium">
@@ -1200,7 +1264,9 @@ if (authLoading) {
             <form onSubmit={handleChurchSignup} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-emerald-900 mb-1">Church Name</label>
+                  <label className="block text-xs font-medium text-emerald-900 mb-1">
+                    Church Name
+                  </label>
                   <input
                     type="text"
                     required
@@ -1256,7 +1322,9 @@ if (authLoading) {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-emerald-900 mb-1">Admin Email</label>
+                  <label className="block text-xs font-medium text-emerald-900 mb-1">
+                    Admin Email
+                  </label>
                   <input
                     type="email"
                     value={churchSignupForm.admin_email}
@@ -1267,7 +1335,9 @@ if (authLoading) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-900 mb-1">Admin Phone</label>
+                  <label className="block text-xs font-medium text-emerald-900 mb-1">
+                    Admin Phone
+                  </label>
                   <input
                     type="text"
                     value={churchSignupForm.admin_phone}
@@ -1312,7 +1382,9 @@ if (authLoading) {
               <div className="text-sm font-semibold text-emerald-950">Member Self-Registration</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-emerald-900 mb-1">First Name</label>
+                  <label className="block text-xs font-medium text-emerald-900 mb-1">
+                    First Name
+                  </label>
                   <input
                     type="text"
                     required
@@ -1324,7 +1396,9 @@ if (authLoading) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-900 mb-1">Last Name</label>
+                  <label className="block text-xs font-medium text-emerald-900 mb-1">
+                    Last Name
+                  </label>
                   <input
                     type="text"
                     required
@@ -1437,7 +1511,9 @@ if (authLoading) {
             <form onSubmit={handleAcceptInvite} className="space-y-3">
               <div className="text-sm font-semibold text-emerald-950">Set Your Password</div>
               <div>
-                <label className="block text-xs font-medium text-emerald-900 mb-1">Invite Token</label>
+                <label className="block text-xs font-medium text-emerald-900 mb-1">
+                  Invite Token
+                </label>
                 <input
                   type="text"
                   required
@@ -1447,7 +1523,9 @@ if (authLoading) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-900 mb-1">New Password</label>
+                <label className="block text-xs font-medium text-emerald-900 mb-1">
+                  New Password
+                </label>
                 <input
                   type="password"
                   required
@@ -1594,7 +1672,13 @@ if (authLoading) {
           aria-label="Open menu"
           className="p-2 rounded-lg border border-emerald-200 text-emerald-900 hover:bg-emerald-50 cursor-pointer"
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <svg
+            className="w-5 h-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            viewBox="0 0 24 24"
+          >
             <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
@@ -1620,10 +1704,7 @@ if (authLoading) {
       {/* Slide-Over Side Drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-40 flex">
-          <div
-            className="fixed inset-0 bg-black/30"
-            onClick={() => setDrawerOpen(false)}
-          />
+          <div className="fixed inset-0 bg-black/30" onClick={() => setDrawerOpen(false)} />
           <aside className="relative z-50 w-72 max-w-[85vw] bg-white h-full border-r border-emerald-100 p-4 flex flex-col justify-between overflow-y-auto">
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
@@ -1652,9 +1733,7 @@ if (authLoading) {
                       onClick={() => {
                         setActiveTab(item.key);
                         setDrawerOpen(false);
-                        if (item.key === "departments") {
-                          loadDepartmentsAndMembers();
-                        } else if (item.key === "members") {
+                        if (item.key === "departments" || item.key === "members") {
                           loadDepartmentsAndMembers();
                         } else if (item.key === "my_profile") {
                           loadSelfMemberContext();
@@ -1753,9 +1832,7 @@ if (authLoading) {
               </div>
               <div className="bg-white border border-emerald-100 rounded-xl p-4">
                 <div className="text-xs text-emerald-700">Members</div>
-                <div className="text-xl font-bold text-emerald-950 mt-1">
-                  {members.length}
-                </div>
+                <div className="text-xl font-bold text-emerald-950 mt-1">{members.length}</div>
               </div>
               <div className="bg-white border border-emerald-100 rounded-xl p-4">
                 <div className="text-xs text-emerald-700">Departments</div>
@@ -1808,9 +1885,12 @@ if (authLoading) {
         {activeTab === "my_profile" && (
           <section className="space-y-5">
             <div>
-              <h1 className="text-xl font-bold text-emerald-950">My Profile &amp; Member QR Pass</h1>
+              <h1 className="text-xl font-bold text-emerald-950">
+                My Profile &amp; Member QR Pass
+              </h1>
               <p className="text-xs text-emerald-700">
-                View your church membership details, assigned departments, and personal QR check-in pass.
+                View your church membership details, assigned departments, and personal QR check-in
+                pass.
               </p>
             </div>
 
@@ -1818,8 +1898,9 @@ if (authLoading) {
               <div className="bg-white border border-emerald-100 rounded-xl p-5 space-y-1">
                 <div className="font-semibold text-emerald-950">No linked member record found</div>
                 <p className="text-sm text-emerald-700">
-                  Signed in as {profile.full_name || "User"} ({profile.email || profile.phone || ""}).
-                  Ask your church administrator to link your user account to a member profile if you need a personal QR pass.
+                  Signed in as {profile.full_name || "User"} (
+                  {profile.email || profile.phone || ""}). Ask your church administrator to link
+                  your user account to a member profile if you need a personal QR pass.
                 </p>
               </div>
             ) : (
@@ -1831,7 +1912,8 @@ if (authLoading) {
                         {myMemberProfile.first_name} {myMemberProfile.last_name}
                       </h2>
                       <div className="text-xs text-emerald-700">
-                        Branch: {branchMap[String(myMemberProfile.branch_id)]?.name || "Main Branch"} •
+                        Branch:{" "}
+                        {branchMap[String(myMemberProfile.branch_id)]?.name || "Main Branch"} •
                         Status: {myMemberProfile.membership_status || "active"}
                       </div>
                     </div>
@@ -1887,7 +1969,10 @@ if (authLoading) {
                     )}
                   </div>
 
-                  <form onSubmit={handleUpdateMyProfile} className="pt-3 border-t border-emerald-100 space-y-3">
+                  <form
+                    onSubmit={handleUpdateMyProfile}
+                    className="pt-3 border-t border-emerald-100 space-y-3"
+                  >
                     <div className="text-xs font-semibold uppercase text-emerald-800">
                       Update Contact Details
                     </div>
@@ -1950,7 +2035,9 @@ if (authLoading) {
             <div className="bg-white border border-emerald-100 rounded-xl p-5 space-y-3">
               <h3 className="text-sm font-bold text-emerald-950">My Contributions &amp; Receipts</h3>
               {myContributions.length === 0 ? (
-                <div className="text-xs text-emerald-700">No personal contributions recorded yet.</div>
+                <div className="text-xs text-emerald-700">
+                  No personal contributions recorded yet.
+                </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm">
@@ -2027,7 +2114,9 @@ if (authLoading) {
                     className="bg-white border border-emerald-100 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
                   >
                     <div>
-                      <label className="block text-xs font-medium text-emerald-900 mb-1">Branch</label>
+                      <label className="block text-xs font-medium text-emerald-900 mb-1">
+                        Branch
+                      </label>
                       <select
                         value={deptForm.branch_id || branches[0]?.id || ""}
                         onChange={(e) => setDeptForm((p) => ({ ...p, branch_id: e.target.value }))}
@@ -2100,7 +2189,9 @@ if (authLoading) {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-emerald-900 mb-1">Member</label>
+                      <label className="block text-xs font-medium text-emerald-900 mb-1">
+                        Member
+                      </label>
                       <select
                         value={assignDeptForm.member_id || members[0]?.id || ""}
                         onChange={(e) =>
@@ -2239,7 +2330,9 @@ if (authLoading) {
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-emerald-900 mb-1">Role</label>
+                        <label className="block text-xs font-medium text-emerald-900 mb-1">
+                          Role
+                        </label>
                         <select
                           value={assignDeptForm.role}
                           onChange={(e) =>
@@ -2811,8 +2904,12 @@ if (authLoading) {
             ) : (
               welfareReports.map((w) => (
                 <div key={w.id} className="border border-emerald-100 rounded-lg p-3 text-sm">
-                  <div className="font-semibold">{w.summary || w.category || "Welfare Case"}</div>
-                  <div className="text-xs text-emerald-700">Stage: {w.stage || w.status || "open"}</div>
+                  <div className="font-semibold">
+                    {w.summary || w.category || "Welfare Case"}
+                  </div>
+                  <div className="text-xs text-emerald-700">
+                    Stage: {w.stage || w.status || "open"}
+                  </div>
                 </div>
               ))
             )}
@@ -2829,7 +2926,9 @@ if (authLoading) {
               announcements.map((a) => (
                 <div key={a.id} className="border border-emerald-100 rounded-lg p-3 space-y-1">
                   <div className="font-semibold text-sm text-emerald-950">{a.title}</div>
-                  <p className="text-xs text-slate-700 whitespace-pre-line">{a.body || a.content}</p>
+                  <p className="text-xs text-slate-700 whitespace-pre-line">
+                    {a.body || a.content}
+                  </p>
                 </div>
               ))
             )}
