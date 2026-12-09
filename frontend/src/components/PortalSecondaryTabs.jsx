@@ -1,4 +1,45 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
+
+const FALLBACK_TIMEZONES = [
+  "Africa/Accra",
+  "Africa/Lagos",
+  "Africa/Nairobi",
+  "Africa/Johannesburg",
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Los_Angeles",
+  "America/Toronto",
+  "Europe/London",
+  "Europe/Paris",
+  "Europe/Berlin",
+  "Asia/Dubai",
+  "Asia/Singapore",
+  "Australia/Sydney",
+  "UTC",
+];
+
+function getTimezoneOptions(currentValue = "") {
+  let zones = [];
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.supportedValuesOf === "function") {
+      zones = Intl.supportedValuesOf("timeZone");
+    }
+  } catch {
+    zones = [];
+  }
+
+  const merged = Array.from(
+    new Set([...(Array.isArray(zones) && zones.length > 0 ? zones : FALLBACK_TIMEZONES), "UTC"])
+  );
+
+  const trimmed = String(currentValue || "").trim();
+  if (trimmed && !merged.includes(trimmed)) {
+    merged.unshift(trimmed);
+  }
+
+  return merged;
+}
 
 export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
   return (
@@ -183,14 +224,83 @@ export function WelfareTab({
   onChangeWelfareSummary,
   welfareDetails,
   onChangeWelfareDetails,
+  onTakeUpWelfareCase,
+  onLogWelfareFeedback,
+  onChangeWelfareStatus,
+  onUpdateWelfareCase,
 }) {
+  const [feedbackReport, setFeedbackReport] = useState(null);
+  const [feedbackInput, setFeedbackInput] = useState("");
+  const [feedbackStatusInput, setFeedbackStatusInput] = useState("open");
+
+  const normalizeStatusValue = (raw) => {
+    const cleaned = String(raw || "open").trim().toLowerCase().replace(" ", "_");
+    if (cleaned === "no_response" || cleaned === "closed" || cleaned === "open") {
+      return cleaned;
+    }
+    return "open";
+  };
+
+  const formatStatusLabel = (raw) => {
+    const norm = normalizeStatusValue(raw);
+    if (norm === "no_response") return "No Response";
+    if (norm === "closed") return "Closed";
+    return "Open";
+  };
+
+  const openFeedbackModal = (report) => {
+    setFeedbackReport(report);
+    setFeedbackInput("");
+    setFeedbackStatusInput(normalizeStatusValue(report?.status));
+  };
+
+  const closeFeedbackModal = () => {
+    setFeedbackReport(null);
+    setFeedbackInput("");
+  };
+
+  const handleTakeUpClick = async (report) => {
+    if (typeof onTakeUpWelfareCase === "function") {
+      await onTakeUpWelfareCase(report);
+    } else if (typeof onUpdateWelfareCase === "function") {
+      await onUpdateWelfareCase(report.id, { take_up: true, status: "open" });
+    }
+  };
+
+  const handleStatusChangeClick = async (report, nextStatus) => {
+    const normalized = normalizeStatusValue(nextStatus);
+    if (typeof onChangeWelfareStatus === "function") {
+      await onChangeWelfareStatus(report, normalized);
+    } else if (typeof onUpdateWelfareCase === "function") {
+      await onUpdateWelfareCase(report.id, { status: normalized });
+    }
+  };
+
+  const handleSubmitFeedback = async (e) => {
+    e.preventDefault();
+    if (!feedbackReport) return;
+    const trimmed = feedbackInput.trim();
+    const normalized = normalizeStatusValue(feedbackStatusInput);
+    if (typeof onLogWelfareFeedback === "function") {
+      await onLogWelfareFeedback(feedbackReport, trimmed, normalized);
+    } else if (typeof onUpdateWelfareCase === "function") {
+      await onUpdateWelfareCase(feedbackReport.id, {
+        take_up: true,
+        feedback: trimmed || undefined,
+        status: normalized,
+      });
+    }
+    closeFeedbackModal();
+  };
+
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Welfare & Care</h2>
           <p className="text-sm text-emerald-800/80">
-            View existing welfare reports and follow-ups, or submit new care cases in a modal.
+            Manage welfare cases and truancy follow-ups, log member feedback, and update case
+            statuses.
           </p>
         </div>
         <button
@@ -208,44 +318,164 @@ export function WelfareTab({
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-        {(welfareReports || []).length === 0 ? (
-          <p className="text-sm text-emerald-800/70">No welfare reports recorded yet.</p>
-        ) : (
-          <div className="divide-y divide-emerald-50 text-sm">
-            {welfareReports.map((w) => (
-              <div
-                key={w.id}
-                className="py-3 flex flex-wrap items-start justify-between gap-3"
-              >
-                <div className="space-y-0.5">
-                  <div className="font-medium text-emerald-950">{w.summary}</div>
-                  {(w.member_name || w.department_name || w.category) && (
-                    <div className="text-xs text-emerald-700">
-                      {[w.member_name, w.department_name, w.category]
-                        .filter(Boolean)
-                        .join(" • ")}
-                    </div>
-                  )}
-                  {w.details && (
-                    <p className="text-xs text-emerald-800/75 mt-0.5">{w.details}</p>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {w.stage && (
-                    <span className="text-xs font-mono uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
-                      {w.stage}
-                    </span>
-                  )}
-                  <span className="text-xs font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-                    {w.wellbeing_status || w.status || "open"}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+      <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+            <tr>
+              <th className="py-3 px-4 whitespace-nowrap">Member / Summary</th>
+              <th className="py-3 px-4 whitespace-nowrap">Department</th>
+              <th className="py-3 px-4 whitespace-nowrap">Details / Feedback</th>
+              <th className="py-3 px-4 whitespace-nowrap">Stage</th>
+              <th className="py-3 px-4 whitespace-nowrap">Status</th>
+              <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-emerald-50">
+            {(welfareReports || []).length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-6 px-4 text-center text-emerald-800/70">
+                  No welfare reports recorded yet.
+                </td>
+              </tr>
+            ) : (
+              welfareReports.map((w) => {
+                const currentStatus = normalizeStatusValue(w.status);
+                return (
+                  <tr key={w.id} className="hover:bg-emerald-50/40 align-top">
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-emerald-950">{w.summary}</div>
+                      {w.member_name && (
+                        <div className="text-xs text-emerald-700 mt-0.5">{w.member_name}</div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap text-xs text-emerald-900">
+                      {w.department_name || "—"}
+                    </td>
+                    <td className="py-3 px-4 max-w-md space-y-1">
+                      {w.details && (
+                        <div className="text-xs text-emerald-900/90">{w.details}</div>
+                      )}
+                      {w.welfare_admin_notes && (
+                        <div className="text-xs text-emerald-800 bg-emerald-50/70 rounded p-2 whitespace-pre-line">
+                          {w.welfare_admin_notes}
+                        </div>
+                      )}
+                      {!w.details && !w.welfare_admin_notes && (
+                        <span className="text-xs text-emerald-700/70">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span className="text-xs font-mono uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
+                        {w.stage || "welfare_officer"}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-900">
+                        {formatStatusLabel(currentStatus)}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleTakeUpClick(w)}
+                          className="px-2.5 py-1 rounded border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                        >
+                          Take Up Case
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openFeedbackModal(w)}
+                          className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                        >
+                          Log Feedback
+                        </button>
+                        <select
+                          aria-label={`Status for ${w.summary}`}
+                          value={currentStatus}
+                          onChange={(e) => handleStatusChangeClick(w, e.target.value)}
+                          className="border border-emerald-200 rounded-lg px-2 py-1 text-xs bg-white text-emerald-950"
+                        >
+                          <option value="open">Open</option>
+                          <option value="no_response">No Response</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
       </div>
+
+      {feedbackReport && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSubmitFeedback}
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-lg w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-semibold text-base text-emerald-950">
+                  Log Member Feedback & Case Status
+                </h3>
+                <p className="text-xs text-emerald-700 mt-0.5">{feedbackReport.summary}</p>
+              </div>
+              <button
+                type="button"
+                onClick={closeFeedbackModal}
+                className="text-xs text-emerald-700 underline"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">Report Status</label>
+              <select
+                value={feedbackStatusInput}
+                onChange={(e) => setFeedbackStatusInput(e.target.value)}
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+              >
+                <option value="open">Open</option>
+                <option value="no_response">No Response</option>
+                <option value="closed">Closed</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">
+                Member Feedback / Follow-Up Notes
+              </label>
+              <textarea
+                rows={3}
+                value={feedbackInput}
+                onChange={(e) => setFeedbackInput(e.target.value)}
+                placeholder="Record what the member shared or follow-up details..."
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeFeedbackModal}
+                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                Save Feedback
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {welfareModalOpen && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
@@ -383,23 +613,90 @@ export function BranchesTab({
   onChangeNewBranchPhone,
   newBranchCurrency,
   onChangeNewBranchCurrency,
+  newBranchTimezone,
+  onChangeNewBranchTimezone,
   newBranchIsMain,
   onChangeNewBranchIsMain,
   onCreateBranch,
   editingBranchId,
   onStartEditBranchCurrency,
+  onStartEditBranchSettings,
   onCancelEditBranchCurrency,
   editBranchCurrency,
   onChangeEditBranchCurrency,
+  editBranchTimezone,
+  onChangeEditBranchTimezone,
   onUpdateBranchCurrency,
+  onUpdateBranchSettings,
 }) {
+  const [localNewBranchTz, setLocalNewBranchTz] = useState("");
+  const [localEditBranchTz, setLocalEditBranchTz] = useState("");
+  const [localEditingId, setLocalEditingId] = useState("");
+
+  const effectiveNewTz = newBranchTimezone !== undefined ? newBranchTimezone : localNewBranchTz;
+  const handleNewTzChange = (val) => {
+    setLocalNewBranchTz(val);
+    if (typeof onChangeNewBranchTimezone === "function") {
+      onChangeNewBranchTimezone(val);
+    }
+  };
+
+  const activeEditId = editingBranchId !== undefined ? editingBranchId : localEditingId;
+  const effectiveEditTz = editBranchTimezone !== undefined ? editBranchTimezone : localEditBranchTz;
+  const handleEditTzChange = (val) => {
+    setLocalEditBranchTz(val);
+    if (typeof onChangeEditBranchTimezone === "function") {
+      onChangeEditBranchTimezone(val);
+    }
+  };
+
+  const handleStartEdit = (branchIdStr, currVal, tzVal) => {
+    setLocalEditingId(branchIdStr);
+    setLocalEditBranchTz(tzVal || "");
+    if (typeof onStartEditBranchSettings === "function") {
+      onStartEditBranchSettings(branchIdStr, currVal, tzVal || "");
+    } else if (typeof onStartEditBranchCurrency === "function") {
+      onStartEditBranchCurrency(branchIdStr, currVal, tzVal || "");
+    }
+  };
+
+  const handleCancelEdit = () => {
+    setLocalEditingId("");
+    setLocalEditBranchTz("");
+    if (typeof onCancelEditBranchCurrency === "function") {
+      onCancelEditBranchCurrency();
+    }
+  };
+
+  const handleSaveBranchEdit = async (e) => {
+    if (typeof onUpdateBranchSettings === "function") {
+      await onUpdateBranchSettings(e, effectiveEditTz);
+    } else if (typeof onUpdateBranchCurrency === "function") {
+      await onUpdateBranchCurrency(e, effectiveEditTz);
+    }
+    setLocalEditingId("");
+  };
+
+  const orgTzOptions = useMemo(
+    () => getTimezoneOptions(churchTimezoneInput || "Africa/Accra"),
+    [churchTimezoneInput]
+  );
+  const newBranchTzOptions = useMemo(
+    () => getTimezoneOptions(effectiveNewTz || churchTimezoneInput || "Africa/Accra"),
+    [effectiveNewTz, churchTimezoneInput]
+  );
+  const editBranchTzOptions = useMemo(
+    () => getTimezoneOptions(effectiveEditTz || churchTimezoneInput || "Africa/Accra"),
+    [effectiveEditTz, churchTimezoneInput]
+  );
+
   return (
     <section className="space-y-6">
       <div>
         <h2 className="text-xl font-bold text-emerald-950">Branches, Subscription & Settings</h2>
         <p className="text-sm text-emerald-800/80">
-          Manage church branches and branch currencies, subscription status, and organization
-          profile.
+          Manage church branches, currencies, and branch timezones, plus subscription and
+          organization profile.
         </p>
       </div>
 
@@ -484,7 +781,7 @@ export function BranchesTab({
               className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label className="block text-xs font-medium text-emerald-800">
                 Default Currency
@@ -498,13 +795,18 @@ export function BranchesTab({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Timezone</label>
-              <input
-                type="text"
-                value={churchTimezoneInput}
+              <label className="block text-xs font-medium text-emerald-800">Default Timezone</label>
+              <select
+                value={churchTimezoneInput || "Africa/Accra"}
                 onChange={(e) => onChangeChurchTimezoneInput(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+              >
+                {orgTzOptions.map((tz) => (
+                  <option key={tz} value={tz}>
+                    {tz}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
           <div>
@@ -562,6 +864,23 @@ export function BranchesTab({
             </div>
           </div>
           <div>
+            <label className="block text-xs font-medium text-emerald-800">Branch Timezone</label>
+            <select
+              value={effectiveNewTz}
+              onChange={(e) => handleNewTzChange(e.target.value)}
+              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+            >
+              <option value="">
+                Use Organization Default ({churchTimezoneInput || "Africa/Accra"})
+              </option>
+              {newBranchTzOptions.map((tz) => (
+                <option key={tz} value={tz}>
+                  {tz}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
             <label className="block text-xs font-medium text-emerald-800">Address</label>
             <input
               type="text"
@@ -597,11 +916,14 @@ export function BranchesTab({
       </div>
 
       <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-        <h3 className="font-semibold text-base text-emerald-950">Branches & Currencies</h3>
+        <h3 className="font-semibold text-base text-emerald-950">
+          Branches, Currencies & Timezones
+        </h3>
         <div className="divide-y divide-emerald-50 text-sm">
           {(branches || []).map((b) => {
             const bCurr = (b.currency || churchCurrencyInput || "GHS").toUpperCase();
-            const isEditingCurr = String(editingBranchId) === String(b.id);
+            const bTz = b.timezone || churchTimezoneInput || "Africa/Accra";
+            const isEditingRow = String(activeEditId) === String(b.id);
             return (
               <div
                 key={b.id}
@@ -612,6 +934,9 @@ export function BranchesTab({
                   <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
                     {bCurr}
                   </span>
+                  <span className="ml-2 text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                    {bTz}
+                  </span>
                   {b.is_main && (
                     <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
                       Main Branch
@@ -620,15 +945,33 @@ export function BranchesTab({
                   {b.address && <span className="block text-xs text-emerald-700">{b.address}</span>}
                 </div>
 
-                {isEditingCurr ? (
-                  <form onSubmit={onUpdateBranchCurrency} className="flex items-center gap-2">
+                {isEditingRow ? (
+                  <form
+                    onSubmit={handleSaveBranchEdit}
+                    className="flex flex-wrap items-center gap-2"
+                  >
                     <input
                       type="text"
                       required
                       value={editBranchCurrency}
-                      onChange={(e) => onChangeEditBranchCurrency(e.target.value)}
+                      onChange={(e) => onChangeEditBranchCurrency?.(e.target.value)}
                       className="w-24 border border-emerald-200 rounded-lg px-2 py-1 text-xs uppercase"
                     />
+                    <select
+                      aria-label={`Timezone for ${b.name}`}
+                      value={effectiveEditTz}
+                      onChange={(e) => handleEditTzChange(e.target.value)}
+                      className="border border-emerald-200 rounded-lg px-2 py-1 text-xs bg-white"
+                    >
+                      <option value="">
+                        Org Default ({churchTimezoneInput || "Africa/Accra"})
+                      </option>
+                      {editBranchTzOptions.map((tz) => (
+                        <option key={tz} value={tz}>
+                          {tz}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       type="submit"
                       className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
@@ -637,7 +980,7 @@ export function BranchesTab({
                     </button>
                     <button
                       type="button"
-                      onClick={onCancelEditBranchCurrency}
+                      onClick={handleCancelEdit}
                       className="px-2.5 py-1 rounded border border-emerald-200 text-xs"
                     >
                       Cancel
@@ -648,10 +991,10 @@ export function BranchesTab({
                     <span className="text-xs text-emerald-800">{b.status}</span>
                     <button
                       type="button"
-                      onClick={() => onStartEditBranchCurrency(String(b.id), bCurr)}
+                      onClick={() => handleStartEdit(String(b.id), bCurr, b.timezone || "")}
                       className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
                     >
-                      Edit Currency
+                      Edit Branch
                     </button>
                   </div>
                 )}

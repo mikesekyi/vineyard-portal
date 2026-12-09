@@ -355,14 +355,16 @@ export default function App() {
   const [welfareDetails, setWelfareDetails] = useState("");
   const [welfareMsg, setWelfareMsg] = useState("");
 
-  // Branches, Organization Settings & Subscription state (with branch-level currency)
+  // Branches, Organization Settings & Subscription state (with branch-level currency & timezone)
   const [newBranchName, setNewBranchName] = useState("");
   const [newBranchAddress, setNewBranchAddress] = useState("");
   const [newBranchPhone, setNewBranchPhone] = useState("");
   const [newBranchCurrency, setNewBranchCurrency] = useState("GHS");
+  const [newBranchTimezone, setNewBranchTimezone] = useState("");
   const [newBranchIsMain, setNewBranchIsMain] = useState(false);
   const [editingBranchId, setEditingBranchId] = useState("");
   const [editBranchCurrency, setEditBranchCurrency] = useState("GHS");
+  const [editBranchTimezone, setEditBranchTimezone] = useState("");
   const [churchNameInput, setChurchNameInput] = useState("");
   const [churchCurrencyInput, setChurchCurrencyInput] = useState("GHS");
   const [churchTimezoneInput, setChurchTimezoneInput] = useState("Africa/Accra");
@@ -869,12 +871,15 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({
           missed_streak: truant.missed_streak,
-          notes: `Missed ${truant.missed_streak} consecutive event(s). Last attended: ${
-            truant.last_attended_date || "Never"
-          }.`,
+          notes: `Missed ${truant.missed_streak} consecutive service(s)/event(s). Routed to welfare officer.`,
         }),
       });
-      setAttendanceMsg(`Created welfare follow-up for ${truant.full_name}.`);
+      setTruantMembers((prev) =>
+        prev.filter((item) => String(item.member_id) !== String(truant.member_id))
+      );
+      setAttendanceMsg(
+        `Created welfare follow-up for ${truant.full_name} (${truant.missed_streak} missed) and sent to welfare officer.`
+      );
       await loadTruancyMembers();
       await loadWelfare();
     } catch (err) {
@@ -937,7 +942,7 @@ export default function App() {
     try {
       await navigator.clipboard.writeText(link);
       setAttendanceMsg(
-        `Copied Usher Check-In Link for "${ev.title}". Send this link to the gate device.`
+        `Copied Usher Check-In Link for "${ev.title}" (valid until 23:59:59 on ${ev.event_date}).`
       );
     } catch {
       setAttendanceMsg(`Usher Check-In Link: ${link}`);
@@ -967,6 +972,27 @@ export default function App() {
     try {
       const rows = await apiFetch("/api/welfare/reports");
       setWelfareReports(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      setWelfareMsg(err.message);
+    }
+  }
+
+  async function handleUpdateWelfareCase(reportId, patchPayload) {
+    if (!reportId) return;
+    setWelfareMsg("");
+    try {
+      const updated = await apiFetch(`/api/welfare/reports/${reportId}/case`, {
+        method: "PATCH",
+        body: JSON.stringify(patchPayload || {}),
+      });
+      if (updated) {
+        setWelfareReports((prev) =>
+          prev.map((item) => (String(item.id) === String(reportId) ? updated : item))
+        );
+      }
+      setWelfareMsg("Welfare case updated.");
+      await loadWelfare();
+      await loadTruancyMembers();
     } catch (err) {
       setWelfareMsg(err.message);
     }
@@ -1012,19 +1038,22 @@ export default function App() {
     }
   }
 
-  async function handleUpdateBranchCurrency(e) {
+  async function handleUpdateBranchSettings(e, explicitTimezone = undefined) {
     e.preventDefault();
     if (!editingBranchId) return;
     setBranchSettingsMsg("");
+    const tzToSave = explicitTimezone !== undefined ? explicitTimezone : editBranchTimezone;
     try {
       await apiFetch(`/api/branches/${editingBranchId}`, {
         method: "PATCH",
         body: JSON.stringify({
           currency: (editBranchCurrency || "GHS").trim().toUpperCase(),
+          timezone: tzToSave ? String(tzToSave).trim() : null,
         }),
       });
       setEditingBranchId("");
-      setBranchSettingsMsg("Branch currency updated.");
+      setEditBranchTimezone("");
+      setBranchSettingsMsg("Branch currency and timezone updated.");
       await loadBranchesAndChurch();
     } catch (err) {
       setBranchSettingsMsg(err.message);
@@ -1965,12 +1994,14 @@ export default function App() {
           address: newBranchAddress.trim() || null,
           phone: newBranchPhone.trim() || null,
           currency: (newBranchCurrency || churchCurrencyInput || "GHS").trim().toUpperCase(),
+          timezone: newBranchTimezone ? newBranchTimezone.trim() : null,
           is_main: newBranchIsMain,
         }),
       });
       setNewBranchName("");
       setNewBranchAddress("");
       setNewBranchPhone("");
+      setNewBranchTimezone("");
       setNewBranchIsMain(false);
       setBranchSettingsMsg("Branch created.");
       await loadBranchesAndChurch();
@@ -3624,6 +3655,20 @@ export default function App() {
               onChangeWelfareSummary={setWelfareSummary}
               welfareDetails={welfareDetails}
               onChangeWelfareDetails={setWelfareDetails}
+              onTakeUpWelfareCase={(report) =>
+                handleUpdateWelfareCase(report.id, { take_up: true, status: "open" })
+              }
+              onLogWelfareFeedback={(report, feedbackText, nextStatus) =>
+                handleUpdateWelfareCase(report.id, {
+                  take_up: true,
+                  feedback: feedbackText || undefined,
+                  status: nextStatus,
+                })
+              }
+              onChangeWelfareStatus={(report, nextStatus) =>
+                handleUpdateWelfareCase(report.id, { status: nextStatus })
+              }
+              onUpdateWelfareCase={handleUpdateWelfareCase}
             />
           )}
 
@@ -3656,18 +3701,26 @@ export default function App() {
               onChangeNewBranchPhone={setNewBranchPhone}
               newBranchCurrency={newBranchCurrency}
               onChangeNewBranchCurrency={setNewBranchCurrency}
+              newBranchTimezone={newBranchTimezone}
+              onChangeNewBranchTimezone={setNewBranchTimezone}
               newBranchIsMain={newBranchIsMain}
               onChangeNewBranchIsMain={setNewBranchIsMain}
               onCreateBranch={handleCreateBranch}
               editingBranchId={editingBranchId}
-              onStartEditBranchCurrency={(idStr, currVal) => {
+              onStartEditBranchSettings={(idStr, currVal, tzVal) => {
                 setEditingBranchId(idStr);
                 setEditBranchCurrency(currVal);
+                setEditBranchTimezone(tzVal || "");
               }}
-              onCancelEditBranchCurrency={() => setEditingBranchId("")}
+              onCancelEditBranchCurrency={() => {
+                setEditingBranchId("");
+                setEditBranchTimezone("");
+              }}
               editBranchCurrency={editBranchCurrency}
               onChangeEditBranchCurrency={setEditBranchCurrency}
-              onUpdateBranchCurrency={handleUpdateBranchCurrency}
+              editBranchTimezone={editBranchTimezone}
+              onChangeEditBranchTimezone={setEditBranchTimezone}
+              onUpdateBranchSettings={handleUpdateBranchSettings}
             />
           )}
 

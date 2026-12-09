@@ -12,6 +12,36 @@ from app.security.dependencies import get_current_user, require_roles
 
 router = APIRouter(prefix="/api/welfare", tags=["Welfare Escalation"])
 
+WELFARE_OFFICER_ROLES = (
+    "super_admin",
+    "church_admin",
+    "branch_admin",
+    "welfare_admin",
+    "welfare_officer",
+)
+
+ALLOWED_CASE_STATUSES = {"open", "no_response", "closed"}
+
+
+def _normalize_case_status(raw_status: str | None) -> str | None:
+    if raw_status is None:
+        return None
+    cleaned = raw_status.strip().lower().replace(" ", "_")
+    if cleaned not in ALLOWED_CASE_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid status. Allowed values: open, no_response, closed.",
+        )
+    return cleaned
+
+
+def _append_feedback_log(existing_notes: str | None, feedback_text: str, actor_label: str) -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    entry = f"[{stamp} - {actor_label}] {feedback_text.strip()}"
+    if existing_notes and existing_notes.strip():
+        return f"{existing_notes.strip()}\n{entry}"
+    return entry
+
 
 class WelfareCreate(BaseModel):
     department_id: UUID
@@ -28,6 +58,13 @@ class WelfareReviewRequest(BaseModel):
     resolve: bool = False
 
 
+class WelfareCaseUpdateRequest(BaseModel):
+    take_up: bool = False
+    feedback: str | None = Field(default=None, max_length=2000)
+    notes: str | None = Field(default=None, max_length=2000)
+    status: str | None = Field(default=None, max_length=30)
+
+
 def _serialize_welfare(w: WelfareReport, member: Member | None = None, dept: Department | None = None) -> dict:
     return {
         "id": str(w.id),
@@ -41,8 +78,8 @@ def _serialize_welfare(w: WelfareReport, member: Member | None = None, dept: Dep
         "category": w.category,
         "summary": w.summary,
         "details": w.details,
-        "stage": w.stage,  # hod | welfare_admin | church_admin | resolved
-        "status": w.status,  # open | escalated | resolved
+        "stage": w.stage,
+        "status": w.status,
         "hod_notes": w.hod_notes,
         "welfare_admin_notes": w.welfare_admin_notes,
         "church_admin_notes": w.church_admin_notes,
@@ -112,12 +149,60 @@ def submit_welfare_report(
         category=payload.category,
         summary=payload.summary.strip(),
         details=payload.details,
-        stage="hod",
+        stage="welfare_officer" if payload.category == "truancy_followup" else "hod",
         status="open",
     )
     db.add(w)
     db.commit()
     db.refresh(w)
+    return _serialize_welfare(w, mem, dept)
+
+
+@router.post("/reports/{report_id}/take-up")
+@router.patch("/reports/{report_id}/case")
+def update_welfare_case(
+    report_id: UUID,
+    payload: WelfareCaseUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles(*WELFARE_OFFICER_ROLES)),
+):
+    w = (
+        db.query(WelfareReport)
+        .filter(WelfareReport.id == report_id, WelfareReport.church_id == current_user.church_id)
+        .first()
+    )
+    if not w:
+        raise HTTPException(status_code=404, detail="Welfare report not found.")
+
+    now = datetime.now(timezone.utc)
+    actor_name = getattr(current_user, "full_name", None) or getattr(current_user, "email", None) or "Welfare Officer"
+    feedback_text = (payload.feedback or payload.notes or "").strip()
+
+    if payload.take_up:
+        w.stage = "welfare_officer"
+        if not w.status or w.status == "escalated":
+            w.status = "open"
+
+    if feedback_text:
+        w.welfare_admin_notes = _append_feedback_log(w.welfare_admin_notes, feedback_text, actor_name)
+        w.stage = "welfare_officer"
+
+    normalized_status = _normalize_case_status(payload.status)
+    if normalized_status:
+        w.status = normalized_status
+        if normalized_status == "closed":
+            w.stage = "closed"
+        elif w.stage == "closed":
+            w.stage = "welfare_officer"
+
+    w.welfare_reviewed_by = current_user.id
+    w.welfare_reviewed_at = now
+    w.updated_at = now
+
+    db.commit()
+    db.refresh(w)
+    mem = db.query(Member).filter(Member.id == w.member_id).first()
+    dept = db.query(Department).filter(Department.id == w.department_id).first()
     return _serialize_welfare(w, mem, dept)
 
 
@@ -144,8 +229,8 @@ def hod_review_report(
         w.stage = "welfare_admin"
         w.status = "escalated"
     elif payload.resolve:
-        w.stage = "resolved"
-        w.status = "resolved"
+        w.stage = "closed"
+        w.status = "closed"
 
     db.commit()
     db.refresh(w)
@@ -159,7 +244,7 @@ def welfare_admin_review_report(
     report_id: UUID,
     payload: WelfareReviewRequest,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles("super_admin", "church_admin", "welfare_admin")),
+    current_user=Depends(require_roles(*WELFARE_OFFICER_ROLES)),
 ):
     w = (
         db.query(WelfareReport)
@@ -177,8 +262,8 @@ def welfare_admin_review_report(
         w.stage = "church_admin"
         w.status = "escalated"
     elif payload.resolve:
-        w.stage = "resolved"
-        w.status = "resolved"
+        w.stage = "closed"
+        w.status = "closed"
 
     db.commit()
     db.refresh(w)
@@ -207,8 +292,8 @@ def church_admin_review_report(
     w.church_admin_reviewed_at = datetime.now(timezone.utc)
 
     if payload.resolve:
-        w.stage = "resolved"
-        w.status = "resolved"
+        w.stage = "closed"
+        w.status = "closed"
 
     db.commit()
     db.refresh(w)

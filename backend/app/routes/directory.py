@@ -121,6 +121,7 @@ def _serialize_branch(branch: Branch) -> dict:
         "address": branch.address,
         "phone": branch.phone,
         "currency": branch.currency,
+        "timezone": getattr(branch, "timezone", None),
         "is_main": branch.is_main,
         "status": branch.status,
     }
@@ -466,6 +467,7 @@ def create_branch(
         address=payload.address.strip() if payload.address else None,
         phone=payload.phone.strip() if payload.phone else None,
         currency=(payload.currency.strip().upper() if payload.currency else default_currency),
+        timezone=(payload.timezone.strip() if getattr(payload, "timezone", None) else None),
         is_main=payload.is_main,
         status="active",
     )
@@ -535,6 +537,8 @@ def update_branch(
         cleaned_curr = payload.currency.strip().upper()
         if cleaned_curr:
             branch.currency = cleaned_curr
+    if getattr(payload, "timezone", None) is not None:
+        branch.timezone = payload.timezone.strip() or None
     if payload.is_main is not None:
         branch.is_main = payload.is_main
     if payload.status is not None:

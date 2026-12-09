@@ -1,6 +1,7 @@
 import secrets
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.models.attendance import AttendanceRecord, ChurchEvent
 from app.models.audit import AuditLog
-from app.models.church import Church, Role
+from app.models.church import Branch, Church, Role
 from app.models.member import Department, Member, MemberDepartment
 from app.models.welfare import WelfareReport
 from app.security.dependencies import get_current_user, require_roles
@@ -93,6 +94,38 @@ def _extract_member_qr_token(qr_payload: str) -> str:
         if len(parts) >= 3:
             return parts[2]
     return raw
+
+
+def _resolve_zoneinfo(tz_name: str | None) -> ZoneInfo:
+    if tz_name and tz_name.strip():
+        try:
+            return ZoneInfo(tz_name.strip())
+        except ZoneInfoNotFoundError:
+            pass
+    for fallback in ("Africa/Accra", "UTC"):
+        try:
+            return ZoneInfo(fallback)
+        except ZoneInfoNotFoundError:
+            continue
+    return ZoneInfo("UTC")
+
+
+def _get_event_timezone(db: Session, ev: ChurchEvent) -> ZoneInfo:
+    branch = db.query(Branch).filter(Branch.id == ev.branch_id).first()
+    church = db.query(Church).filter(Church.id == ev.church_id).first()
+    tz_candidate = (
+        getattr(branch, "timezone", None)
+        or getattr(church, "timezone", None)
+        or "Africa/Accra"
+    )
+    return _resolve_zoneinfo(tz_candidate)
+
+
+def _is_event_checkin_expired(db: Session, ev: ChurchEvent) -> bool:
+    tz = _get_event_timezone(db, ev)
+    now_local = datetime.now(tz)
+    cutoff_local = datetime.combine(ev.event_date, time(23, 59, 59), tzinfo=tz)
+    return now_local > cutoff_local
 
 
 def _get_user_role_name(db: Session, current_user) -> str:
@@ -238,6 +271,11 @@ def _verify_usher_event(db: Session, event_id: UUID, event_qr_token: str) -> Chu
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Invalid or inactive event check-in link.",
         )
+    if _is_event_checkin_expired(db, ev):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Event check-in link expired at 23:59:59 on the event date.",
+        )
     return ev
 
 
@@ -348,6 +386,17 @@ def list_truant_members(
     if not events_desc or not active_members:
         return []
 
+    existing_followups = (
+        db.query(WelfareReport.member_id)
+        .filter(
+            WelfareReport.church_id == current_user.church_id,
+            WelfareReport.category == "truancy_followup",
+            WelfareReport.status != "closed",
+        )
+        .all()
+    )
+    pending_followup_member_ids = {row[0] for row in existing_followups if row[0]}
+
     event_ids = [ev.id for ev in events_desc]
     event_date_by_id = {ev.id: ev.event_date for ev in events_desc}
 
@@ -372,12 +421,13 @@ def list_truant_members(
     truant_list = []
 
     for mem in active_members:
+        if mem.id in pending_followup_member_ids:
+            continue
+
         streak = 0
         last_attended: date | None = None
         for ev in events_desc:
             if (mem.id, ev.id) in attended_map:
-                if streak == 0:
-                    pass
                 if last_attended is None or ev.event_date > last_attended:
                     last_attended = ev.event_date
                 break
@@ -427,18 +477,27 @@ def create_truancy_follow_up(
             detail="No department is configured to receive welfare follow-up reports.",
         )
 
-    streak_label = f" ({payload.missed_streak} consecutive events missed)" if payload.missed_streak else ""
-    summary = f"Attendance follow-up: {mem.first_name} {mem.last_name}{streak_label}".strip()
+    missed_count = payload.missed_streak or 0
+    streak_label = (
+        f" ({missed_count} missed)"
+        if missed_count
+        else ""
+    )
+    summary = f"Truancy follow-up: {mem.first_name} {mem.last_name}{streak_label}".strip()
+    default_notes = (
+        f"Missed {missed_count} consecutive service(s)/event(s)."
+        if missed_count
+        else "Missed consecutive service(s)/event(s)."
+    )
     report = WelfareReport(
         church_id=current_user.church_id,
         branch_id=mem.branch_id,
         department_id=department_id,
         member_id=mem.id,
         category="truancy_followup",
-        wellbeing_status="needs_support",
         summary=summary[:250],
-        details=(payload.notes or "Scheduled pastoral/usher follow-up for missed attendance.").strip(),
-        stage="hod",
+        details=(payload.notes or default_notes).strip(),
+        stage="welfare_officer",
         status="open",
     )
     db.add(report)
@@ -455,6 +514,8 @@ def create_truancy_follow_up(
                 "member_id": str(mem.id),
                 "department_id": str(department_id),
                 "welfare_report_id": str(report.id),
+                "missed_streak": missed_count,
+                "stage": "welfare_officer",
             },
         )
     )
@@ -464,7 +525,9 @@ def create_truancy_follow_up(
         "id": str(report.id),
         "member_id": str(mem.id),
         "department_id": str(department_id),
+        "missed_streak": missed_count,
         "summary": report.summary,
+        "stage": report.stage,
         "status": report.status,
     }
 

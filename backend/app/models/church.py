@@ -57,6 +57,7 @@ class Branch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     currency: Mapped[str] = mapped_column(String(10), nullable=False, default="GHS")
+    timezone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     is_main: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
 

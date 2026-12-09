@@ -21,6 +21,7 @@ class BranchCreate(BaseModel):
     address: Optional[str] = None
     phone: Optional[str] = Field(default=None, max_length=20)
     currency: Optional[str] = Field(default="GHS", min_length=2, max_length=10)
+    timezone: Optional[str] = Field(default=None, max_length=100)
     is_main: bool = False
 
 
@@ -29,6 +30,7 @@ class BranchUpdate(BaseModel):
     address: Optional[str] = None
     phone: Optional[str] = Field(default=None, max_length=20)
     currency: Optional[str] = Field(default=None, min_length=2, max_length=10)
+    timezone: Optional[str] = Field(default=None, max_length=100)
     is_main: Optional[bool] = None
     status: Optional[str] = Field(default=None, pattern="^(active|inactive)$")
 
@@ -40,6 +42,7 @@ class BranchResponse(BaseModel):
     address: Optional[str] = None
     phone: Optional[str] = None
     currency: str
+    timezone: Optional[str] = None
     is_main: bool
     status: str
     created_at: datetime
