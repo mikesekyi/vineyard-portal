@@ -228,10 +228,20 @@ export function WelfareTab({
   onLogWelfareFeedback,
   onChangeWelfareStatus,
   onUpdateWelfareCase,
+  authToken,
+  apiBaseUrl = "",
+  onFetchMemberById,
 }) {
   const [feedbackReport, setFeedbackReport] = useState(null);
   const [feedbackInput, setFeedbackInput] = useState("");
   const [feedbackStatusInput, setFeedbackStatusInput] = useState("open");
+
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const [contactModalData, setContactModalData] = useState(null);
+  const [contactLoading, setContactLoading] = useState(false);
+  const [contactError, setContactError] = useState("");
 
   const normalizeStatusValue = (raw) => {
     const cleaned = String(raw || "open").trim().toLowerCase().replace(" ", "_");
@@ -246,6 +256,144 @@ export function WelfareTab({
     if (norm === "no_response") return "No Response";
     if (norm === "closed") return "Closed";
     return "Open";
+  };
+
+  const statusBadgeClasses = (norm) => {
+    if (norm === "closed") return "bg-slate-100 text-slate-700 border-slate-200";
+    if (norm === "no_response") return "bg-amber-50 text-amber-800 border-amber-200";
+    return "bg-emerald-50 text-emerald-800 border-emerald-200";
+  };
+
+  const branchNameById = useMemo(() => {
+    const map = {};
+    (branches || []).forEach((b) => {
+      map[String(b.id)] = b.name;
+    });
+    return map;
+  }, [branches]);
+
+  const memberById = useMemo(() => {
+    const map = {};
+    (members || []).forEach((m) => {
+      map[String(m.id)] = m;
+    });
+    return map;
+  }, [members]);
+
+  const filteredReports = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return (welfareReports || []).filter((w) => {
+      const norm = normalizeStatusValue(w.status);
+      if (statusFilter !== "all" && norm !== statusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const linked = w.member_id ? memberById[String(w.member_id)] : null;
+      const memberFullName = linked
+        ? `${linked.first_name || ""} ${linked.last_name || ""}`.trim()
+        : w.member_name || "";
+      const haystack = [
+        w.summary,
+        w.details,
+        w.welfare_admin_notes,
+        w.department_name,
+        memberFullName,
+        linked?.phone,
+        linked?.email,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [welfareReports, statusFilter, searchQuery, memberById]);
+
+  const handleOpenContactModal = async (report) => {
+    setContactError("");
+    const fallbackName = report?.member_name || "Member";
+
+    if (!report?.member_id) {
+      setContactModalData({
+        fullName: fallbackName,
+        memberId: null,
+        branchName: branchNameById[String(report?.branch_id)] || "—",
+        departmentName: report?.department_name || "—",
+        phone: "",
+        email: "",
+        address: "",
+        membershipStatus: "",
+        unlinked: true,
+      });
+      return;
+    }
+
+    const cached = memberById[String(report.member_id)];
+    setContactModalData({
+      fullName: cached
+        ? `${cached.first_name || ""} ${cached.last_name || ""}`.trim() || fallbackName
+        : fallbackName,
+      memberId: report.member_id,
+      branchName: branchNameById[String(cached?.branch_id || report.branch_id)] || "—",
+      departmentName: report?.department_name || "—",
+      phone: cached?.phone || "",
+      email: cached?.email || "",
+      address: cached?.address || "",
+      membershipStatus: cached?.membership_status || "",
+      unlinked: false,
+    });
+
+    if (cached && (cached.phone || cached.email || cached.address)) {
+      return;
+    }
+
+    setContactLoading(true);
+    try {
+      let fetched = null;
+      if (typeof onFetchMemberById === "function") {
+        fetched = await onFetchMemberById(report.member_id);
+      } else if (authToken) {
+        const base = String(apiBaseUrl || "").replace(/\/$/, "");
+        const res = await fetch(`${base}/api/members/${report.member_id}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (res.ok) {
+          fetched = await res.json();
+        } else if (res.status === 404) {
+          setContactError("Member record not found.");
+        }
+      }
+
+      if (fetched) {
+        setContactModalData((prev) => ({
+          ...(prev || {}),
+          fullName:
+            `${fetched.first_name || ""} ${fetched.last_name || ""}`.trim() ||
+            prev?.fullName ||
+            fallbackName,
+          memberId: fetched.id || report.member_id,
+          branchName:
+            branchNameById[String(fetched.branch_id || report.branch_id)] ||
+            prev?.branchName ||
+            "—",
+          departmentName: report?.department_name || prev?.departmentName || "—",
+          phone: fetched.phone || "",
+          email: fetched.email || "",
+          address: fetched.address || "",
+          membershipStatus: fetched.membership_status || "",
+          unlinked: false,
+        }));
+      }
+    } catch {
+      setContactError("Could not load full contact details right now.");
+    } finally {
+      setContactLoading(false);
+    }
+  };
+
+  const closeContactModal = () => {
+    setContactModalData(null);
+    setContactError("");
+    setContactLoading(false);
   };
 
   const openFeedbackModal = (report) => {
@@ -299,14 +447,14 @@ export function WelfareTab({
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Welfare & Care</h2>
           <p className="text-sm text-emerald-800/80">
-            Manage welfare cases and truancy follow-ups, log member feedback, and update case
-            statuses.
+            Manage welfare cases and truancy follow-ups, view member contact info, and log
+            follow-up notes.
           </p>
         </div>
         <button
           type="button"
           onClick={onOpenWelfareModal}
-          className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+          className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
         >
           New Welfare Report
         </button>
@@ -318,97 +466,265 @@ export function WelfareTab({
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
-            <tr>
-              <th className="py-3 px-4 whitespace-nowrap">Member / Summary</th>
-              <th className="py-3 px-4 whitespace-nowrap">Department</th>
-              <th className="py-3 px-4 whitespace-nowrap">Details / Feedback</th>
-              <th className="py-3 px-4 whitespace-nowrap">Stage</th>
-              <th className="py-3 px-4 whitespace-nowrap">Status</th>
-              <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-emerald-50">
-            {(welfareReports || []).length === 0 ? (
-              <tr>
-                <td colSpan={6} className="py-6 px-4 text-center text-emerald-800/70">
-                  No welfare reports recorded yet.
-                </td>
-              </tr>
-            ) : (
-              welfareReports.map((w) => {
-                const currentStatus = normalizeStatusValue(w.status);
-                return (
-                  <tr key={w.id} className="hover:bg-emerald-50/40 align-top">
-                    <td className="py-3 px-4">
-                      <div className="font-medium text-emerald-950">{w.summary}</div>
-                      {w.member_name && (
-                        <div className="text-xs text-emerald-700 mt-0.5">{w.member_name}</div>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap text-xs text-emerald-900">
-                      {w.department_name || "—"}
-                    </td>
-                    <td className="py-3 px-4 max-w-md space-y-1">
-                      {w.details && (
-                        <div className="text-xs text-emerald-900/90">{w.details}</div>
-                      )}
-                      {w.welfare_admin_notes && (
-                        <div className="text-xs text-emerald-800 bg-emerald-50/70 rounded p-2 whitespace-pre-line">
-                          {w.welfare_admin_notes}
-                        </div>
-                      )}
-                      {!w.details && !w.welfare_admin_notes && (
-                        <span className="text-xs text-emerald-700/70">—</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <span className="text-xs font-mono uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
-                        {w.stage || "welfare_officer"}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-900">
-                        {formatStatusLabel(currentStatus)}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex flex-wrap justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleTakeUpClick(w)}
-                          className="px-2.5 py-1 rounded border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
-                        >
-                          Take Up Case
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openFeedbackModal(w)}
-                          className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                        >
-                          Log Feedback
-                        </button>
-                        <select
-                          aria-label={`Status for ${w.summary}`}
-                          value={currentStatus}
-                          onChange={(e) => handleStatusChangeClick(w, e.target.value)}
-                          className="border border-emerald-200 rounded-lg px-2 py-1 text-xs bg-white text-emerald-950"
-                        >
-                          <option value="open">Open</option>
-                          <option value="no_response">No Response</option>
-                          <option value="closed">Closed</option>
-                        </select>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+      <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { key: "all", label: "All" },
+            { key: "open", label: "Open" },
+            { key: "no_response", label: "No Response" },
+            { key: "closed", label: "Closed" },
+          ].map((tab) => {
+            const active = statusFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                  active
+                    ? "bg-emerald-700 text-white"
+                    : "bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search member, summary, phone, or department..."
+          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white text-emerald-950"
+        />
       </div>
+
+      <div className="space-y-3">
+        {filteredReports.length === 0 ? (
+          <div className="bg-white rounded-xl border border-emerald-100 p-8 text-center text-sm text-emerald-800/70">
+            {(welfareReports || []).length === 0
+              ? "No welfare reports recorded yet."
+              : "No welfare cases match your current filter."}
+          </div>
+        ) : (
+          filteredReports.map((w) => {
+            const currentStatus = normalizeStatusValue(w.status);
+            const isTakenUp = String(w.stage || "").toLowerCase() === "welfare_officer";
+            const linkedMember = w.member_id ? memberById[String(w.member_id)] : null;
+            const displayMemberName = linkedMember
+              ? `${linkedMember.first_name || ""} ${linkedMember.last_name || ""}`.trim()
+              : w.member_name || "Unlinked Member";
+
+            return (
+              <div
+                key={w.id}
+                className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3.5"
+              >
+                <div className="flex flex-col md:flex-row md:items-start justify-between gap-2.5">
+                  <div className="space-y-1 min-w-0">
+                    <h3 className="text-base font-semibold text-emerald-950 leading-snug">
+                      {w.summary}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-emerald-800/80">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenContactModal(w)}
+                        className="font-medium text-emerald-700 hover:text-emerald-900 underline underline-offset-2"
+                      >
+                        {displayMemberName}
+                      </button>
+                      {linkedMember?.phone && (
+                        <span className="text-emerald-700/90">• {linkedMember.phone}</span>
+                      )}
+                      {w.department_name && <span>• {w.department_name}</span>}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <span className="text-[11px] font-mono uppercase px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200/70">
+                      {(w.stage || "welfare_officer").replace(/_/g, " ")}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${statusBadgeClasses(
+                        currentStatus
+                      )}`}
+                    >
+                      {formatStatusLabel(currentStatus)}
+                    </span>
+                  </div>
+                </div>
+
+                {(w.details || w.welfare_admin_notes) && (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 pt-1">
+                    {w.details && (
+                      <div className="rounded-lg bg-emerald-50/40 border border-emerald-100/80 px-3 py-2 text-xs text-emerald-950/90">
+                        <span className="font-semibold text-emerald-900 block mb-0.5">
+                          Details
+                        </span>
+                        {w.details}
+                      </div>
+                    )}
+                    {w.welfare_admin_notes && (
+                      <div className="rounded-lg bg-emerald-50/70 border border-emerald-100 px-3 py-2 text-xs text-emerald-900 whitespace-pre-line">
+                        <span className="font-semibold text-emerald-950 block mb-0.5">
+                          Follow-Up / Feedback Log
+                        </span>
+                        {w.welfare_admin_notes}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-2.5 border-t border-emerald-50 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenContactModal(w)}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-emerald-900 text-xs font-medium hover:bg-emerald-100/70"
+                  >
+                    View Contact
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleTakeUpClick(w)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                        isTakenUp
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/60"
+                          : "border-emerald-300 bg-white text-emerald-950 hover:bg-emerald-50"
+                      }`}
+                    >
+                      {isTakenUp ? "Case Taken Up" : "Take Up Case"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openFeedbackModal(w)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    >
+                      Log Feedback
+                    </button>
+
+                    <select
+                      aria-label={`Status for ${w.summary}`}
+                      value={currentStatus}
+                      onChange={(e) => handleStatusChangeClick(w, e.target.value)}
+                      className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-emerald-950 font-medium"
+                    >
+                      <option value="open">Open</option>
+                      <option value="no_response">No Response</option>
+                      <option value="closed">Closed</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {contactModalData && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-base text-emerald-950">
+                  {contactModalData.fullName}
+                </h3>
+                <p className="text-xs text-emerald-700 mt-0.5">
+                  {contactModalData.departmentName} • {contactModalData.branchName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeContactModal}
+                className="text-xs text-emerald-700 underline"
+              >
+                Close
+              </button>
+            </div>
+
+            {contactLoading && (
+              <div className="text-xs text-emerald-700">Loading member contact details...</div>
+            )}
+
+            {contactError && (
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                {contactError}
+              </div>
+            )}
+
+            {contactModalData.unlinked ? (
+              <div className="rounded-lg bg-emerald-50/50 border border-emerald-100 p-3.5 text-xs text-emerald-900">
+                This report is not linked to a member profile with stored contact info.
+              </div>
+            ) : (
+              <div className="space-y-3 text-sm">
+                <div className="rounded-lg bg-emerald-50/40 border border-emerald-100 p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] text-emerald-700 block">Phone</span>
+                    <span className="font-medium text-emerald-950">
+                      {contactModalData.phone || "Not provided"}
+                    </span>
+                  </div>
+                  {contactModalData.phone && (
+                    <a
+                      href={`tel:${contactModalData.phone}`}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 shrink-0"
+                    >
+                      Call
+                    </a>
+                  )}
+                </div>
+
+                <div className="rounded-lg bg-emerald-50/40 border border-emerald-100 p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[11px] text-emerald-700 block">Email</span>
+                    <span className="font-medium text-emerald-950 break-all">
+                      {contactModalData.email || "Not provided"}
+                    </span>
+                  </div>
+                  {contactModalData.email && (
+                    <a
+                      href={`mailto:${contactModalData.email}`}
+                      className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 shrink-0"
+                    >
+                      Email
+                    </a>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="rounded-lg border border-emerald-100 p-3">
+                    <span className="text-emerald-700 block">Membership Status</span>
+                    <span className="font-medium text-emerald-950 capitalize mt-0.5 block">
+                      {contactModalData.membershipStatus || "—"}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-emerald-100 p-3">
+                    <span className="text-emerald-700 block">Address</span>
+                    <span className="font-medium text-emerald-950 mt-0.5 block">
+                      {contactModalData.address || "Not provided"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={closeContactModal}
+                className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {feedbackReport && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">

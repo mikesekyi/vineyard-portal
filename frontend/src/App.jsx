@@ -3669,6 +3669,8 @@ export default function App() {
                 handleUpdateWelfareCase(report.id, { status: nextStatus })
               }
               onUpdateWelfareCase={handleUpdateWelfareCase}
+              authToken={token}
+              apiBaseUrl={API_BASE}
             />
           )}
 
