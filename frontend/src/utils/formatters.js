@@ -7,12 +7,11 @@ export function parseEventDateTime(eventDateStr, startTimeStr) {
   let hours = 23;
   let minutes = 59;
   if (startTimeStr && String(startTimeStr).trim()) {
-    const match = String(startTimeStr)
-      .trim()
-      .match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+    const rawTime = String(startTimeStr).trim();
+    const match = rawTime.match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
     if (match) {
       let h = parseInt(match[1], 10);
-      const m = parseInt(match[2], 10);
+      const m = match[2] ? parseInt(match[2], 10) : 0;
       const meridiem = (match[3] || "").toUpperCase();
       if (meridiem === "PM" && h < 12) h += 12;
       if (meridiem === "AM" && h === 12) h = 0;
