@@ -166,7 +166,45 @@ def _can_manage_department(db: Session, current_user, department_id: UUID) -> bo
     return dept_role in DEPT_LEADER_ROLES
 
 
-def _serialize_event(ev: ChurchEvent, attendance_count: int = 0) -> dict:
+def _resolve_followup_department_id(db: Session, church_id: UUID, member: Member) -> UUID | None:
+    primary_link = (
+        db.query(MemberDepartment)
+        .filter(
+            MemberDepartment.church_id == church_id,
+            MemberDepartment.member_id == member.id,
+        )
+        .order_by(MemberDepartment.is_primary.desc())
+        .first()
+    )
+    if primary_link and primary_link.department_id:
+        return primary_link.department_id
+
+    branch_dept = (
+        db.query(Department)
+        .filter(
+            Department.church_id == church_id,
+            Department.branch_id == member.branch_id,
+        )
+        .order_by(Department.name.asc())
+        .first()
+    )
+    if branch_dept:
+        return branch_dept.id
+
+    church_dept = (
+        db.query(Department)
+        .filter(Department.church_id == church_id)
+        .order_by(Department.name.asc())
+        .first()
+    )
+    return church_dept.id if church_dept else None
+
+
+def _serialize_event(
+    ev: ChurchEvent,
+    attendance_count: int = 0,
+    my_attendance_status: str | None = None,
+) -> dict:
     return {
         "id": str(ev.id),
         "church_id": str(ev.church_id),
@@ -181,6 +219,7 @@ def _serialize_event(ev: ChurchEvent, attendance_count: int = 0) -> dict:
         "is_active": ev.is_active,
         "notes": ev.notes,
         "attendance_count": attendance_count,
+        "my_attendance_status": my_attendance_status,
     }
 
 
@@ -381,18 +420,25 @@ def create_truancy_follow_up(
     if not mem:
         raise HTTPException(status_code=404, detail="Member not found.")
 
+    department_id = _resolve_followup_department_id(db, current_user.church_id, mem)
+    if not department_id:
+        raise HTTPException(
+            status_code=400,
+            detail="No department is configured to receive welfare follow-up reports.",
+        )
+
     streak_label = f" ({payload.missed_streak} consecutive events missed)" if payload.missed_streak else ""
     summary = f"Attendance follow-up: {mem.first_name} {mem.last_name}{streak_label}".strip()
     report = WelfareReport(
         church_id=current_user.church_id,
         branch_id=mem.branch_id,
+        department_id=department_id,
         member_id=mem.id,
-        reported_by=current_user.id,
         category="truancy_followup",
         wellbeing_status="needs_support",
-        summary=summary[:255],
+        summary=summary[:250],
         details=(payload.notes or "Scheduled pastoral/usher follow-up for missed attendance.").strip(),
-        stage="follow_up",
+        stage="hod",
         status="open",
     )
     db.add(report)
@@ -405,7 +451,11 @@ def create_truancy_follow_up(
             action="attendance.truancy_followup_created",
             table_name="welfare_reports",
             record_id=report.id,
-            new_value={"member_id": str(mem.id), "welfare_report_id": str(report.id)},
+            new_value={
+                "member_id": str(mem.id),
+                "department_id": str(department_id),
+                "welfare_report_id": str(report.id),
+            },
         )
     )
     db.commit()
@@ -413,6 +463,7 @@ def create_truancy_follow_up(
     return {
         "id": str(report.id),
         "member_id": str(mem.id),
+        "department_id": str(department_id),
         "summary": report.summary,
         "status": report.status,
     }
@@ -697,10 +748,34 @@ def list_events(
         q = q.filter(ChurchEvent.department_id == department_id)
     events = q.order_by(ChurchEvent.event_date.desc(), ChurchEvent.created_at.desc()).all()
 
+    my_member = (
+        db.query(Member)
+        .filter(
+            Member.church_id == current_user.church_id,
+            Member.user_id == current_user.id,
+        )
+        .first()
+    )
+
+    my_status_by_event_id: dict[UUID, str] = {}
+    if my_member and events:
+        event_ids = [ev.id for ev in events]
+        my_records = (
+            db.query(AttendanceRecord)
+            .filter(
+                AttendanceRecord.church_id == current_user.church_id,
+                AttendanceRecord.member_id == my_member.id,
+                AttendanceRecord.event_id.in_(event_ids),
+            )
+            .all()
+        )
+        for rec in my_records:
+            my_status_by_event_id[rec.event_id] = rec.status
+
     results = []
     for ev in events:
         count = db.query(AttendanceRecord).filter(AttendanceRecord.event_id == ev.id).count()
-        results.append(_serialize_event(ev, count))
+        results.append(_serialize_event(ev, count, my_status_by_event_id.get(ev.id)))
     return results
 
 
