@@ -1,0 +1,532 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+
+export default function ContributionsTab({
+  contributions,
+  categories,
+  members,
+  branches,
+  church,
+  branchNameById,
+  categoryNameById,
+  getBranchCurrency,
+  canManageCategories,
+  canWriteContributions,
+  canVoidContributions,
+  hasReceiptsView,
+  contribMemberFilter,
+  onChangeContribMemberFilter,
+  contribCategoryFilter,
+  onChangeContribCategoryFilter,
+  contribMsg,
+  contribModalMode,
+  onOpenModalMode,
+  onCloseModalMode,
+  onOpenRecordContributionModal,
+  onCreateCategory,
+  newCategoryName,
+  onChangeNewCategoryName,
+  newCategoryDesc,
+  onChangeNewCategoryDesc,
+  onCreateContribution,
+  contribBranchId,
+  onChangeContribBranchId,
+  contribCategoryId,
+  onChangeContribCategoryId,
+  contribMemberId,
+  onChangeContribMemberId,
+  contributorName,
+  onChangeContributorName,
+  contribAmount,
+  onChangeContribAmount,
+  paymentMethod,
+  onChangePaymentMethod,
+  transactionDate,
+  onChangeTransactionDate,
+  referenceNumber,
+  onChangeReferenceNumber,
+  contribNotes,
+  onChangeContribNotes,
+  onOpenPrintableReceipt,
+  onVoidContribution,
+}) {
+  const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
+  const [memberDropdownSearch, setMemberDropdownSearch] = useState("");
+  const memberDropdownRef = useRef(null);
+
+  useEffect(() => {
+    function handleOutsideClick(e) {
+      if (memberDropdownRef.current && !memberDropdownRef.current.contains(e.target)) {
+        setMemberDropdownOpen(false);
+      }
+    }
+    if (memberDropdownOpen) {
+      document.addEventListener("mousedown", handleOutsideClick);
+    }
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [memberDropdownOpen]);
+
+  const selectedContribMember = useMemo(
+    () => (members || []).find((m) => String(m.id) === String(contribMemberId)) || null,
+    [members, contribMemberId]
+  );
+
+  const filteredDropdownMembers = useMemo(() => {
+    const q = memberDropdownSearch.trim().toLowerCase();
+    if (!q) return members || [];
+    return (members || []).filter((m) => {
+      const fullName = `${m.first_name || ""} ${m.last_name || ""}`.toLowerCase();
+      const phone = (m.phone || "").toLowerCase();
+      const email = (m.email || "").toLowerCase();
+      return fullName.includes(q) || phone.includes(q) || email.includes(q);
+    });
+  }, [members, memberDropdownSearch]);
+
+  return (
+    <section className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-emerald-950">Contributions & Categories</h2>
+          <p className="text-sm text-emerald-800/80">
+            Filter by member or category, manage giving categories, and record entries in a modal.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {canManageCategories && (
+            <button
+              type="button"
+              onClick={() => onOpenModalMode("category")}
+              className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+            >
+              Add Category
+            </button>
+          )}
+          {canWriteContributions && (
+            <button
+              type="button"
+              onClick={() => {
+                setMemberDropdownSearch("");
+                setMemberDropdownOpen(false);
+                onOpenRecordContributionModal();
+              }}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+            >
+              Record Contribution
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 bg-white rounded-xl border border-emerald-100 p-3">
+        <select
+          value={contribMemberFilter}
+          onChange={(e) => onChangeContribMemberFilter(e.target.value)}
+          className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+        >
+          <option value="">All Members</option>
+          {(members || []).map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.first_name} {m.last_name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={contribCategoryFilter}
+          onChange={(e) => onChangeContribCategoryFilter(e.target.value)}
+          className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+        >
+          <option value="">All Categories</option>
+          {(categories || []).map((cat) => (
+            <option key={cat.id} value={cat.id}>
+              {cat.name}
+            </option>
+          ))}
+        </select>
+
+        {(contribMemberFilter || contribCategoryFilter) && (
+          <button
+            type="button"
+            onClick={() => {
+              onChangeContribMemberFilter("");
+              onChangeContribCategoryFilter("");
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-emerald-200 text-xs text-emerald-800 hover:bg-emerald-50"
+          >
+            Clear Filters
+          </button>
+        )}
+      </div>
+
+      {contribMsg && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+          {contribMsg}
+        </div>
+      )}
+
+      {(categories || []).length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {categories.map((cat) => (
+            <span
+              key={cat.id}
+              className="text-xs font-medium px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-900"
+            >
+              {cat.name}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+            <tr>
+              <th className="py-3 px-4 whitespace-nowrap">Date</th>
+              <th className="py-3 px-4 whitespace-nowrap">Contributor</th>
+              <th className="py-3 px-4 whitespace-nowrap">Branch</th>
+              <th className="py-3 px-4 whitespace-nowrap">Category</th>
+              <th className="py-3 px-4 whitespace-nowrap">Method</th>
+              <th className="py-3 px-4 whitespace-nowrap">Amount</th>
+              <th className="py-3 px-4 whitespace-nowrap">Status</th>
+              <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-emerald-50">
+            {(contributions || []).length === 0 ? (
+              <tr>
+                <td colSpan={8} className="py-6 px-4 text-center text-emerald-800/70">
+                  No contributions match the current filter.
+                </td>
+              </tr>
+            ) : (
+              contributions.map((c) => {
+                const currCode = getBranchCurrency(c.branch_id, c.currency);
+                return (
+                  <tr key={c.id} className="hover:bg-emerald-50/40">
+                    <td className="py-3 px-4 whitespace-nowrap">{c.transaction_date}</td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {c.contributor_name || c.member_name || "Whole Church"}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {branchNameById[String(c.branch_id)] || "—"}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {c.category_name || categoryNameById[String(c.category_id)] || "—"}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">{c.payment_method}</td>
+                    <td className="py-3 px-4 font-medium whitespace-nowrap">
+                      {currCode} {c.amount}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">{c.status}</td>
+                    <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                      {hasReceiptsView && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPrintableReceipt(c, c.receipt || null)}
+                          className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                        >
+                          Receipt
+                        </button>
+                      )}
+                      {canVoidContributions && c.status !== "voided" && (
+                        <button
+                          type="button"
+                          onClick={() => onVoidContribution(c)}
+                          className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 text-xs font-medium hover:bg-rose-100"
+                        >
+                          Void
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {contribModalMode === "record" && canWriteContributions && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={onCreateContribution}
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-base text-emerald-950">Record Contribution</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setMemberDropdownOpen(false);
+                  onCloseModalMode();
+                }}
+                className="text-xs text-emerald-700 underline"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                <select
+                  required
+                  value={contribBranchId}
+                  onChange={(e) => onChangeContribBranchId(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                >
+                  {(branches || []).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.currency || church?.currency || "GHS"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Category</label>
+                <select
+                  required
+                  value={contribCategoryId}
+                  onChange={(e) => onChangeContribCategoryId(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                >
+                  {(categories || []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div ref={memberDropdownRef} className="relative">
+                <label className="block text-xs font-medium text-emerald-800">
+                  Member / Whole Church
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setMemberDropdownOpen((open) => !open)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-left flex items-center justify-between gap-2"
+                >
+                  <span className="truncate">
+                    {selectedContribMember
+                      ? `${selectedContribMember.first_name} ${selectedContribMember.last_name}`
+                      : "Whole Church"}
+                  </span>
+                  <span className="text-xs text-emerald-700">▾</span>
+                </button>
+
+                {memberDropdownOpen && (
+                  <div className="absolute z-30 mt-1 w-full bg-white border border-emerald-200 rounded-lg shadow-lg p-2 space-y-1.5">
+                    <input
+                      type="text"
+                      value={memberDropdownSearch}
+                      onChange={(e) => setMemberDropdownSearch(e.target.value)}
+                      placeholder="Type to search member..."
+                      autoFocus
+                      className="w-full border border-emerald-200 rounded-md px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-500"
+                    />
+                    <div className="max-h-44 overflow-y-auto divide-y divide-emerald-50 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeContribMemberId("");
+                          setMemberDropdownOpen(false);
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 rounded font-medium hover:bg-emerald-50 ${
+                          !contribMemberId ? "bg-emerald-50 text-emerald-900" : "text-emerald-950"
+                        }`}
+                      >
+                        Whole Church
+                      </button>
+                      {filteredDropdownMembers.length === 0 ? (
+                        <div className="px-2.5 py-2 text-emerald-700/70">No matching members</div>
+                      ) : (
+                        filteredDropdownMembers.map((m) => {
+                          const isSelected = String(m.id) === String(contribMemberId);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => {
+                                onChangeContribMemberId(String(m.id));
+                                setMemberDropdownOpen(false);
+                              }}
+                              className={`w-full text-left px-2.5 py-1.5 rounded hover:bg-emerald-50 ${
+                                isSelected
+                                  ? "bg-emerald-50 font-semibold text-emerald-900"
+                                  : "text-emerald-950"
+                              }`}
+                            >
+                              <div>
+                                {m.first_name} {m.last_name}
+                              </div>
+                              {m.phone && (
+                                <div className="text-[11px] text-emerald-700">{m.phone}</div>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Contributor Label
+                </label>
+                <input
+                  type="text"
+                  value={contributorName}
+                  onChange={(e) => onChangeContributorName(e.target.value)}
+                  placeholder={contribMemberId ? "Optional override" : "Defaults to Whole Church"}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Amount ({getBranchCurrency(contribBranchId)})
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={contribAmount}
+                  onChange={(e) => onChangeContribAmount(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Payment Method</label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => onChangePaymentMethod(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                >
+                  <option value="cash">Cash</option>
+                  <option value="mobile_money">Mobile Money</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="card">Card</option>
+                  <option value="cheque">Cheque</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Date</label>
+                <input
+                  type="date"
+                  required
+                  value={transactionDate}
+                  onChange={(e) => onChangeTransactionDate(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Reference Number
+                </label>
+                <input
+                  type="text"
+                  value={referenceNumber}
+                  onChange={(e) => onChangeReferenceNumber(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Notes</label>
+                <input
+                  type="text"
+                  value={contribNotes}
+                  onChange={(e) => onChangeContribNotes(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMemberDropdownOpen(false);
+                  onCloseModalMode();
+                }}
+                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                Save Contribution
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {contribModalMode === "category" && canManageCategories && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={onCreateCategory}
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-base text-emerald-950">
+                Add Contribution Category
+              </h3>
+              <button
+                type="button"
+                onClick={onCloseModalMode}
+                className="text-xs text-emerald-700 underline"
+              >
+                Cancel
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">Category Name</label>
+              <input
+                type="text"
+                required
+                value={newCategoryName}
+                onChange={(e) => onChangeNewCategoryName(e.target.value)}
+                placeholder="e.g., Welfare Fund, Youth Ministry"
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">
+                Description (Optional)
+              </label>
+              <input
+                type="text"
+                value={newCategoryDesc}
+                onChange={(e) => onChangeNewCategoryDesc(e.target.value)}
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onCloseModalMode}
+                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                Add Category
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </section>
+  );
+}
