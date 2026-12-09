@@ -158,6 +158,60 @@ function getMemberJoinParamsFromUrl() {
   return null;
 }
 
+function parseEventDateTime(eventDateStr, startTimeStr) {
+  if (!eventDateStr) return null;
+  const parts = String(eventDateStr).slice(0, 10).split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  const [year, month, day] = parts;
+
+  let hours = 23;
+  let minutes = 59;
+  if (startTimeStr && String(startTimeStr).trim()) {
+    const match = String(startTimeStr)
+      .trim()
+      .match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+    if (match) {
+      let h = parseInt(match[1], 10);
+      const m = parseInt(match[2], 10);
+      const meridiem = (match[3] || "").toUpperCase();
+      if (meridiem === "PM" && h < 12) h += 12;
+      if (meridiem === "AM" && h === 12) h = 0;
+      hours = h;
+      minutes = m;
+    }
+  }
+  return new Date(year, month - 1, day, hours, minutes, 59, 999);
+}
+
+function hasEventElapsed(ev) {
+  const dt = parseEventDateTime(ev?.event_date, ev?.start_time);
+  if (!dt) return false;
+  return Date.now() > dt.getTime();
+}
+
+function sortEventsNewestFirst(list) {
+  return [...(Array.isArray(list) ? list : [])].sort((a, b) => {
+    const da = parseEventDateTime(a?.event_date, a?.start_time)?.getTime() || 0;
+    const db = parseEventDateTime(b?.event_date, b?.start_time)?.getTime() || 0;
+    if (db !== da) return db - da;
+    const ca = a?.created_at ? new Date(a.created_at).getTime() : 0;
+    const cb = b?.created_at ? new Date(b.created_at).getTime() : 0;
+    return cb - ca;
+  });
+}
+
+function sortMembersAlphabetically(list) {
+  return [...(Array.isArray(list) ? list : [])].sort((a, b) => {
+    const nameA = `${a?.first_name || ""} ${a?.last_name || ""} ${a?.full_name || ""}`
+      .trim()
+      .toLowerCase();
+    const nameB = `${b?.first_name || ""} ${b?.last_name || ""} ${b?.full_name || ""}`
+      .trim()
+      .toLowerCase();
+    return nameA.localeCompare(nameB);
+  });
+}
+
 function CameraQrScanner({ active, onDetected, onStop }) {
   const videoRef = useRef(null);
   const [facingMode, setFacingMode] = useState("environment");
@@ -376,6 +430,7 @@ export default function App() {
   const [departments, setDepartments] = useState([]);
   const [deptCauses, setDeptCauses] = useState([]);
   const [leaderDeptIds, setLeaderDeptIds] = useState(() => new Set());
+  const [assignedDeptIds, setAssignedDeptIds] = useState(() => new Set());
   const [workspaceDeptId, setWorkspaceDeptId] = useState("");
   const [deptModalMode, setDeptModalMode] = useState(null);
   const [newDeptBranchId, setNewDeptBranchId] = useState("");
@@ -394,8 +449,9 @@ export default function App() {
   const [deptWorkspace, setDeptWorkspace] = useState(null);
   const [deptMsg, setDeptMsg] = useState("");
 
-  // Events & Attendance + Truancy Follow-Up state
+  // Events & Attendance + Member Attendance Status + Truancy Follow-Up state
   const [events, setEvents] = useState([]);
+  const [memberAttendanceByEventId, setMemberAttendanceByEventId] = useState({});
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [eventLockedDeptId, setEventLockedDeptId] = useState("");
   const [eventBranchId, setEventBranchId] = useState("");
@@ -530,7 +586,15 @@ export default function App() {
 
   const isGlobalAdmin = ["super_admin", "church_admin", "branch_admin"].includes(roleName);
   const isAnyDeptLeader = leaderDeptIds.size > 0;
-  const canViewDepartments = hasPermission("departments.view") || isAnyDeptLeader;
+  const isStaffCheckInOperator =
+    isGlobalAdmin ||
+    roleName === "treasurer" ||
+    roleName === "auditor" ||
+    hasPermission("events.write") ||
+    isAnyDeptLeader;
+
+  const canViewDepartments =
+    hasPermission("departments.view") || isAnyDeptLeader || assignedDeptIds.size > 0;
 
   const canManageRoles =
     roleName === "super_admin" || roleName === "church_admin" || hasPermission("roles.manage");
@@ -579,9 +643,21 @@ export default function App() {
     [departments, workspaceDeptId]
   );
 
+  const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
+
+  const sortedWorkspaceEvents = useMemo(
+    () => sortEventsNewestFirst(deptWorkspace?.events || []),
+    [deptWorkspace]
+  );
+
+  const sortedWorkspaceMembers = useMemo(
+    () => sortMembersAlphabetically(deptWorkspace?.members || []),
+    [deptWorkspace]
+  );
+
   const selectedEventObj = useMemo(
-    () => events.find((ev) => String(ev.id) === String(selectedEventId)) || null,
-    [events, selectedEventId]
+    () => sortedEvents.find((ev) => String(ev.id) === String(selectedEventId)) || null,
+    [sortedEvents, selectedEventId]
   );
 
   const filteredAttendees = useMemo(() => {
@@ -859,31 +935,49 @@ export default function App() {
     setActiveTab("overview");
   }
 
-  async function detectLeaderDepartments(deptList, currentUserId) {
+  async function detectDepartmentAccess(deptList, currentUserId, currentRoleName) {
     if (!token || !Array.isArray(deptList) || deptList.length === 0) {
       setLeaderDeptIds(new Set());
-      return new Set();
+      setAssignedDeptIds(new Set());
+      return { leaderIds: new Set(), assignedIds: new Set() };
     }
-    const foundIds = new Set();
+
+    const normalizedRole = (currentRoleName || roleName || "").toString().trim().toLowerCase();
+    const isStaff = ["super_admin", "church_admin", "branch_admin", "treasurer", "auditor"].includes(
+      normalizedRole
+    );
+
+    const foundLeaderIds = new Set();
+    const foundAssignedIds = new Set();
+
+    if (!isStaff) {
+      for (const d of deptList) {
+        foundAssignedIds.add(String(d.id));
+      }
+    }
+
     await Promise.all(
       deptList.map(async (d) => {
         const ws = await apiFetch(`/api/departments/${d.id}/workspace`).catch(() => null);
         if (!ws) return;
+        foundAssignedIds.add(String(d.id));
         const deptRole = (ws.current_user_dept_role || "").toString().trim().toLowerCase();
         if (DEPT_LEADER_ROLES.has(deptRole)) {
-          foundIds.add(String(d.id));
+          foundLeaderIds.add(String(d.id));
           return;
         }
         const matchedMember = (ws.members || []).find(
           (m) => currentUserId && String(m.user_id || "") === String(currentUserId)
         );
         if (matchedMember && DEPT_LEADER_ROLES.has((matchedMember.role || "").toLowerCase())) {
-          foundIds.add(String(d.id));
+          foundLeaderIds.add(String(d.id));
         }
       })
     );
-    setLeaderDeptIds(foundIds);
-    return foundIds;
+
+    setLeaderDeptIds(foundLeaderIds);
+    setAssignedDeptIds(foundAssignedIds);
+    return { leaderIds: foundLeaderIds, assignedIds: foundAssignedIds };
   }
 
   async function loadMyProfile() {
@@ -904,7 +998,7 @@ export default function App() {
     if (memberSearch.trim()) params.set("q", memberSearch.trim());
     const qs = params.toString() ? `?${params.toString()}` : "";
     const rows = await apiFetch(`/api/members${qs}`).catch(() => []);
-    const list = Array.isArray(rows) ? rows : [];
+    const list = sortMembersAlphabetically(rows);
     setMembers(list);
     if (!assignMemberId && list.length > 0) setAssignMemberId(String(list[0].id));
     if (!manualMemberId && list.length > 0) setManualMemberId(String(list[0].id));
@@ -943,14 +1037,14 @@ export default function App() {
     setDeptCauses(causes);
 
     const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
-    const foundLeaderIds = await detectLeaderDepartments(list, userId);
+    const { leaderIds } = await detectDepartmentAccess(list, userId, roleName);
 
     if (list.length > 0) {
       const defaultDeptId =
         deptIdOverride ||
         workspaceDeptId ||
         selectedDeptId ||
-        (foundLeaderIds.size > 0 ? Array.from(foundLeaderIds)[0] : String(list[0].id));
+        (leaderIds.size > 0 ? Array.from(leaderIds)[0] : String(list[0].id));
 
       if (!assignDeptId) setAssignDeptId(defaultDeptId);
       if (!eventDeptId) setEventDeptId(defaultDeptId);
@@ -1024,8 +1118,38 @@ export default function App() {
   async function loadEventsAndAttendance(eventIdOverride = null) {
     if (!token) return;
     const evRows = await apiFetch("/api/events").catch(() => []);
-    const list = Array.isArray(evRows) ? evRows : [];
+    const list = sortEventsNewestFirst(evRows);
     setEvents(list);
+
+    if (!isStaffCheckInOperator) {
+      const profileMem = myProfile || (await loadMyProfile());
+      const myMemberId = profileMem?.id ? String(profileMem.id) : "";
+      const myUserId = String(me?.id || me?.user_id || jwtClaims.sub || "");
+      const statusMap = {};
+
+      await Promise.all(
+        list.map(async (ev) => {
+          if (ev.my_attendance_status) {
+            statusMap[String(ev.id)] = ev.my_attendance_status;
+            return;
+          }
+          const attRows = await apiFetch(`/api/events/${ev.id}/attendance`).catch(() => null);
+          if (Array.isArray(attRows)) {
+            const matched = attRows.find(
+              (r) =>
+                (myMemberId && String(r.member_id) === myMemberId) ||
+                (myUserId && String(r.user_id || "") === myUserId)
+            );
+            if (matched) {
+              statusMap[String(ev.id)] = matched.status || "present";
+            }
+          }
+        })
+      );
+      setMemberAttendanceByEventId(statusMap);
+      return;
+    }
+
     const activeEvId = eventIdOverride || selectedEventId || (list[0] ? String(list[0].id) : "");
     if (activeEvId) {
       setSelectedEventId(activeEvId);
@@ -1225,14 +1349,14 @@ export default function App() {
           : null)
     );
     setDepartments(deptList);
-    if (Array.isArray(memRows)) setMembers(memRows);
+    if (Array.isArray(memRows)) setMembers(sortMembersAlphabetically(memRows));
     const cList = Array.isArray(contribRows) ? contribRows : [];
     setContributions(cList);
     setRecentContributions(cList.slice(0, 8));
     setCategories(catList);
     if (Array.isArray(postsData)) setAnnouncements(postsData);
     const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
-    await detectLeaderDepartments(deptList, userId);
+    await detectDepartmentAccess(deptList, userId, roleName);
   }
 
   async function loadReportsAndAudits(branchIdOverride = undefined) {
@@ -1309,6 +1433,11 @@ export default function App() {
       const profile = await apiFetch("/api/auth/me");
       setMe(profile);
 
+      const resolvedRole = (profile?.role_name || profile?.role || "")
+        .toString()
+        .trim()
+        .toLowerCase();
+
       const [rolesData, branchesData, churchData, deptData, postsData, memberSelf] =
         await Promise.all([
           apiFetch("/api/roles").catch(() => []),
@@ -1336,7 +1465,7 @@ export default function App() {
       }
 
       const userId = profile?.id || profile?.user_id || jwtClaims.sub || jwtClaims.user_id;
-      await detectLeaderDepartments(deptList, userId);
+      await detectDepartmentAccess(deptList, userId, resolvedRole);
 
       if (churchData) {
         setChurch(churchData);
@@ -1556,6 +1685,7 @@ export default function App() {
     setMe(null);
     setMyProfile(null);
     setLeaderDeptIds(new Set());
+    setAssignedDeptIds(new Set());
     setWorkspaceDeptId("");
     setOverviewBranchFilter("");
   }
@@ -2102,13 +2232,6 @@ export default function App() {
     }
   }
 
-  async function fetchCategoriesWithFallback() {
-    const primary = await apiFetch("/api/contribution-categories").catch(() => null);
-    if (Array.isArray(primary)) return primary;
-    const fallback = await apiFetch("/api/categories").catch(() => []);
-    return Array.isArray(fallback) ? fallback : [];
-  }
-
   async function handleCreateCategory(e) {
     e.preventDefault();
     setContribMsg("");
@@ -2451,7 +2574,11 @@ export default function App() {
       { key: "members", label: "Members & Directory", allowed: hasPermission("members.view") },
       { key: "announcements", label: "Newsletter & Announcements", allowed: true },
       { key: "departments", label: "Departments & Projects", allowed: canViewDepartments },
-      { key: "events", label: "Events & Attendance", allowed: true },
+      {
+        key: "events",
+        label: isStaffCheckInOperator ? "Events & Attendance" : "Events",
+        allowed: true,
+      },
       { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
       {
         key: "my_contributions",
@@ -2475,6 +2602,7 @@ export default function App() {
   }, [
     permissions,
     canViewDepartments,
+    isStaffCheckInOperator,
     canViewAllContributions,
     roleName,
     canManageRoles,
@@ -3584,14 +3712,18 @@ export default function App() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <span className="text-xs font-semibold uppercase text-emerald-700">
-                        Department Workspace
+                        {canManageDeptWorkspace(activeWorkspaceDept.id)
+                          ? "Department Workspace"
+                          : "Department Workspace (View Only)"}
                       </span>
                       <h2 className="text-xl font-bold text-emerald-950">
                         {activeWorkspaceDept.name}
                       </h2>
                       <p className="text-sm text-emerald-800/80">
                         {activeWorkspaceDept.description ||
-                          "Manage department members, events, and projects."}
+                          (canManageDeptWorkspace(activeWorkspaceDept.id)
+                            ? "Manage department members, events, and projects."
+                            : "View department members, events, and projects.")}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -3653,13 +3785,13 @@ export default function App() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
                       <h3 className="font-semibold text-base text-emerald-950">
-                        Department Members ({deptWorkspace?.members?.length || 0})
+                        Department Members ({sortedWorkspaceMembers.length})
                       </h3>
-                      {(deptWorkspace?.members || []).length === 0 ? (
+                      {sortedWorkspaceMembers.length === 0 ? (
                         <p className="text-sm text-emerald-800/70">No members assigned yet.</p>
                       ) : (
                         <div className="divide-y divide-emerald-50 text-sm">
-                          {(deptWorkspace?.members || []).map((dm) => (
+                          {sortedWorkspaceMembers.map((dm) => (
                             <div
                               key={dm.member_id}
                               className="py-2 flex items-center justify-between gap-2"
@@ -3680,15 +3812,15 @@ export default function App() {
 
                     <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
                       <h3 className="font-semibold text-base text-emerald-950">
-                        Department Events ({deptWorkspace?.events?.length || 0})
+                        Department Events ({sortedWorkspaceEvents.length})
                       </h3>
-                      {(deptWorkspace?.events || []).length === 0 ? (
+                      {sortedWorkspaceEvents.length === 0 ? (
                         <p className="text-sm text-emerald-800/70">
                           No events for this department yet.
                         </p>
                       ) : (
                         <div className="divide-y divide-emerald-50 text-sm">
-                          {(deptWorkspace?.events || []).map((ev) => (
+                          {sortedWorkspaceEvents.map((ev) => (
                             <div
                               key={ev.id}
                               className="py-2 flex items-center justify-between gap-2"
@@ -3696,12 +3828,15 @@ export default function App() {
                               <div>
                                 <div className="font-medium text-emerald-950">{ev.title}</div>
                                 <div className="text-xs text-emerald-700">
-                                  {ev.event_date} • {ev.event_type}
+                                  {ev.event_date}
+                                  {ev.start_time ? ` • ${ev.start_time}` : ""} • {ev.event_type}
                                 </div>
                               </div>
-                              <span className="text-xs font-semibold text-emerald-900">
-                                {ev.attendance_count ?? 0} checked in
-                              </span>
+                              {canManageDeptWorkspace(activeWorkspaceDept.id) && (
+                                <span className="text-xs font-semibold text-emerald-900">
+                                  {ev.attendance_count ?? 0} checked in
+                                </span>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -3753,8 +3888,9 @@ export default function App() {
                     <div>
                       <h2 className="text-xl font-bold text-emerald-950">Departments & Projects</h2>
                       <p className="text-sm text-emerald-800/80">
-                        View existing departments, open department workspaces, assign roles, and
-                        track departmental projects.
+                        {isAnyDeptLeader || canWriteDepartments
+                          ? "View existing departments, open department workspaces, assign roles, and track departmental projects."
+                          : "View your assigned department workspace, members, events, and projects."}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -3808,7 +3944,7 @@ export default function App() {
                         {departments.length === 0 ? (
                           <tr>
                             <td colSpan={4} className="py-6 px-4 text-center text-emerald-800/70">
-                              No departments created yet.
+                              No departments available yet.
                             </td>
                           </tr>
                         ) : (
@@ -3816,10 +3952,16 @@ export default function App() {
                             <tr key={d.id} className="hover:bg-emerald-50/40">
                               <td className="py-3 px-4 font-medium whitespace-nowrap">
                                 <span>{d.name}</span>
-                                {leaderDeptIds.has(String(d.id)) && (
+                                {leaderDeptIds.has(String(d.id)) ? (
                                   <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
                                     Department Leader
                                   </span>
+                                ) : (
+                                  !isGlobalAdmin && (
+                                    <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                                      View Only
+                                    </span>
+                                  )
                                 )}
                               </td>
                               <td className="py-3 px-4 whitespace-nowrap">
@@ -3842,48 +3984,50 @@ export default function App() {
                     </table>
                   </div>
 
-                  <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-                    <h3 className="font-semibold text-base text-emerald-950">
-                      Department Projects & Causes
-                    </h3>
-                    {deptCauses.length === 0 ? (
-                      <p className="text-sm text-emerald-800/70">
-                        No department projects or causes yet.
-                      </p>
-                    ) : (
+                  {deptCauses.length > 0 && (
+                    <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                      <h3 className="font-semibold text-base text-emerald-950">
+                        Department Projects & Causes
+                      </h3>
                       <div className="divide-y divide-emerald-50 text-sm">
-                        {deptCauses.map((c) => {
-                          const projCurr = getBranchCurrency(c.branch_id, c.currency);
-                          return (
-                            <div
-                              key={c.id}
-                              className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                            >
-                              <div>
-                                <span className="font-medium text-emerald-950">{c.title}</span>
-                                <span className="text-xs text-emerald-700 ml-2">
-                                  {c.department_name ||
-                                    branchNameById[String(c.department_id)] ||
-                                    "Department"}
-                                </span>
-                                {c.description && (
-                                  <p className="text-xs text-emerald-800/75 mt-0.5">
-                                    {c.description}
-                                  </p>
-                                )}
+                        {deptCauses
+                          .filter(
+                            (c) =>
+                              isGlobalAdmin ||
+                              assignedDeptIds.has(String(c.department_id))
+                          )
+                          .map((c) => {
+                            const projCurr = getBranchCurrency(c.branch_id, c.currency);
+                            return (
+                              <div
+                                key={c.id}
+                                className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                              >
+                                <div>
+                                  <span className="font-medium text-emerald-950">{c.title}</span>
+                                  <span className="text-xs text-emerald-700 ml-2">
+                                    {c.department_name ||
+                                      branchNameById[String(c.department_id)] ||
+                                      "Department"}
+                                  </span>
+                                  {c.description && (
+                                    <p className="text-xs text-emerald-800/75 mt-0.5">
+                                      {c.description}
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="text-right text-xs">
+                                  <span className="font-semibold text-emerald-900">
+                                    {projCurr} {c.collected_amount ?? "0.00"} /{" "}
+                                    {c.target_amount ?? "0.00"}
+                                  </span>
+                                </div>
                               </div>
-                              <div className="text-right text-xs">
-                                <span className="font-semibold text-emerald-900">
-                                  {projCurr} {c.collected_amount ?? "0.00"} /{" "}
-                                  {c.target_amount ?? "0.00"}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -4170,309 +4314,399 @@ export default function App() {
 
           {activeTab === "events" && (
             <section className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-bold text-emerald-950">Events & Attendance</h2>
-                  <p className="text-sm text-emerald-800/80">
-                    View scheduled events, scan member QR codes with front/back camera, share usher
-                    check-in links, and follow up on truant members.
-                  </p>
-                </div>
-                {canWriteEvents && (
-                  <button
-                    type="button"
-                    onClick={() => openCreateEventModal("", "")}
-                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
-                  >
-                    Create Event
-                  </button>
-                )}
-              </div>
+              {!isStaffCheckInOperator ? (
+                <>
+                  <div>
+                    <h2 className="text-xl font-bold text-emerald-950">Events</h2>
+                    <p className="text-sm text-emerald-800/80">
+                      Upcoming and past church events. Your attendance updates automatically to
+                      Attended or Missed once an event&apos;s date and time pass.
+                    </p>
+                  </div>
 
-              {attendanceMsg && (
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-all">
-                  {attendanceMsg}
-                </div>
-              )}
-
-              <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
-                    <tr>
-                      <th className="py-3 px-4 whitespace-nowrap">Event</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Date</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Type</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Branch</th>
-                      <th className="py-3 px-4 text-right whitespace-nowrap">Attendance</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-emerald-50">
-                    {events.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="py-6 px-4 text-center text-emerald-800/70">
-                          No events scheduled yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      events.map((ev) => (
-                        <tr
-                          key={ev.id}
-                          onClick={() => loadEventsAndAttendance(String(ev.id))}
-                          className={`cursor-pointer hover:bg-emerald-50/40 ${
-                            String(selectedEventId) === String(ev.id) ? "bg-emerald-50/60" : ""
-                          }`}
-                        >
-                          <td className="py-3 px-4 font-medium whitespace-nowrap">{ev.title}</td>
-                          <td className="py-3 px-4 whitespace-nowrap">{ev.event_date}</td>
-                          <td className="py-3 px-4 whitespace-nowrap">{ev.event_type}</td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            {branchNameById[String(ev.branch_id)] || "—"}
-                          </td>
-                          <td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
-                            {ev.attendance_count ?? 0}
-                          </td>
+                  <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                        <tr>
+                          <th className="py-3 px-4 whitespace-nowrap">Event</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Date & Time</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Type</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Branch</th>
+                          <th className="py-3 px-4 text-right whitespace-nowrap">My Attendance</th>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      </thead>
+                      <tbody className="divide-y divide-emerald-50">
+                        {sortedEvents.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-6 px-4 text-center text-emerald-800/70">
+                              No events scheduled yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          sortedEvents.map((ev) => {
+                            const recordedStatus = (
+                              memberAttendanceByEventId[String(ev.id)] || ""
+                            ).toLowerCase();
+                            const isAttended =
+                              recordedStatus === "present" ||
+                              recordedStatus === "late" ||
+                              recordedStatus === "attended";
+                            const elapsed = hasEventElapsed(ev);
 
-              {selectedEventId && (
-                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-semibold text-base text-emerald-950">
-                      Event Check-In & Attendees ({eventAttendance.length})
-                    </h3>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {selectedEventObj?.qr_token && (
-                        <button
-                          type="button"
-                          onClick={() => handleCopyUsherCheckInLink(selectedEventObj)}
-                          className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
-                        >
-                          Copy Usher Check-In Link
-                        </button>
-                      )}
-                      <select
-                        value={selectedEventId}
-                        onChange={(e) => loadEventsAndAttendance(e.target.value)}
-                        className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
-                      >
-                        {events.map((ev) => (
-                          <option key={ev.id} value={ev.id}>
-                            {ev.title} ({ev.event_date})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                            let badgeLabel = "Upcoming";
+                            let badgeClass = "bg-emerald-50 text-emerald-800";
+                            if (isAttended) {
+                              badgeLabel =
+                                recordedStatus === "late" ? "Attended (Late)" : "Attended";
+                              badgeClass = "bg-emerald-100 text-emerald-900";
+                            } else if (recordedStatus === "excused") {
+                              badgeLabel = "Excused";
+                              badgeClass = "bg-amber-50 text-amber-800";
+                            } else if (elapsed) {
+                              badgeLabel = "Missed";
+                              badgeClass = "bg-rose-50 text-rose-700";
+                            }
+
+                            return (
+                              <tr key={ev.id} className="hover:bg-emerald-50/40">
+                                <td className="py-3 px-4 font-medium whitespace-nowrap">
+                                  {ev.title}
+                                </td>
+                                <td className="py-3 px-4 whitespace-nowrap">
+                                  {ev.event_date}
+                                  {ev.start_time ? ` • ${ev.start_time}` : ""}
+                                </td>
+                                <td className="py-3 px-4 whitespace-nowrap">{ev.event_type}</td>
+                                <td className="py-3 px-4 whitespace-nowrap">
+                                  {branchNameById[String(ev.branch_id)] || "—"}
+                                </td>
+                                <td className="py-3 px-4 text-right whitespace-nowrap">
+                                  <span
+                                    className={`inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full ${badgeClass}`}
+                                  >
+                                    {badgeLabel}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
                   </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-emerald-100">
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="block text-xs font-medium text-emerald-900">
-                          QR Code Check-In
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setQrCameraOpen((v) => !v)}
-                          className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                        >
-                          {qrCameraOpen ? "Close Camera" : "Scan with Camera"}
-                        </button>
-                      </div>
-
-                      <CameraQrScanner
-                        active={qrCameraOpen}
-                        onDetected={submitScannedQrPayload}
-                        onStop={() => setQrCameraOpen(false)}
-                      />
-
-                      <form onSubmit={handleScanMemberQr} className="flex gap-2">
-                        <input
-                          type="text"
-                          value={memberQrPayloadInput}
-                          onChange={(e) => setMemberQrPayloadInput(e.target.value)}
-                          placeholder="Camera auto-fills or use scanner..."
-                          className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
-                        />
-                        <select
-                          value={scanStatus}
-                          onChange={(e) => setScanStatus(e.target.value)}
-                          className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
-                        >
-                          <option value="present">Present</option>
-                          <option value="late">Late</option>
-                          <option value="excused">Excused</option>
-                        </select>
-                        <button
-                          type="submit"
-                          className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-                        >
-                          Check In
-                        </button>
-                      </form>
-                    </div>
-
-                    <form onSubmit={handleRecordManualAttendance} className="space-y-2">
-                      <label className="block text-xs font-medium text-emerald-900">
-                        Manual Attendance Check-In
-                      </label>
-                      <div className="flex gap-2">
-                        <select
-                          value={manualMemberId}
-                          onChange={(e) => setManualMemberId(e.target.value)}
-                          className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
-                        >
-                          {members.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.first_name} {m.last_name}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={manualStatus}
-                          onChange={(e) => setManualStatus(e.target.value)}
-                          className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
-                        >
-                          <option value="present">Present</option>
-                          <option value="late">Late</option>
-                          <option value="excused">Excused</option>
-                        </select>
-                        <button
-                          type="submit"
-                          className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-                        >
-                          Record
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-
-                  {/* All Attendees List for Selected Event */}
-                  <div className="border-t border-emerald-100 pt-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-emerald-900">
-                        Event Attendees ({filteredAttendees.length})
-                      </span>
-                      <div className="flex flex-wrap gap-2">
-                        <input
-                          type="text"
-                          value={attendeeSearch}
-                          onChange={(e) => setAttendeeSearch(e.target.value)}
-                          placeholder="Search attendee name or phone..."
-                          className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs"
-                        />
-                        <select
-                          value={attendeeStatusFilter}
-                          onChange={(e) => setAttendeeStatusFilter(e.target.value)}
-                          className="border border-emerald-200 rounded-lg px-2 py-1 text-xs"
-                        >
-                          <option value="">All Statuses</option>
-                          <option value="present">Present</option>
-                          <option value="late">Late</option>
-                          <option value="excused">Excused</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="divide-y divide-emerald-50 text-sm">
-                      {filteredAttendees.length === 0 ? (
-                        <p className="py-3 text-emerald-800/70">
-                          No attendance records for this event yet.
-                        </p>
-                      ) : (
-                        filteredAttendees.map((rec) => (
-                          <div
-                            key={rec.id}
-                            className="py-2 flex items-center justify-between gap-2"
-                          >
-                            <div>
-                              <span className="font-medium">{rec.member_name}</span>
-                              {rec.member_phone && (
-                                <span className="text-xs text-emerald-800 ml-2">
-                                  {rec.member_phone}
-                                </span>
-                              )}
-                              <span className="text-xs text-emerald-700 ml-2">
-                                {rec.check_in_method} • {rec.status}
-                              </span>
-                            </div>
-                            <span className="text-xs text-emerald-700">{rec.checked_in_at}</span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Attendance Tracking & Truant Members Follow-Up */}
-              {isGlobalAdmin && (
-                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h3 className="font-semibold text-base text-emerald-950">
-                        Attendance Tracking & Truancy Follow-Up
-                      </h3>
-                      <p className="text-xs text-emerald-800/80">
-                        Active members who missed consecutive events and need follow-up.
+                      <h2 className="text-xl font-bold text-emerald-950">Events & Attendance</h2>
+                      <p className="text-sm text-emerald-800/80">
+                        View scheduled events (newest first), scan member QR codes with front/back
+                        camera, share usher check-in links, and follow up on truant members.
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <label className="text-xs text-emerald-800">Missed streak ≥</label>
-                      <select
-                        value={truancyStreakFilter}
-                        onChange={(e) => {
-                          const val = Number(e.target.value);
-                          setTruancyStreakFilter(val);
-                          loadTruancyMembers(val);
-                        }}
-                        className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs bg-white"
+                    {canWriteEvents && (
+                      <button
+                        type="button"
+                        onClick={() => openCreateEventModal("", "")}
+                        className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
                       >
-                        <option value={1}>1 event</option>
-                        <option value={2}>2 events</option>
-                        <option value={3}>3 events</option>
-                        <option value={4}>4+ events</option>
-                      </select>
-                    </div>
+                        Create Event
+                      </button>
+                    )}
                   </div>
 
-                  {truantMembers.length === 0 ? (
-                    <p className="text-sm text-emerald-800/70 py-2">
-                      No truant members match a streak of {truancyStreakFilter} or more missed
-                      events.
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-emerald-50 text-sm">
-                      {truantMembers.map((tm) => (
-                        <div
-                          key={tm.member_id}
-                          className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                        >
-                          <div>
-                            <span className="font-medium text-emerald-950">{tm.full_name}</span>
-                            <span className="text-xs text-emerald-800 ml-2">{tm.phone}</span>
-                            <span className="ml-2 text-xs font-medium px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                              Missed {tm.missed_streak} in a row
-                            </span>
-                            <span className="block text-xs text-emerald-700 mt-0.5">
-                              Last attended: {tm.last_attended_date || "No prior check-in"}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleFollowUpTruantMember(tm)}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                          >
-                            Follow Up (Welfare)
-                          </button>
-                        </div>
-                      ))}
+                  {attendanceMsg && (
+                    <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-all">
+                      {attendanceMsg}
                     </div>
                   )}
-                </div>
+
+                  <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                        <tr>
+                          <th className="py-3 px-4 whitespace-nowrap">Event</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Date</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Type</th>
+                          <th className="py-3 px-4 whitespace-nowrap">Branch</th>
+                          <th className="py-3 px-4 text-right whitespace-nowrap">Attendance</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-emerald-50">
+                        {sortedEvents.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-6 px-4 text-center text-emerald-800/70">
+                              No events scheduled yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          sortedEvents.map((ev) => (
+                            <tr
+                              key={ev.id}
+                              onClick={() => loadEventsAndAttendance(String(ev.id))}
+                              className={`cursor-pointer hover:bg-emerald-50/40 ${
+                                String(selectedEventId) === String(ev.id) ? "bg-emerald-50/60" : ""
+                              }`}
+                            >
+                              <td className="py-3 px-4 font-medium whitespace-nowrap">
+                                {ev.title}
+                              </td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                {ev.event_date}
+                                {ev.start_time ? ` • ${ev.start_time}` : ""}
+                              </td>
+                              <td className="py-3 px-4 whitespace-nowrap">{ev.event_type}</td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                {branchNameById[String(ev.branch_id)] || "—"}
+                              </td>
+                              <td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
+                                {ev.attendance_count ?? 0}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {selectedEventId && (
+                    <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-semibold text-base text-emerald-950">
+                          Event Check-In & Attendees ({eventAttendance.length})
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {selectedEventObj?.qr_token && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyUsherCheckInLink(selectedEventObj)}
+                              className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                            >
+                              Copy Usher Check-In Link
+                            </button>
+                          )}
+                          <select
+                            value={selectedEventId}
+                            onChange={(e) => loadEventsAndAttendance(e.target.value)}
+                            className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
+                          >
+                            {sortedEvents.map((ev) => (
+                              <option key={ev.id} value={ev.id}>
+                                {ev.title} ({ev.event_date})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-emerald-100">
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="block text-xs font-medium text-emerald-900">
+                              QR Code Check-In
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setQrCameraOpen((v) => !v)}
+                              className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                            >
+                              {qrCameraOpen ? "Close Camera" : "Scan with Camera"}
+                            </button>
+                          </div>
+
+                          <CameraQrScanner
+                            active={qrCameraOpen}
+                            onDetected={submitScannedQrPayload}
+                            onStop={() => setQrCameraOpen(false)}
+                          />
+
+                          <form onSubmit={handleScanMemberQr} className="flex gap-2">
+                            <input
+                              type="text"
+                              value={memberQrPayloadInput}
+                              onChange={(e) => setMemberQrPayloadInput(e.target.value)}
+                              placeholder="Camera auto-fills or use scanner..."
+                              className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                            />
+                            <select
+                              value={scanStatus}
+                              onChange={(e) => setScanStatus(e.target.value)}
+                              className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
+                            >
+                              <option value="present">Present</option>
+                              <option value="late">Late</option>
+                              <option value="excused">Excused</option>
+                            </select>
+                            <button
+                              type="submit"
+                              className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                            >
+                              Check In
+                            </button>
+                          </form>
+                        </div>
+
+                        <form onSubmit={handleRecordManualAttendance} className="space-y-2">
+                          <label className="block text-xs font-medium text-emerald-900">
+                            Manual Attendance Check-In
+                          </label>
+                          <div className="flex gap-2">
+                            <select
+                              value={manualMemberId}
+                              onChange={(e) => setManualMemberId(e.target.value)}
+                              className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
+                            >
+                              {members.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.first_name} {m.last_name}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={manualStatus}
+                              onChange={(e) => setManualStatus(e.target.value)}
+                              className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
+                            >
+                              <option value="present">Present</option>
+                              <option value="late">Late</option>
+                              <option value="excused">Excused</option>
+                            </select>
+                            <button
+                              type="submit"
+                              className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                            >
+                              Record
+                            </button>
+                          </div>
+                        </form>
+                      </div>
+
+                      {/* All Attendees List for Selected Event */}
+                      <div className="border-t border-emerald-100 pt-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-emerald-900">
+                            Event Attendees ({filteredAttendees.length})
+                          </span>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={attendeeSearch}
+                              onChange={(e) => setAttendeeSearch(e.target.value)}
+                              placeholder="Search attendee name or phone..."
+                              className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs"
+                            />
+                            <select
+                              value={attendeeStatusFilter}
+                              onChange={(e) => setAttendeeStatusFilter(e.target.value)}
+                              className="border border-emerald-200 rounded-lg px-2 py-1 text-xs"
+                            >
+                              <option value="">All Statuses</option>
+                              <option value="present">Present</option>
+                              <option value="late">Late</option>
+                              <option value="excused">Excused</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="divide-y divide-emerald-50 text-sm">
+                          {filteredAttendees.length === 0 ? (
+                            <p className="py-3 text-emerald-800/70">
+                              No attendance records for this event yet.
+                            </p>
+                          ) : (
+                            filteredAttendees.map((rec) => (
+                              <div
+                                key={rec.id}
+                                className="py-2 flex items-center justify-between gap-2"
+                              >
+                                <div>
+                                  <span className="font-medium">{rec.member_name}</span>
+                                  {rec.member_phone && (
+                                    <span className="text-xs text-emerald-800 ml-2">
+                                      {rec.member_phone}
+                                    </span>
+                                  )}
+                                  <span className="text-xs text-emerald-700 ml-2">
+                                    {rec.check_in_method} • {rec.status}
+                                  </span>
+                                </div>
+                                <span className="text-xs text-emerald-700">{rec.checked_in_at}</span>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Attendance Tracking & Truant Members Follow-Up */}
+                  {isGlobalAdmin && (
+                    <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="font-semibold text-base text-emerald-950">
+                            Attendance Tracking & Truancy Follow-Up
+                          </h3>
+                          <p className="text-xs text-emerald-800/80">
+                            Active members who missed consecutive events and need follow-up.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <label className="text-xs text-emerald-800">Missed streak ≥</label>
+                          <select
+                            value={truancyStreakFilter}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setTruancyStreakFilter(val);
+                              loadTruancyMembers(val);
+                            }}
+                            className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs bg-white"
+                          >
+                            <option value={1}>1 event</option>
+                            <option value={2}>2 events</option>
+                            <option value={3}>3 events</option>
+                            <option value={4}>4+ events</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {truantMembers.length === 0 ? (
+                        <p className="text-sm text-emerald-800/70 py-2">
+                          No truant members match a streak of {truancyStreakFilter} or more missed
+                          events.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-emerald-50 text-sm">
+                          {truantMembers.map((tm) => (
+                            <div
+                              key={tm.member_id}
+                              className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div>
+                                <span className="font-medium text-emerald-950">{tm.full_name}</span>
+                                <span className="text-xs text-emerald-800 ml-2">{tm.phone}</span>
+                                <span className="ml-2 text-xs font-medium px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                                  Missed {tm.missed_streak} in a row
+                                </span>
+                                <span className="block text-xs text-emerald-700 mt-0.5">
+                                  Last attended: {tm.last_attended_date || "No prior check-in"}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleFollowUpTruantMember(tm)}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                              >
+                                Follow Up (Welfare)
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           )}
@@ -5675,7 +5909,7 @@ export default function App() {
                 <div>
                   <h2 className="text-xl font-bold text-emerald-950">Members & Directory</h2>
                   <p className="text-sm text-emerald-800/80">
-                    Sheet-style member directory with single-line rows; click View for full
+                    Sheet-style member directory (A–Z) with single-line rows; click View for full
                     details and actions.
                   </p>
                 </div>
@@ -5862,7 +6096,7 @@ export default function App() {
                 </table>
               </div>
 
-              {/* Member Details Modal (houses Edit, Resend Invite, Mark Inactive, Print QR Pass, View Contributions) */}
+              {/* Member Details Modal */}
               {viewedMember && (
                 <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
                   <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
