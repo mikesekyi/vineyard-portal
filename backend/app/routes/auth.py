@@ -25,13 +25,17 @@ from app.schemas.auth import (
     RefreshTokenRequest,
     UserProfileResponse,
 )
-from app.security.dependencies import get_current_user
+from app.security.dependencies import get_current_user, require_writable_church_subscription
 from app.security.jwt import create_access_token, generate_opaque_token, hash_opaque_token
 from app.security.password import hash_password, verify_password
 from app.security.permissions import get_user_permissions
 from app.services.brevo_invites import send_member_invite_via_brevo
 
-router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+router = APIRouter(
+    prefix="/api/auth",
+    tags=["Authentication"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 

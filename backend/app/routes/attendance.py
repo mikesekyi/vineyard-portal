@@ -14,10 +14,18 @@ from app.models.audit import AuditLog
 from app.models.church import Branch, Church, Role
 from app.models.member import Department, Member, MemberDepartment
 from app.models.welfare import WelfareReport
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import (
+    get_current_user,
+    require_roles,
+    require_writable_church_subscription,
+)
 from app.security.permissions import get_effective_branch_id
 
-router = APIRouter(prefix="/api", tags=["Events, Attendance & Department Roles"])
+router = APIRouter(
+    prefix="/api",
+    tags=["Events, Attendance & Department Roles"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 STAFF_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer")
 STAFF_READ_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")

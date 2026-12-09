@@ -23,10 +23,18 @@ from app.schemas.contributions import (
     ContributionVoidRequest,
     ReceiptResponse,
 )
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import (
+    get_current_user,
+    require_roles,
+    require_writable_church_subscription,
+)
 from app.security.permissions import apply_rls_scope, get_effective_branch_id
 
-router = APIRouter(prefix="/api", tags=["Contributions & Receipts"])
+router = APIRouter(
+    prefix="/api",
+    tags=["Contributions & Receipts"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 FINANCE_READ_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 FINANCE_WRITE_ROLES = ("super_admin", "church_admin", "treasurer")

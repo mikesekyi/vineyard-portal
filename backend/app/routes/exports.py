@@ -14,9 +14,13 @@ from app.models.church import Branch
 from app.models.contribution import Contribution, ContributionCategory, Receipt
 from app.models.member import Member
 from app.models.user import User
-from app.security.dependencies import require_roles
+from app.security.dependencies import require_roles, require_writable_church_subscription
 
-router = APIRouter(prefix="/api/exports", tags=["Exports"])
+router = APIRouter(
+    prefix="/api/exports",
+    tags=["Exports"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 EXPORT_FINANCE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 EXPORT_AUDIT_ROLES = ("super_admin", "church_admin", "auditor")

@@ -8,9 +8,17 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.models.member import Department, Member
 from app.models.welfare import WelfareReport
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import (
+    get_current_user,
+    require_roles,
+    require_writable_church_subscription,
+)
 
-router = APIRouter(prefix="/api/welfare", tags=["Welfare Escalation"])
+router = APIRouter(
+    prefix="/api/welfare",
+    tags=["Welfare Escalation"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 WELFARE_OFFICER_ROLES = (
     "super_admin",

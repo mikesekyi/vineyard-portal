@@ -13,9 +13,13 @@ from app.models.user import User
 from app.schemas.contributions import ReceiptResponse
 from app.schemas.members import MemberResponse
 from app.schemas.portal import MyContributionResponse, MyPortalSummaryResponse
-from app.security.dependencies import get_current_user
+from app.security.dependencies import get_current_user, require_writable_church_subscription
 
-router = APIRouter(prefix="/api/me", tags=["Member Self-Service"])
+router = APIRouter(
+    prefix="/api/me",
+    tags=["Member Self-Service"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 
 def _get_linked_member(db: Session, user: User) -> Member:

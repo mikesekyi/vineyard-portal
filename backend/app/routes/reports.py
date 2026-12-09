@@ -13,10 +13,18 @@ from app.models.church import Branch, Church
 from app.models.contribution import Contribution, ContributionCategory, Receipt
 from app.models.member import Department, Member, MemberDepartment
 from app.models.user import User
-from app.security.dependencies import require_roles
+from app.security.dependencies import require_roles, require_writable_church_subscription
 
-router = APIRouter(prefix="/api/reports", tags=["Reports & Statements"])
-audit_router = APIRouter(prefix="/api", tags=["Audit Logs"])
+router = APIRouter(
+    prefix="/api/reports",
+    tags=["Reports & Statements"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
+audit_router = APIRouter(
+    prefix="/api",
+    tags=["Audit Logs"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 REPORT_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 AUDIT_ROLES = ("super_admin", "church_admin", "branch_admin", "auditor")

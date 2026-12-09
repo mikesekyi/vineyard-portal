@@ -11,9 +11,17 @@ from app.models.announcement import Announcement, AnnouncementComment, Announcem
 from app.models.audit import AuditLog
 from app.models.church import Branch, Role
 from app.models.user import User
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import (
+    get_current_user,
+    require_roles,
+    require_writable_church_subscription,
+)
 
-router = APIRouter(prefix="/api/announcements", tags=["Newsletter & Announcements"])
+router = APIRouter(
+    prefix="/api/announcements",
+    tags=["Newsletter & Announcements"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 EDITOR_ROLES = ("super_admin", "church_admin", "branch_admin")
 

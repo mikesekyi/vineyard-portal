@@ -1,18 +1,20 @@
 from typing import Callable
 import uuid
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.models.church import Role
+from app.models.church import Church, Role
 from app.models.user import User
 from app.security.jwt import decode_access_token
 from app.security.permissions import get_user_permissions
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 def get_current_user(
@@ -45,6 +47,34 @@ def get_current_user(
         )
 
     return user
+
+
+def require_writable_church_subscription(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Church | None:
+    if request.method.upper() in READ_ONLY_METHODS:
+        return None
+
+    church = db.scalar(select(Church).where(Church.id == current_user.church_id))
+    if church is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Church not found",
+        )
+
+    if bool(getattr(church, "is_exempt", False)):
+        return church
+
+    billing_status = (getattr(church, "billing_status", "") or "").strip().lower()
+    if billing_status == "suspended":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Write operations are blocked while the church subscription is suspended",
+        )
+
+    return church
 
 
 def require_roles(*allowed_role_names: str) -> Callable[[User, Session], User]:

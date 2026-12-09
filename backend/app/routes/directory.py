@@ -21,7 +21,11 @@ from app.schemas.directory import (
     UserCreate,
     UserUpdate,
 )
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import (
+    get_current_user,
+    require_roles,
+    require_writable_church_subscription,
+)
 from app.security.password import hash_password
 from app.security.permissions import (
     ALL_PERMISSIONS,
@@ -29,7 +33,11 @@ from app.security.permissions import (
     resolve_role_permissions,
 )
 
-router = APIRouter(prefix="/api", tags=["Branches, Roles & Users"])
+router = APIRouter(
+    prefix="/api",
+    tags=["Branches, Roles & Users"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 ADMIN_ROLES = ("super_admin", "church_admin", "branch_admin")
 CHURCH_ADMIN_ROLES = ("super_admin", "church_admin")

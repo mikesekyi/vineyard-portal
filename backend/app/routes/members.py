@@ -21,11 +21,19 @@ from app.schemas.members import (
     MemberResponse,
     MemberUpdate,
 )
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import (
+    get_current_user,
+    require_roles,
+    require_writable_church_subscription,
+)
 from app.security.password import hash_password
 from app.services.brevo_invites import send_member_invite_via_brevo
 
-router = APIRouter(prefix="/api", tags=["Departments & Members"])
+router = APIRouter(
+    prefix="/api",
+    tags=["Departments & Members"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 STAFF_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 DIRECTORY_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin")

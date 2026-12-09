@@ -10,9 +10,13 @@ from app.database.connection import get_db
 from app.models.church import Role
 from app.models.dept_finance import DepartmentCause, DepartmentContribution
 from app.models.member import Department, Member, MemberDepartment
-from app.security.dependencies import get_current_user
+from app.security.dependencies import get_current_user, require_writable_church_subscription
 
-router = APIRouter(prefix="/api/department-finance", tags=["Departmental Contributions"])
+router = APIRouter(
+    prefix="/api/department-finance",
+    tags=["Departmental Contributions"],
+    dependencies=[Depends(require_writable_church_subscription)],
+)
 
 STAFF_CAUSE_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer")
 DEPT_LEADER_ROLES = ("hod", "assistant_hod")
