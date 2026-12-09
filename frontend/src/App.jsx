@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import OverviewTab from "./components/OverviewTab";
 import MembersTab from "./components/MembersTab";
 import DepartmentsTab from "./components/DepartmentsTab";
@@ -184,10 +184,10 @@ function parseEventDateTime(eventDateStr, startTimeStr) {
   if (startTimeStr && String(startTimeStr).trim()) {
     const match = String(startTimeStr)
       .trim()
-      .match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+      .match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
     if (match) {
       let h = parseInt(match[1], 10);
-      const m = parseInt(match[2], 10);
+      const m = match[2] ? parseInt(match[2], 10) : 0;
       const meridiem = (match[3] || "").toUpperCase();
       if (meridiem === "PM" && h < 12) h += 12;
       if (meridiem === "AM" && h === 12) h = 0;
@@ -832,6 +832,7 @@ export default function App() {
   }
 
   async function handleEnterDepartmentWorkspace(dept) {
+    if (!dept?.id) return;
     setDeptMsg("");
     const idStr = String(dept.id);
     setWorkspaceDeptId(idStr);
@@ -875,6 +876,7 @@ export default function App() {
       });
       setAttendanceMsg(`Created welfare follow-up for ${truant.full_name}.`);
       await loadTruancyMembers();
+      await loadWelfare();
     } catch (err) {
       setAttendanceMsg(err.message);
     }
@@ -961,8 +963,13 @@ export default function App() {
 
   async function loadWelfare() {
     if (!token) return;
-    const rows = await apiFetch("/api/welfare").catch(() => []);
-    setWelfareReports(Array.isArray(rows) ? rows : []);
+    setWelfareMsg("");
+    try {
+      const rows = await apiFetch("/api/welfare/reports");
+      setWelfareReports(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      setWelfareMsg(err.message);
+    }
   }
 
   async function loadBranchesAndChurch() {
@@ -1925,7 +1932,7 @@ export default function App() {
     e.preventDefault();
     setWelfareMsg("");
     try {
-      await apiFetch("/api/welfare", {
+      await apiFetch("/api/welfare/reports", {
         method: "POST",
         body: JSON.stringify({
           branch_id: welfareBranchId,
@@ -2332,6 +2339,17 @@ export default function App() {
       setFeedMsg(err.message);
     }
   }
+
+  const activeWorkspaceDept = useMemo(() => {
+    if (!workspaceDeptId) return null;
+    if (
+      deptWorkspace?.department &&
+      String(deptWorkspace.department.id) === String(workspaceDeptId)
+    ) {
+      return deptWorkspace.department;
+    }
+    return departments.find((d) => String(d.id) === String(workspaceDeptId)) || null;
+  }, [workspaceDeptId, deptWorkspace, departments]);
 
   const navItems = useMemo(() => {
     const items = [
@@ -3246,7 +3264,7 @@ export default function App() {
                     type="text"
                     value={eventStartTime}
                     onChange={(e) => setEventStartTime(e.target.value)}
-                    placeholder="e.g., 08:00 AM"
+                    placeholder="e.g., 08:00 AM or 5pm"
                     className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
@@ -3407,25 +3425,27 @@ export default function App() {
             <DepartmentsTab
               departments={departments}
               deptCauses={deptCauses}
-              branches={branches}
-              members={members}
+              deptWorkspace={deptWorkspace}
+              workspaceDeptId={workspaceDeptId}
+              activeWorkspaceDept={activeWorkspaceDept}
               leaderDeptIds={leaderDeptIds}
               assignedDeptIds={assignedDeptIds}
-              workspaceDeptId={workspaceDeptId}
-              deptWorkspace={deptWorkspace}
-              deptMsg={deptMsg}
               isGlobalAdmin={isGlobalAdmin}
               isAnyDeptLeader={isAnyDeptLeader}
               canWriteDepartments={canWriteDepartments}
               canAssignDeptRoles={canAssignDeptRoles}
               canManageDeptWorkspace={canManageDeptWorkspace}
+              branches={branches}
+              members={members}
               branchNameById={branchNameById}
               getBranchCurrency={getBranchCurrency}
-              onEnterDepartmentWorkspace={handleEnterDepartmentWorkspace}
-              onExitDepartmentWorkspace={handleExitDepartmentWorkspace}
+              deptMsg={deptMsg}
+              onEnterWorkspace={handleEnterDepartmentWorkspace}
+              onExitWorkspace={handleExitDepartmentWorkspace}
               onOpenCreateEventModal={openCreateEventModal}
               deptModalMode={deptModalMode}
-              onSetDeptModalMode={setDeptModalMode}
+              onOpenDeptModal={setDeptModalMode}
+              onCloseDeptModal={() => setDeptModalMode(null)}
               newDeptBranchId={newDeptBranchId}
               onChangeNewDeptBranchId={setNewDeptBranchId}
               newDeptName={newDeptName}
@@ -3448,10 +3468,10 @@ export default function App() {
               onChangeProjectDeptId={setProjectDeptId}
               projectTitle={projectTitle}
               onChangeProjectTitle={setProjectTitle}
-              projectDesc={projectDesc}
-              onChangeProjectDesc={setProjectDesc}
               projectTarget={projectTarget}
               onChangeProjectTarget={setProjectTarget}
+              projectDesc={projectDesc}
+              onChangeProjectDesc={setProjectDesc}
               onCreateDepartmentProject={handleCreateDepartmentProject}
             />
           )}

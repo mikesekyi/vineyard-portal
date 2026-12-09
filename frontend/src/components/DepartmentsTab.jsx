@@ -68,6 +68,42 @@ export default function DepartmentsTab({
     [departments, isGlobalAdmin, leaderDeptIds]
   );
 
+  const canManageDept = (deptId) => {
+    if (typeof canManageDeptWorkspace === "function") {
+      return Boolean(canManageDeptWorkspace(deptId));
+    }
+    return Boolean(isGlobalAdmin || leaderDeptIds?.has(String(deptId)));
+  };
+
+  const formatCurrency = (branchId, fallbackCurrency) => {
+    if (typeof getBranchCurrency === "function") {
+      return getBranchCurrency(branchId, fallbackCurrency);
+    }
+    return fallbackCurrency || "GHS";
+  };
+
+  const handleOpenWorkspaceClick = (dept) => {
+    if (typeof onEnterWorkspace === "function") {
+      onEnterWorkspace(dept);
+    }
+  };
+
+  const handleExitWorkspaceClick = () => {
+    if (typeof onExitWorkspace === "function") {
+      onExitWorkspace();
+    }
+  };
+
+  const handleCloseModalClick = () => {
+    if (typeof onCloseDeptModal === "function") {
+      onCloseDeptModal();
+    }
+  };
+
+  const workspaceCanManage = activeWorkspaceDept
+    ? canManageDept(activeWorkspaceDept.id)
+    : false;
+
   return (
     <section className="space-y-6">
       {workspaceDeptId && activeWorkspaceDept ? (
@@ -75,24 +111,25 @@ export default function DepartmentsTab({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="text-xs font-semibold uppercase text-emerald-700">
-                {canManageDeptWorkspace(activeWorkspaceDept.id)
+                {workspaceCanManage
                   ? "Department Workspace"
                   : "Department Workspace (View Only)"}
               </span>
               <h2 className="text-xl font-bold text-emerald-950">{activeWorkspaceDept.name}</h2>
               <p className="text-sm text-emerald-800/80">
                 {activeWorkspaceDept.description ||
-                  (canManageDeptWorkspace(activeWorkspaceDept.id)
+                  (workspaceCanManage
                     ? "Manage department members, events, and projects."
                     : "View department members, events, and projects.")}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              {canManageDeptWorkspace(activeWorkspaceDept.id) && (
+              {workspaceCanManage && (
                 <>
                   <button
                     type="button"
                     onClick={() =>
+                      typeof onOpenCreateEventModal === "function" &&
                       onOpenCreateEventModal(
                         String(activeWorkspaceDept.id),
                         String(activeWorkspaceDept.branch_id || "")
@@ -105,8 +142,12 @@ export default function DepartmentsTab({
                   <button
                     type="button"
                     onClick={() => {
-                      onChangeAssignDeptId(String(activeWorkspaceDept.id));
-                      onOpenDeptModal("assign");
+                      if (typeof onChangeAssignDeptId === "function") {
+                        onChangeAssignDeptId(String(activeWorkspaceDept.id));
+                      }
+                      if (typeof onOpenDeptModal === "function") {
+                        onOpenDeptModal("assign");
+                      }
                     }}
                     className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
                   >
@@ -115,11 +156,18 @@ export default function DepartmentsTab({
                   <button
                     type="button"
                     onClick={() => {
-                      onChangeProjectDeptId(String(activeWorkspaceDept.id));
-                      if (activeWorkspaceDept.branch_id) {
+                      if (typeof onChangeProjectDeptId === "function") {
+                        onChangeProjectDeptId(String(activeWorkspaceDept.id));
+                      }
+                      if (
+                        activeWorkspaceDept.branch_id &&
+                        typeof onChangeProjectBranchId === "function"
+                      ) {
                         onChangeProjectBranchId(String(activeWorkspaceDept.branch_id));
                       }
-                      onOpenDeptModal("project");
+                      if (typeof onOpenDeptModal === "function") {
+                        onOpenDeptModal("project");
+                      }
                     }}
                     className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
                   >
@@ -129,7 +177,7 @@ export default function DepartmentsTab({
               )}
               <button
                 type="button"
-                onClick={onExitWorkspace}
+                onClick={handleExitWorkspaceClick}
                 className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
               >
                 ← All Departments
@@ -188,7 +236,7 @@ export default function DepartmentsTab({
                           {ev.start_time ? ` • ${ev.start_time}` : ""} • {ev.event_type}
                         </div>
                       </div>
-                      {canManageDeptWorkspace(activeWorkspaceDept.id) && (
+                      {workspaceCanManage && (
                         <span className="text-xs font-semibold text-emerald-900">
                           {ev.attendance_count ?? 0} checked in
                         </span>
@@ -211,7 +259,7 @@ export default function DepartmentsTab({
                 {(deptCauses || [])
                   .filter((c) => String(c.department_id) === String(activeWorkspaceDept.id))
                   .map((c) => {
-                    const projCurr = getBranchCurrency(c.branch_id, c.currency);
+                    const projCurr = formatCurrency(c.branch_id, c.currency);
                     return (
                       <div key={c.id} className="py-2 flex items-center justify-between gap-2">
                         <div>
@@ -245,7 +293,7 @@ export default function DepartmentsTab({
               {canWriteDepartments && (
                 <button
                   type="button"
-                  onClick={() => onOpenDeptModal("create")}
+                  onClick={() => typeof onOpenDeptModal === "function" && onOpenDeptModal("create")}
                   className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                 >
                   Create Department
@@ -254,7 +302,7 @@ export default function DepartmentsTab({
               {canAssignDeptRoles && (
                 <button
                   type="button"
-                  onClick={() => onOpenDeptModal("assign")}
+                  onClick={() => typeof onOpenDeptModal === "function" && onOpenDeptModal("assign")}
                   className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
                 >
                   Assign Role
@@ -263,7 +311,7 @@ export default function DepartmentsTab({
               {(canWriteDepartments || isAnyDeptLeader) && (
                 <button
                   type="button"
-                  onClick={() => onOpenDeptModal("project")}
+                  onClick={() => typeof onOpenDeptModal === "function" && onOpenDeptModal("project")}
                   className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
                 >
                   New Project / Cause
@@ -313,13 +361,13 @@ export default function DepartmentsTab({
                         )}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
-                        {branchNameById[String(d.branch_id)] || "—"}
+                        {branchNameById?.[String(d.branch_id)] || "—"}
                       </td>
                       <td className="py-3 px-4">{d.description || "—"}</td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => onEnterWorkspace(d)}
+                          onClick={() => handleOpenWorkspaceClick(d)}
                           className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
                         >
                           Open Workspace
@@ -343,7 +391,7 @@ export default function DepartmentsTab({
                     (c) => isGlobalAdmin || assignedDeptIds?.has(String(c.department_id))
                   )
                   .map((c) => {
-                    const projCurr = getBranchCurrency(c.branch_id, c.currency);
+                    const projCurr = formatCurrency(c.branch_id, c.currency);
                     return (
                       <div
                         key={c.id}
@@ -353,7 +401,7 @@ export default function DepartmentsTab({
                           <span className="font-medium text-emerald-950">{c.title}</span>
                           <span className="text-xs text-emerald-700 ml-2">
                             {c.department_name ||
-                              branchNameById[String(c.department_id)] ||
+                              branchNameById?.[String(c.department_id)] ||
                               "Department"}
                           </span>
                           {c.description && (
@@ -384,7 +432,7 @@ export default function DepartmentsTab({
               <h3 className="font-semibold text-base text-emerald-950">Create Department</h3>
               <button
                 type="button"
-                onClick={onCloseDeptModal}
+                onClick={handleCloseModalClick}
                 className="text-xs text-emerald-700 underline"
               >
                 Cancel
@@ -395,7 +443,7 @@ export default function DepartmentsTab({
               <select
                 required
                 value={newDeptBranchId}
-                onChange={(e) => onChangeNewDeptBranchId(e.target.value)}
+                onChange={(e) => onChangeNewDeptBranchId?.(e.target.value)}
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               >
                 {(branches || []).map((b) => (
@@ -411,7 +459,7 @@ export default function DepartmentsTab({
                 type="text"
                 required
                 value={newDeptName}
-                onChange={(e) => onChangeNewDeptName(e.target.value)}
+                onChange={(e) => onChangeNewDeptName?.(e.target.value)}
                 placeholder="e.g., Choir, Ushering, Media"
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
@@ -421,14 +469,14 @@ export default function DepartmentsTab({
               <input
                 type="text"
                 value={newDeptDesc}
-                onChange={(e) => onChangeNewDeptDesc(e.target.value)}
+                onChange={(e) => onChangeNewDeptDesc?.(e.target.value)}
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={onCloseDeptModal}
+                onClick={handleCloseModalClick}
                 className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
@@ -454,7 +502,7 @@ export default function DepartmentsTab({
               <h3 className="font-semibold text-base text-emerald-950">Assign Department Role</h3>
               <button
                 type="button"
-                onClick={onCloseDeptModal}
+                onClick={handleCloseModalClick}
                 className="text-xs text-emerald-700 underline"
               >
                 Cancel
@@ -464,7 +512,7 @@ export default function DepartmentsTab({
               <label className="block text-xs font-medium text-emerald-800">Member</label>
               <select
                 value={assignMemberId}
-                onChange={(e) => onChangeAssignMemberId(e.target.value)}
+                onChange={(e) => onChangeAssignMemberId?.(e.target.value)}
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               >
                 {(members || []).map((m) => (
@@ -479,7 +527,7 @@ export default function DepartmentsTab({
                 <label className="block text-xs font-medium text-emerald-800">Department</label>
                 <select
                   value={assignDeptId}
-                  onChange={(e) => onChangeAssignDeptId(e.target.value)}
+                  onChange={(e) => onChangeAssignDeptId?.(e.target.value)}
                   className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 >
                   {manageableDepts.map((d) => (
@@ -493,7 +541,7 @@ export default function DepartmentsTab({
                 <label className="block text-xs font-medium text-emerald-800">Role</label>
                 <select
                   value={assignDeptRole}
-                  onChange={(e) => onChangeAssignDeptRole(e.target.value)}
+                  onChange={(e) => onChangeAssignDeptRole?.(e.target.value)}
                   className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 >
                   <option value="hod">HOD</option>
@@ -507,14 +555,14 @@ export default function DepartmentsTab({
               <input
                 type="checkbox"
                 checked={assignPrimary}
-                onChange={(e) => onChangeAssignPrimary(e.target.checked)}
+                onChange={(e) => onChangeAssignPrimary?.(e.target.checked)}
               />
               <span>Set as primary department</span>
             </label>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={onCloseDeptModal}
+                onClick={handleCloseModalClick}
                 className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
@@ -540,7 +588,7 @@ export default function DepartmentsTab({
               <h3 className="font-semibold text-base text-emerald-950">Create Department Project</h3>
               <button
                 type="button"
-                onClick={onCloseDeptModal}
+                onClick={handleCloseModalClick}
                 className="text-xs text-emerald-700 underline"
               >
                 Cancel
@@ -552,7 +600,7 @@ export default function DepartmentsTab({
                 <select
                   required
                   value={projectBranchId}
-                  onChange={(e) => onChangeProjectBranchId(e.target.value)}
+                  onChange={(e) => onChangeProjectBranchId?.(e.target.value)}
                   className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 >
                   {(branches || []).map((b) => (
@@ -567,7 +615,7 @@ export default function DepartmentsTab({
                 <select
                   required
                   value={projectDeptId}
-                  onChange={(e) => onChangeProjectDeptId(e.target.value)}
+                  onChange={(e) => onChangeProjectDeptId?.(e.target.value)}
                   className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 >
                   {manageableDepts.map((d) => (
@@ -584,21 +632,21 @@ export default function DepartmentsTab({
                 type="text"
                 required
                 value={projectTitle}
-                onChange={(e) => onChangeProjectTitle(e.target.value)}
+                onChange={(e) => onChangeProjectTitle?.(e.target.value)}
                 placeholder="e.g., Sound System Upgrade"
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-emerald-800">
-                Target Amount ({getBranchCurrency(projectBranchId)})
+                Target Amount ({formatCurrency(projectBranchId)})
               </label>
               <input
                 type="number"
                 step="0.01"
                 min="0"
                 value={projectTarget}
-                onChange={(e) => onChangeProjectTarget(e.target.value)}
+                onChange={(e) => onChangeProjectTarget?.(e.target.value)}
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
@@ -607,14 +655,14 @@ export default function DepartmentsTab({
               <textarea
                 rows={2}
                 value={projectDesc}
-                onChange={(e) => onChangeProjectDesc(e.target.value)}
+                onChange={(e) => onChangeProjectDesc?.(e.target.value)}
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={onCloseDeptModal}
+                onClick={handleCloseModalClick}
                 className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel

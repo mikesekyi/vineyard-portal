@@ -42,7 +42,7 @@ export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
                 {myProfile.first_name} {myProfile.last_name}
               </h3>
               <p className="text-xs text-emerald-700">
-                Branch: {branchNameById[String(myProfile.branch_id)] || "Main Branch"} • Status:{" "}
+                Branch: {branchNameById?.[String(myProfile.branch_id)] || "Main Branch"} • Status:{" "}
                 {myProfile.membership_status || "active"}
               </p>
               <div>
@@ -126,13 +126,14 @@ export function MyContributionsTab({
             ) : (
               myContributions.map((c) => {
                 const matchedReceipt =
-                  c.receipt || (myReceipts || []).find((r) => String(r.contribution_id) === String(c.id));
+                  c.receipt ||
+                  (myReceipts || []).find((r) => String(r.contribution_id) === String(c.id));
                 const currCode = getBranchCurrency(c.branch_id, c.currency);
                 return (
                   <tr key={c.id} className="hover:bg-emerald-50/40">
                     <td className="py-3 px-4 whitespace-nowrap">{c.transaction_date}</td>
                     <td className="py-3 px-4 whitespace-nowrap">
-                      {c.category_name || categoryNameById[String(c.category_id)] || "—"}
+                      {c.category_name || categoryNameById?.[String(c.category_id)] || "—"}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">{c.payment_method}</td>
                     <td className="py-3 px-4 font-medium whitespace-nowrap">
@@ -189,7 +190,7 @@ export function WelfareTab({
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Welfare & Care</h2>
           <p className="text-sm text-emerald-800/80">
-            View existing welfare reports and submit new care cases in a modal.
+            View existing welfare reports and follow-ups, or submit new care cases in a modal.
           </p>
         </div>
         <button
@@ -213,14 +214,33 @@ export function WelfareTab({
         ) : (
           <div className="divide-y divide-emerald-50 text-sm">
             {welfareReports.map((w) => (
-              <div key={w.id} className="py-3 flex items-start justify-between gap-3">
-                <div>
-                  <div className="font-medium">{w.summary}</div>
-                  {w.details && <p className="text-xs text-emerald-800/75 mt-0.5">{w.details}</p>}
+              <div
+                key={w.id}
+                className="py-3 flex flex-wrap items-start justify-between gap-3"
+              >
+                <div className="space-y-0.5">
+                  <div className="font-medium text-emerald-950">{w.summary}</div>
+                  {(w.member_name || w.department_name || w.category) && (
+                    <div className="text-xs text-emerald-700">
+                      {[w.member_name, w.department_name, w.category]
+                        .filter(Boolean)
+                        .join(" • ")}
+                    </div>
+                  )}
+                  {w.details && (
+                    <p className="text-xs text-emerald-800/75 mt-0.5">{w.details}</p>
+                  )}
                 </div>
-                <span className="text-xs font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-                  {w.wellbeing_status || w.status || "open"}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {w.stage && (
+                    <span className="text-xs font-mono uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
+                      {w.stage}
+                    </span>
+                  )}
+                  <span className="text-xs font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                    {w.wellbeing_status || w.status || "open"}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -286,9 +306,8 @@ export function WelfareTab({
                   className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 >
                   <option value="needs_support">Needs Support</option>
-                  <option value="hospitalized">Hospitalized</option>
-                  <option value="bereavement">Bereavement</option>
-                  <option value="stable">Stable</option>
+                  <option value="okay">Okay</option>
+                  <option value="urgent">Urgent</option>
                 </select>
               </div>
             </div>
@@ -867,7 +886,9 @@ export function AnnouncementsTab({
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">
-                {editingPostId ? "Edit Post / Flier / Scripture" : "Post Scripture, Flier, or Newsletter"}
+                {editingPostId
+                  ? "Edit Post / Flier / Scripture"
+                  : "Post Scripture, Flier, or Newsletter"}
               </h3>
               <button
                 type="button"
