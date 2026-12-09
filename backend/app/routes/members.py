@@ -101,9 +101,7 @@ def list_departments(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Department]:
-    role_name = getattr(getattr(current_user, "role", None), "name", None)
-
-    if role_name in STAFF_ROLES or current_user.is_superuser:
+    if _user_has_staff_role(db, current_user):
         stmt = select(Department).where(Department.church_id == current_user.church_id)
         if branch_id is not None:
             stmt = stmt.where(Department.branch_id == branch_id)
@@ -124,6 +122,7 @@ def list_departments(
         .join(MemberDepartment, MemberDepartment.department_id == Department.id)
         .where(
             MemberDepartment.member_id == linked_member.id,
+            MemberDepartment.church_id == current_user.church_id,
             Department.church_id == current_user.church_id,
         )
     )
@@ -131,6 +130,7 @@ def list_departments(
         stmt = stmt.where(Department.branch_id == branch_id)
     stmt = stmt.order_by(Department.name.asc())
     return list(db.scalars(stmt).all())
+
 
 @router.post("/departments", response_model=DepartmentResponse, status_code=status.HTTP_201_CREATED)
 def create_department(
@@ -276,9 +276,9 @@ def create_member(
 ) -> Member:
     _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
 
-    linked_user: User | None = None
+    explicit_user: User | None = None
     if payload.user_id is not None:
-        linked_user = _ensure_user_in_church(db, payload.user_id, current_user.church_id)
+        explicit_user = _ensure_user_in_church(db, payload.user_id, current_user.church_id)
 
     clean_email = payload.email.lower().strip() if payload.email else None
     clean_phone = payload.phone.strip()
@@ -286,7 +286,7 @@ def create_member(
     member = Member(
         church_id=current_user.church_id,
         branch_id=payload.branch_id,
-        user_id=linked_user.id if linked_user else None,
+        user_id=explicit_user.id if explicit_user else None,
         first_name=payload.first_name.strip(),
         last_name=payload.last_name.strip(),
         phone=clean_phone,
@@ -309,6 +309,7 @@ def create_member(
 
     member_role = db.scalar(select(Role).where(Role.name == "member"))
     invite_url: str | None = None
+    linked_user: User | None = explicit_user
 
     if member_role is not None:
         if linked_user is None and (clean_email or clean_phone):
@@ -345,7 +346,7 @@ def create_member(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="A user account with this email or phone already exists",
                 )
-        else:
+        elif explicit_user is None:
             linked_user.role_id = member_role.id
             linked_user.must_change_password = True
 
