@@ -101,28 +101,29 @@ def list_departments(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Department]:
-    if _user_has_staff_role(db, current_user):
+    role_name = getattr(getattr(current_user, "role", None), "name", None)
+
+    if role_name in STAFF_ROLES or current_user.is_superuser:
         stmt = select(Department).where(Department.church_id == current_user.church_id)
         if branch_id is not None:
             stmt = stmt.where(Department.branch_id == branch_id)
         stmt = stmt.order_by(Department.name.asc())
         return list(db.scalars(stmt).all())
 
-    member = db.scalar(
+    linked_member = db.scalar(
         select(Member).where(
             Member.user_id == current_user.id,
             Member.church_id == current_user.church_id,
         )
     )
-    if member is None:
+    if linked_member is None:
         return []
 
     stmt = (
         select(Department)
         .join(MemberDepartment, MemberDepartment.department_id == Department.id)
         .where(
-            MemberDepartment.member_id == member.id,
-            MemberDepartment.church_id == current_user.church_id,
+            MemberDepartment.member_id == linked_member.id,
             Department.church_id == current_user.church_id,
         )
     )
@@ -130,7 +131,6 @@ def list_departments(
         stmt = stmt.where(Department.branch_id == branch_id)
     stmt = stmt.order_by(Department.name.asc())
     return list(db.scalars(stmt).all())
-
 
 @router.post("/departments", response_model=DepartmentResponse, status_code=status.HTTP_201_CREATED)
 def create_department(
