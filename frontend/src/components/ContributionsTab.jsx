@@ -13,6 +13,7 @@ export default function ContributionsTab({
   canWriteContributions,
   canVoidContributions,
   hasReceiptsView,
+  hasPermission,
   contribMemberFilter,
   onChangeContribMemberFilter,
   contribCategoryFilter,
@@ -21,6 +22,8 @@ export default function ContributionsTab({
   contribModalMode,
   onOpenModalMode,
   onCloseModalMode,
+  onOpenAddCategoryModal,
+  onCloseContribModal,
   onOpenRecordContributionModal,
   onCreateCategory,
   newCategoryName,
@@ -52,6 +55,30 @@ export default function ContributionsTab({
   const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
   const [memberDropdownSearch, setMemberDropdownSearch] = useState("");
   const memberDropdownRef = useRef(null);
+
+  const canViewReceipts =
+    typeof hasReceiptsView === "boolean"
+      ? hasReceiptsView
+      : typeof hasPermission === "function"
+      ? hasPermission("receipts.view")
+      : true;
+
+  const triggerOpenCategoryModal = () => {
+    if (typeof onOpenModalMode === "function") {
+      onOpenModalMode("category");
+    } else if (typeof onOpenAddCategoryModal === "function") {
+      onOpenAddCategoryModal();
+    }
+  };
+
+  const triggerCloseModal = () => {
+    setMemberDropdownOpen(false);
+    if (typeof onCloseModalMode === "function") {
+      onCloseModalMode();
+    } else if (typeof onCloseContribModal === "function") {
+      onCloseContribModal();
+    }
+  };
 
   useEffect(() => {
     function handleOutsideClick(e) {
@@ -94,7 +121,7 @@ export default function ContributionsTab({
           {canManageCategories && (
             <button
               type="button"
-              onClick={() => onOpenModalMode("category")}
+              onClick={triggerOpenCategoryModal}
               className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
             >
               Add Category
@@ -106,7 +133,7 @@ export default function ContributionsTab({
               onClick={() => {
                 setMemberDropdownSearch("");
                 setMemberDropdownOpen(false);
-                onOpenRecordContributionModal();
+                onOpenRecordContributionModal?.();
               }}
               className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
             >
@@ -218,7 +245,7 @@ export default function ContributionsTab({
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">{c.status}</td>
                     <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                      {hasReceiptsView && (
+                      {canViewReceipts && (
                         <button
                           type="button"
                           onClick={() => onOpenPrintableReceipt(c, c.receipt || null)}
@@ -255,10 +282,7 @@ export default function ContributionsTab({
               <h3 className="font-semibold text-base text-emerald-950">Record Contribution</h3>
               <button
                 type="button"
-                onClick={() => {
-                  setMemberDropdownOpen(false);
-                  onCloseModalMode();
-                }}
+                onClick={triggerCloseModal}
                 className="text-xs text-emerald-700 underline"
               >
                 Cancel
@@ -450,10 +474,7 @@ export default function ContributionsTab({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setMemberDropdownOpen(false);
-                  onCloseModalMode();
-                }}
+                onClick={triggerCloseModal}
                 className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
@@ -481,7 +502,7 @@ export default function ContributionsTab({
               </h3>
               <button
                 type="button"
-                onClick={onCloseModalMode}
+                onClick={triggerCloseModal}
                 className="text-xs text-emerald-700 underline"
               >
                 Cancel
@@ -512,7 +533,7 @@ export default function ContributionsTab({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={onCloseModalMode}
+                onClick={triggerCloseModal}
                 className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
