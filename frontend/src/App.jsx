@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import OverviewTab from "./components/OverviewTab";
 import MembersTab from "./components/MembersTab";
 import DepartmentsTab from "./components/DepartmentsTab";
@@ -18,6 +18,7 @@ import {
 import CameraQrScanner from "./components/CameraQrScanner";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour of inactivity
 
 const VINEYARD_BG_URL =
   "https://images.unsplash.com/photo-1506377247377-2a5b3b417ebb?auto=format&fit=crop&w=1800&q=80";
@@ -231,6 +232,22 @@ export default function App() {
   const [refreshToken, setRefreshToken] = useState(
     () => localStorage.getItem("vy_refresh_token") || ""
   );
+  const [sessionNotice, setSessionNotice] = useState("");
+
+  const lastActivityRef = useRef(
+    Number(localStorage.getItem("vy_last_activity")) || Date.now()
+  );
+  const refreshPromiseRef = useRef(null);
+
+  const recordUserActivity = useCallback(() => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    try {
+      localStorage.setItem("vy_last_activity", String(now));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   // Member Self-Signup via Membership Link (?join_church=...)
   const [memberSignupForm, setMemberSignupForm] = useState(EMPTY_MEMBER_SIGNUP_FORM);
@@ -621,14 +638,113 @@ export default function App() {
     [token]
   );
 
-  async function apiFetch(path, options = {}) {
+  async function clearSessionState({ notice = "" } = {}) {
+    try {
+      if (refreshToken) {
+        await fetch(`${API_BASE}/api/auth/logout`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+      }
+    } catch {
+      // ignore network logout error
+    }
+    localStorage.removeItem("vy_access_token");
+    localStorage.removeItem("vy_refresh_token");
+    localStorage.removeItem("vy_active_tab");
+    localStorage.removeItem("vy_last_activity");
+    setToken("");
+    setRefreshToken("");
+    setMe(null);
+    setMyProfile(null);
+    setLeaderDeptIds(new Set());
+    setAssignedDeptIds(new Set());
+    setWorkspaceDeptId("");
+    setOverviewBranchFilter("");
+    setFinanceBranchFilter("");
+    setActiveTab("overview");
+    if (notice) {
+      setSessionNotice(notice);
+    }
+  }
+
+  async function handleLogout() {
+    setSessionNotice("");
+    await clearSessionState();
+  }
+
+  async function refreshSessionTokens() {
+    if (!refreshToken) return null;
+    const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!res.ok) {
+      throw new Error("Session expired");
+    }
+    const data = await res.json();
+    if (data?.access_token) {
+      localStorage.setItem("vy_access_token", data.access_token);
+      setToken(data.access_token);
+    }
+    if (data?.refresh_token) {
+      localStorage.setItem("vy_refresh_token", data.refresh_token);
+      setRefreshToken(data.refresh_token);
+    }
+    return data?.access_token || null;
+  }
+
+  async function getFreshAccessToken() {
+    if (!refreshToken) return null;
+    if (!refreshPromiseRef.current) {
+      refreshPromiseRef.current = (async () => {
+        try {
+          return await refreshSessionTokens();
+        } finally {
+          refreshPromiseRef.current = null;
+        }
+      })();
+    }
+    return refreshPromiseRef.current;
+  }
+
+  async function apiFetch(path, options = {}, retry = true) {
+    const activeToken = options._overrideToken || token;
+    const { _overrideToken, ...fetchOptions } = options;
+
     const res = await fetch(`${API_BASE}${path}`, {
-      ...options,
+      ...fetchOptions,
       headers: {
-        ...authHeaders,
-        ...(options.headers || {}),
+        "Content-Type": "application/json",
+        ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+        ...(fetchOptions.headers || {}),
       },
     });
+
+    if (res.status === 401 && retry && refreshToken) {
+      const idleMs = Date.now() - lastActivityRef.current;
+      if (idleMs >= IDLE_TIMEOUT_MS) {
+        await clearSessionState({
+          notice: "You were signed out after 1 hour of inactivity. Please sign in again.",
+        });
+        throw new Error("Session expired due to 1 hour of inactivity. Please sign in again.");
+      }
+
+      try {
+        const nextToken = await getFreshAccessToken();
+        if (nextToken) {
+          return apiFetch(path, { ...options, _overrideToken: nextToken }, false);
+        }
+      } catch {
+        await clearSessionState({
+          notice: "Your session has expired. Please sign in again.",
+        });
+        throw new Error("Session expired. Please sign in again.");
+      }
+    }
+
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -636,6 +752,47 @@ export default function App() {
     }
     return data;
   }
+
+  useEffect(() => {
+    if (!token) return;
+    recordUserActivity();
+
+    const eventsList = ["pointerdown", "keydown", "scroll", "touchstart"];
+    const onActivity = () => recordUserActivity();
+    for (const ev of eventsList) {
+      window.addEventListener(ev, onActivity, { passive: true });
+    }
+
+    const intervalId = window.setInterval(async () => {
+      const idleMs = Date.now() - lastActivityRef.current;
+      if (idleMs >= IDLE_TIMEOUT_MS) {
+        await clearSessionState({
+          notice: "You were signed out after 1 hour of inactivity. Please sign in again.",
+        });
+        return;
+      }
+
+      const claims = decodeJwtPayload(token);
+      const expSec = Number(claims?.exp || 0);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (expSec > 0 && expSec - nowSec <= 180 && idleMs < 5 * 60 * 1000) {
+        try {
+          await refreshSessionTokens();
+        } catch {
+          await clearSessionState({
+            notice: "Your session has expired. Please sign in again.",
+          });
+        }
+      }
+    }, 60 * 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      for (const ev of eventsList) {
+        window.removeEventListener(ev, onActivity);
+      }
+    };
+  }, [token, refreshToken, recordUserActivity]);
 
   useEffect(() => {
     if (!usherParams) return;
@@ -725,6 +882,8 @@ export default function App() {
   }
 
   function applySessionTokens(data) {
+    setSessionNotice("");
+    recordUserActivity();
     localStorage.setItem("vy_access_token", data.access_token);
     if (data.refresh_token) localStorage.setItem("vy_refresh_token", data.refresh_token);
     setToken(data.access_token);
@@ -1453,6 +1612,7 @@ export default function App() {
   async function handleLogin(e) {
     e.preventDefault();
     setAuthError("");
+    setSessionNotice("");
     try {
       const data = await fetch(`${API_BASE}/api/auth/login`, {
         method: "POST",
@@ -1472,6 +1632,7 @@ export default function App() {
   async function handleChurchSignup(e) {
     e.preventDefault();
     setAuthError("");
+    setSessionNotice("");
     try {
       const payload = {
         church_name: signupForm.church_name.trim(),
@@ -1575,33 +1736,6 @@ export default function App() {
     } catch (err) {
       setChangePwError(err.message);
     }
-  }
-
-  async function handleLogout() {
-    try {
-      if (refreshToken) {
-        await fetch(`${API_BASE}/api/auth/logout`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-      }
-    } catch {
-      // ignore network logout error
-    }
-    localStorage.removeItem("vy_access_token");
-    localStorage.removeItem("vy_refresh_token");
-    localStorage.removeItem("vy_active_tab");
-    setToken("");
-    setRefreshToken("");
-    setMe(null);
-    setMyProfile(null);
-    setLeaderDeptIds(new Set());
-    setAssignedDeptIds(new Set());
-    setWorkspaceDeptId("");
-    setOverviewBranchFilter("");
-    setFinanceBranchFilter("");
-    setActiveTab("overview");
   }
 
   async function handleCopyText(text, label = "Link") {
@@ -2544,7 +2678,7 @@ export default function App() {
       const fallbackTab = allowedKeys.has("overview") ? "overview" : navItems[0].key;
       setActiveTab(fallbackTab);
     }
-  }, [token, me, navItems, activeTab, canViewFinance]);
+  }, [token, me, navItems, activeTab, canViewFinance, canViewAllContributions]);
 
   // Member Self-Signup View via Membership Link (?join_church=...)
   if (memberJoinParams && !token) {
@@ -2849,6 +2983,11 @@ export default function App() {
             </p>
           </div>
 
+          {sessionNotice && (
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">
+              {sessionNotice}
+            </div>
+          )}
           {memberMsg && (
             <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
               {memberMsg}
@@ -2876,6 +3015,7 @@ export default function App() {
                     onClick={() => {
                       setAuthMode("forgot");
                       setAuthError("");
+                      setSessionNotice("");
                       setForgotMsg("");
                       setForgotIdentifier(identifier);
                     }}
@@ -2906,6 +3046,7 @@ export default function App() {
                   onClick={() => {
                     setAuthMode("signup");
                     setAuthError("");
+                    setSessionNotice("");
                   }}
                   className="font-semibold text-emerald-700 underline hover:text-emerald-800"
                 >
