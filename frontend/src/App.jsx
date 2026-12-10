@@ -2539,6 +2539,7 @@ export default function App() {
     if (!token || !me || navItems.length === 0) return;
     const allowedKeys = new Set(navItems.map((item) => item.key));
     if (activeTab === "expenses" && canViewFinance) return;
+    if (activeTab === "contributions" && canViewAllContributions) return;
     if (!allowedKeys.has(activeTab)) {
       const fallbackTab = allowedKeys.has("overview") ? "overview" : navItems[0].key;
       setActiveTab(fallbackTab);
