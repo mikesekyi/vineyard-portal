@@ -4,7 +4,7 @@ import MembersTab from "./components/MembersTab";
 import DepartmentsTab from "./components/DepartmentsTab";
 import EventsTab from "./components/EventsTab";
 import ContributionsTab from "./components/ContributionsTab";
-import FinanceTab from "./components/FinanceTab";
+import FinanceTab, { formatMoney } from "./components/FinanceTab";
 import ExpensesTab from "./components/ExpensesTab";
 import {
   MyProfileTab,
@@ -265,7 +265,9 @@ export default function App() {
   const [changePwError, setChangePwError] = useState("");
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState(
+    () => localStorage.getItem("vy_active_tab") || "overview"
+  );
 
   const [me, setMe] = useState(null);
   const [myProfile, setMyProfile] = useState(null);
@@ -449,6 +451,12 @@ export default function App() {
   const [editingPostId, setEditingPostId] = useState(null);
   const [commentDrafts, setCommentDrafts] = useState({});
   const [feedMsg, setFeedMsg] = useState("");
+
+  useEffect(() => {
+    if (activeTab) {
+      localStorage.setItem("vy_active_tab", activeTab);
+    }
+  }, [activeTab]);
 
   const jwtClaims = useMemo(() => decodeJwtPayload(token), [token]);
 
@@ -722,7 +730,8 @@ export default function App() {
     setToken(data.access_token);
     setRefreshToken(data.refresh_token || "");
     if (data.user) setMe(data.user);
-    setActiveTab("overview");
+    const savedTab = localStorage.getItem("vy_active_tab");
+    setActiveTab(savedTab || "overview");
   }
 
   async function detectDepartmentAccess(deptList, currentUserId, currentRoleName) {
@@ -1582,6 +1591,7 @@ export default function App() {
     }
     localStorage.removeItem("vy_access_token");
     localStorage.removeItem("vy_refresh_token");
+    localStorage.removeItem("vy_active_tab");
     setToken("");
     setRefreshToken("");
     setMe(null);
@@ -1591,6 +1601,7 @@ export default function App() {
     setWorkspaceDeptId("");
     setOverviewBranchFilter("");
     setFinanceBranchFilter("");
+    setActiveTab("overview");
   }
 
   async function handleCopyText(text, label = "Link") {
@@ -2524,6 +2535,16 @@ export default function App() {
     canManageBranchesAndChurch,
   ]);
 
+  useEffect(() => {
+    if (!token || !me || navItems.length === 0) return;
+    const allowedKeys = new Set(navItems.map((item) => item.key));
+    if (activeTab === "expenses" && canViewFinance) return;
+    if (!allowedKeys.has(activeTab)) {
+      const fallbackTab = allowedKeys.has("overview") ? "overview" : navItems[0].key;
+      setActiveTab(fallbackTab);
+    }
+  }, [token, me, navItems, activeTab, canViewFinance]);
+
   // Member Self-Signup View via Membership Link (?join_church=...)
   if (memberJoinParams && !token) {
     const joinHeaderTitle = memberJoinParams.churchName || "The VineYard";
@@ -3258,9 +3279,7 @@ export default function App() {
               )}
               <div className="flex justify-between pt-2 border-t border-emerald-100 text-base font-bold text-emerald-950">
                 <span>Amount:</span>
-                <span>
-                  {receiptModalData.currency} {receiptModalData.amount}
-                </span>
+                <span>{formatMoney(receiptModalData.amount, receiptModalData.currency)}</span>
               </div>
             </div>
 
@@ -3699,6 +3718,7 @@ export default function App() {
                 canManageCategories={canManageCategories}
                 canWriteContributions={canWriteContributions}
                 canVoidContributions={canVoidContributions}
+                hasReceiptsView={hasPermission("receipts.view")}
                 hasPermission={hasPermission}
                 contribMemberFilter={contribMemberFilter}
                 onChangeContribMemberFilter={(mId) => {
@@ -3717,9 +3737,17 @@ export default function App() {
                 }}
                 contribMsg={contribMsg}
                 contribModalMode={contribModalMode}
-                onOpenRecordContributionModal={handleOpenRecordContributionModal}
+                onOpenModalMode={(mode) => setContribModalMode(mode)}
+                onCloseModalMode={() => setContribModalMode(null)}
                 onOpenAddCategoryModal={() => setContribModalMode("category")}
                 onCloseContribModal={() => setContribModalMode(null)}
+                onOpenRecordContributionModal={handleOpenRecordContributionModal}
+                onCreateCategory={handleCreateCategory}
+                newCategoryName={newCategoryName}
+                onChangeNewCategoryName={setNewCategoryName}
+                newCategoryDesc={newCategoryDesc}
+                onChangeNewCategoryDesc={setNewCategoryDesc}
+                onCreateContribution={handleCreateContribution}
                 contribBranchId={contribBranchId}
                 onChangeContribBranchId={setContribBranchId}
                 contribCategoryId={contribCategoryId}
@@ -3738,12 +3766,6 @@ export default function App() {
                 onChangeReferenceNumber={setReferenceNumber}
                 contribNotes={contribNotes}
                 onChangeContribNotes={setContribNotes}
-                onCreateContribution={handleCreateContribution}
-                newCategoryName={newCategoryName}
-                onChangeNewCategoryName={setNewCategoryName}
-                newCategoryDesc={newCategoryDesc}
-                onChangeNewCategoryDesc={setNewCategoryDesc}
-                onCreateCategory={handleCreateCategory}
                 onOpenPrintableReceipt={handleOpenPrintableReceipt}
                 onVoidContribution={handleVoidContribution}
               />

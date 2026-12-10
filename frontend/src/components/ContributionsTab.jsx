@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { formatMoney } from "./FinanceTab";
 
 export default function ContributionsTab({
   contributions,
@@ -241,7 +242,7 @@ export default function ContributionsTab({
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">{c.payment_method}</td>
                     <td className="py-3 px-4 font-medium whitespace-nowrap">
-                      {currCode} {c.amount}
+                      {formatMoney(c.amount, currCode)}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">{c.status}</td>
                     <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">

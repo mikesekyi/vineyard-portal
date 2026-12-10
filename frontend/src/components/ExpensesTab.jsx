@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { formatMoney } from "./FinanceTab";
 
 export default function ExpensesTab({
   expenses,
@@ -216,7 +217,7 @@ export default function ExpensesTab({
                       {exp.department_name ? ` • ${exp.department_name}` : ""}
                     </td>
                     <td className="py-3 px-4 font-semibold whitespace-nowrap text-rose-900">
-                      {rowCurr} {exp.amount}
+                      {formatMoney(exp.amount, rowCurr)}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span

@@ -1,5 +1,16 @@
 import React, { useMemo } from "react";
 
+export function formatMoney(amount, currency = "GHS", locale = "en-US") {
+  const num = Number(amount);
+  const safeNum = Number.isFinite(num) ? num : 0;
+  const formattedNumber = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(safeNum);
+  const code = (currency || "").toString().trim().toUpperCase();
+  return code ? `${code} ${formattedNumber}` : formattedNumber;
+}
+
 export default function FinanceTab({
   financeSummary,
   branches,
@@ -121,9 +132,7 @@ export default function FinanceTab({
           <span className="font-semibold uppercase tracking-wide">Assets & Inflow Channels</span>
           <span>
             Total Inflow:{" "}
-            <strong className="text-emerald-950">
-              {currency} {totalInflow}
-            </strong>
+            <strong className="text-emerald-950">{formatMoney(totalInflow, currency)}</strong>
           </span>
         </div>
 
@@ -135,7 +144,7 @@ export default function FinanceTab({
             >
               <div className="text-xs font-medium text-emerald-700">{asset.label}</div>
               <div className="text-xl font-bold text-emerald-950">
-                {currency} {asset.amount}
+                {formatMoney(asset.amount, currency)}
               </div>
               <div className="text-[11px] text-emerald-800/70">
                 {asset.count ?? 0} posted {(asset.count ?? 0) === 1 ? "entry" : "entries"}
@@ -163,7 +172,7 @@ export default function FinanceTab({
             )}
           </div>
           <div className="text-2xl font-bold text-rose-900">
-            {currency} {totalOutflow}
+            {formatMoney(totalOutflow, currency)}
           </div>
           <div className="text-xs text-rose-800/75">
             {financeSummary?.expenses_count ?? 0} posted expense{" "}
@@ -180,10 +189,11 @@ export default function FinanceTab({
               isNegativeBalance ? "text-rose-700" : "text-emerald-950"
             }`}
           >
-            {currency} {currentBalance}
+            {formatMoney(currentBalance, currency)}
           </div>
           <div className="text-xs text-emerald-800/75">
-            {currency} {totalInflow} inflow − {currency} {totalOutflow} outflow
+            {formatMoney(totalInflow, currency)} inflow − {formatMoney(totalOutflow, currency)}{" "}
+            outflow
           </div>
         </div>
       </div>
