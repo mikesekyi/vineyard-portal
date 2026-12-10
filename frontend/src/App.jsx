@@ -376,7 +376,7 @@ export default function App() {
   const [welfareDetails, setWelfareDetails] = useState("");
   const [welfareMsg, setWelfareMsg] = useState("");
 
-  // Branches, Organization Settings & Subscription state (with branch-level currency & timezone)
+  // Branches, Organization Settings & Subscription state (with branch-level currency, timezone & details)
   const [newBranchName, setNewBranchName] = useState("");
   const [newBranchAddress, setNewBranchAddress] = useState("");
   const [newBranchPhone, setNewBranchPhone] = useState("");
@@ -384,8 +384,13 @@ export default function App() {
   const [newBranchTimezone, setNewBranchTimezone] = useState("");
   const [newBranchIsMain, setNewBranchIsMain] = useState(false);
   const [editingBranchId, setEditingBranchId] = useState("");
+  const [editBranchName, setEditBranchName] = useState("");
+  const [editBranchAddress, setEditBranchAddress] = useState("");
+  const [editBranchPhone, setEditBranchPhone] = useState("");
   const [editBranchCurrency, setEditBranchCurrency] = useState("GHS");
   const [editBranchTimezone, setEditBranchTimezone] = useState("");
+  const [editBranchIsMain, setEditBranchIsMain] = useState(false);
+  const [editBranchStatus, setEditBranchStatus] = useState("active");
   const [churchNameInput, setChurchNameInput] = useState("");
   const [churchCurrencyInput, setChurchCurrencyInput] = useState("GHS");
   const [churchTimezoneInput, setChurchTimezoneInput] = useState("Africa/Accra");
@@ -1229,22 +1234,95 @@ export default function App() {
     }
   }
 
-  async function handleUpdateBranchSettings(e, explicitTimezone = undefined) {
+  function handleStartEditBranch(branch) {
+    setBranchSettingsMsg("");
+    setEditingBranchId(String(branch.id));
+    setEditBranchName(branch.name || "");
+    setEditBranchAddress(branch.address || "");
+    setEditBranchPhone(branch.phone || "");
+    setEditBranchCurrency((branch.currency || church?.currency || "GHS").toUpperCase());
+    setEditBranchTimezone(branch.timezone || "");
+    setEditBranchIsMain(Boolean(branch.is_main));
+    setEditBranchStatus(branch.status || "active");
+  }
+
+  function handleCancelEditBranch() {
+    setEditingBranchId("");
+    setEditBranchName("");
+    setEditBranchAddress("");
+    setEditBranchPhone("");
+    setEditBranchTimezone("");
+    setEditBranchIsMain(false);
+    setEditBranchStatus("active");
+  }
+
+  async function handleUpdateBranchSettings(e, patchOverrides = undefined) {
     e.preventDefault();
     if (!editingBranchId) return;
     setBranchSettingsMsg("");
-    const tzToSave = explicitTimezone !== undefined ? explicitTimezone : editBranchTimezone;
+
+    const payload =
+      patchOverrides && typeof patchOverrides === "object"
+        ? {
+            ...(patchOverrides.name !== undefined
+              ? { name: String(patchOverrides.name).trim() }
+              : editBranchName.trim()
+              ? { name: editBranchName.trim() }
+              : {}),
+            address:
+              patchOverrides.address !== undefined
+                ? patchOverrides.address
+                : editBranchAddress.trim() || null,
+            phone:
+              patchOverrides.phone !== undefined
+                ? patchOverrides.phone
+                : editBranchPhone.trim() || null,
+            currency: (
+              patchOverrides.currency ||
+              editBranchCurrency ||
+              church?.currency ||
+              "GHS"
+            )
+              .toString()
+              .trim()
+              .toUpperCase(),
+            timezone:
+              patchOverrides.timezone !== undefined
+                ? patchOverrides.timezone
+                : editBranchTimezone
+                ? String(editBranchTimezone).trim()
+                : null,
+            is_main:
+              patchOverrides.is_main !== undefined
+                ? Boolean(patchOverrides.is_main)
+                : Boolean(editBranchIsMain),
+            status:
+              patchOverrides.status !== undefined
+                ? patchOverrides.status
+                : editBranchStatus || "active",
+          }
+        : {
+            ...(editBranchName.trim() ? { name: editBranchName.trim() } : {}),
+            address: editBranchAddress.trim() || null,
+            phone: editBranchPhone.trim() || null,
+            currency: (editBranchCurrency || church?.currency || "GHS").trim().toUpperCase(),
+            timezone: editBranchTimezone ? String(editBranchTimezone).trim() : null,
+            is_main: Boolean(editBranchIsMain),
+            status: editBranchStatus || "active",
+          };
+
+    if (payload.name !== undefined && !payload.name) {
+      setBranchSettingsMsg("Branch name is required.");
+      return;
+    }
+
     try {
       await apiFetch(`/api/branches/${editingBranchId}`, {
         method: "PATCH",
-        body: JSON.stringify({
-          currency: (editBranchCurrency || "GHS").trim().toUpperCase(),
-          timezone: tzToSave ? String(tzToSave).trim() : null,
-        }),
+        body: JSON.stringify(payload),
       });
-      setEditingBranchId("");
-      setEditBranchTimezone("");
-      setBranchSettingsMsg("Branch currency and timezone updated.");
+      handleCancelEditBranch();
+      setBranchSettingsMsg("Branch details updated.");
       await loadBranchesAndChurch();
     } catch (err) {
       setBranchSettingsMsg(err.message);
@@ -4059,19 +4137,28 @@ export default function App() {
               onChangeNewBranchIsMain={setNewBranchIsMain}
               onCreateBranch={handleCreateBranch}
               editingBranchId={editingBranchId}
+              onStartEditBranch={handleStartEditBranch}
               onStartEditBranchSettings={(idStr, currVal, tzVal) => {
                 setEditingBranchId(idStr);
                 setEditBranchCurrency(currVal);
                 setEditBranchTimezone(tzVal || "");
               }}
-              onCancelEditBranchCurrency={() => {
-                setEditingBranchId("");
-                setEditBranchTimezone("");
-              }}
+              onCancelEditBranch={handleCancelEditBranch}
+              onCancelEditBranchCurrency={handleCancelEditBranch}
+              editBranchName={editBranchName}
+              onChangeEditBranchName={setEditBranchName}
+              editBranchAddress={editBranchAddress}
+              onChangeEditBranchAddress={setEditBranchAddress}
+              editBranchPhone={editBranchPhone}
+              onChangeEditBranchPhone={setEditBranchPhone}
               editBranchCurrency={editBranchCurrency}
               onChangeEditBranchCurrency={setEditBranchCurrency}
               editBranchTimezone={editBranchTimezone}
               onChangeEditBranchTimezone={setEditBranchTimezone}
+              editBranchIsMain={editBranchIsMain}
+              onChangeEditBranchIsMain={setEditBranchIsMain}
+              editBranchStatus={editBranchStatus}
+              onChangeEditBranchStatus={setEditBranchStatus}
               onUpdateBranchSettings={handleUpdateBranchSettings}
             />
           )}

@@ -935,19 +935,37 @@ export function BranchesTab({
   onChangeNewBranchIsMain,
   onCreateBranch,
   editingBranchId,
+  onStartEditBranch,
   onStartEditBranchCurrency,
   onStartEditBranchSettings,
+  onCancelEditBranch,
   onCancelEditBranchCurrency,
+  editBranchName,
+  onChangeEditBranchName,
+  editBranchAddress,
+  onChangeEditBranchAddress,
+  editBranchPhone,
+  onChangeEditBranchPhone,
   editBranchCurrency,
   onChangeEditBranchCurrency,
   editBranchTimezone,
   onChangeEditBranchTimezone,
+  editBranchIsMain,
+  onChangeEditBranchIsMain,
+  editBranchStatus,
+  onChangeEditBranchStatus,
   onUpdateBranchCurrency,
   onUpdateBranchSettings,
 }) {
   const [localNewBranchTz, setLocalNewBranchTz] = useState("");
-  const [localEditBranchTz, setLocalEditBranchTz] = useState("");
   const [localEditingId, setLocalEditingId] = useState("");
+  const [localEditName, setLocalEditName] = useState("");
+  const [localEditAddress, setLocalEditAddress] = useState("");
+  const [localEditPhone, setLocalEditPhone] = useState("");
+  const [localEditCurrency, setLocalEditCurrency] = useState("GHS");
+  const [localEditTimezone, setLocalEditTimezone] = useState("");
+  const [localEditIsMain, setLocalEditIsMain] = useState(false);
+  const [localEditStatus, setLocalEditStatus] = useState("active");
 
   const effectiveNewTz = newBranchTimezone !== undefined ? newBranchTimezone : localNewBranchTz;
   const handleNewTzChange = (val) => {
@@ -958,37 +976,98 @@ export function BranchesTab({
   };
 
   const activeEditId = editingBranchId !== undefined ? editingBranchId : localEditingId;
-  const effectiveEditTz = editBranchTimezone !== undefined ? editBranchTimezone : localEditBranchTz;
+  const effectiveEditName = editBranchName !== undefined ? editBranchName : localEditName;
+  const effectiveEditAddress = editBranchAddress !== undefined ? editBranchAddress : localEditAddress;
+  const effectiveEditPhone = editBranchPhone !== undefined ? editBranchPhone : localEditPhone;
+  const effectiveEditCurrency =
+    editBranchCurrency !== undefined ? editBranchCurrency : localEditCurrency;
+  const effectiveEditTz = editBranchTimezone !== undefined ? editBranchTimezone : localEditTimezone;
+  const effectiveEditIsMain = editBranchIsMain !== undefined ? editBranchIsMain : localEditIsMain;
+  const effectiveEditStatus = editBranchStatus !== undefined ? editBranchStatus : localEditStatus;
+
+  const handleEditNameChange = (val) => {
+    setLocalEditName(val);
+    onChangeEditBranchName?.(val);
+  };
+  const handleEditAddressChange = (val) => {
+    setLocalEditAddress(val);
+    onChangeEditBranchAddress?.(val);
+  };
+  const handleEditPhoneChange = (val) => {
+    setLocalEditPhone(val);
+    onChangeEditBranchPhone?.(val);
+  };
+  const handleEditCurrencyChange = (val) => {
+    setLocalEditCurrency(val);
+    onChangeEditBranchCurrency?.(val);
+  };
   const handleEditTzChange = (val) => {
-    setLocalEditBranchTz(val);
-    if (typeof onChangeEditBranchTimezone === "function") {
-      onChangeEditBranchTimezone(val);
-    }
+    setLocalEditTimezone(val);
+    onChangeEditBranchTimezone?.(val);
+  };
+  const handleEditIsMainChange = (val) => {
+    setLocalEditIsMain(val);
+    onChangeEditBranchIsMain?.(val);
+  };
+  const handleEditStatusChange = (val) => {
+    setLocalEditStatus(val);
+    onChangeEditBranchStatus?.(val);
   };
 
-  const handleStartEdit = (branchIdStr, currVal, tzVal) => {
-    setLocalEditingId(branchIdStr);
-    setLocalEditBranchTz(tzVal || "");
-    if (typeof onStartEditBranchSettings === "function") {
-      onStartEditBranchSettings(branchIdStr, currVal, tzVal || "");
+  const handleStartEdit = (branch) => {
+    const idStr = String(branch.id);
+    const currVal = (branch.currency || churchCurrencyInput || church?.currency || "GHS").toUpperCase();
+    const tzVal = branch.timezone || "";
+    const statusVal = branch.status || "active";
+    const isMainVal = Boolean(branch.is_main);
+
+    setLocalEditingId(idStr);
+    setLocalEditName(branch.name || "");
+    setLocalEditAddress(branch.address || "");
+    setLocalEditPhone(branch.phone || "");
+    setLocalEditCurrency(currVal);
+    setLocalEditTimezone(tzVal);
+    setLocalEditIsMain(isMainVal);
+    setLocalEditStatus(statusVal);
+
+    if (typeof onStartEditBranch === "function") {
+      onStartEditBranch(branch);
+    } else if (typeof onStartEditBranchSettings === "function") {
+      onStartEditBranchSettings(idStr, currVal, tzVal);
     } else if (typeof onStartEditBranchCurrency === "function") {
-      onStartEditBranchCurrency(branchIdStr, currVal, tzVal || "");
+      onStartEditBranchCurrency(idStr, currVal, tzVal);
     }
   };
 
   const handleCancelEdit = () => {
     setLocalEditingId("");
-    setLocalEditBranchTz("");
-    if (typeof onCancelEditBranchCurrency === "function") {
+    setLocalEditName("");
+    setLocalEditAddress("");
+    setLocalEditPhone("");
+    setLocalEditTimezone("");
+    setLocalEditIsMain(false);
+    setLocalEditStatus("active");
+    if (typeof onCancelEditBranch === "function") {
+      onCancelEditBranch();
+    } else if (typeof onCancelEditBranchCurrency === "function") {
       onCancelEditBranchCurrency();
     }
   };
 
   const handleSaveBranchEdit = async (e) => {
+    const payload = {
+      name: effectiveEditName.trim(),
+      address: effectiveEditAddress.trim() || null,
+      phone: effectiveEditPhone.trim() || null,
+      currency: (effectiveEditCurrency || "GHS").trim().toUpperCase(),
+      timezone: effectiveEditTz.trim() || null,
+      is_main: Boolean(effectiveEditIsMain),
+      status: effectiveEditStatus || "active",
+    };
     if (typeof onUpdateBranchSettings === "function") {
-      await onUpdateBranchSettings(e, effectiveEditTz);
+      await onUpdateBranchSettings(e, payload);
     } else if (typeof onUpdateBranchCurrency === "function") {
-      await onUpdateBranchCurrency(e, effectiveEditTz);
+      await onUpdateBranchCurrency(e, payload);
     }
     setLocalEditingId("");
   };
@@ -1235,84 +1314,174 @@ export function BranchesTab({
         <h3 className="font-semibold text-base text-emerald-950">
           Branches, Currencies & Timezones
         </h3>
-        <div className="divide-y divide-emerald-50 text-sm">
+        <div className="divide-y divide-emerald-100 text-sm">
           {(branches || []).map((b) => {
             const bCurr = (b.currency || churchCurrencyInput || "GHS").toUpperCase();
             const bTz = b.timezone || churchTimezoneInput || "Africa/Accra";
             const isEditingRow = String(activeEditId) === String(b.id);
             return (
-              <div
-                key={b.id}
-                className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-              >
-                <div>
-                  <span className="font-medium">{b.name}</span>
-                  <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
-                    {bCurr}
-                  </span>
-                  <span className="ml-2 text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-                    {bTz}
-                  </span>
-                  {b.is_main && (
-                    <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-                      Main Branch
-                    </span>
-                  )}
-                  {b.address && <span className="block text-xs text-emerald-700">{b.address}</span>}
-                </div>
+              <div key={b.id} className="py-3.5 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-emerald-950">{b.name}</span>
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
+                        {bCurr}
+                      </span>
+                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                        {bTz}
+                      </span>
+                      {b.is_main && (
+                        <span className="text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                          Main Branch
+                        </span>
+                      )}
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded font-medium ${
+                          (b.status || "active") === "inactive"
+                            ? "bg-rose-50 text-rose-700 border border-rose-200"
+                            : "bg-emerald-50 text-emerald-800"
+                        }`}
+                      >
+                        {b.status || "active"}
+                      </span>
+                    </div>
+                    {(b.address || b.phone) && (
+                      <div className="text-xs text-emerald-700 mt-1 space-x-2">
+                        {b.address && <span>{b.address}</span>}
+                        {b.address && b.phone && <span>•</span>}
+                        {b.phone && <span>{b.phone}</span>}
+                      </div>
+                    )}
+                  </div>
 
-                {isEditingRow ? (
-                  <form
-                    onSubmit={handleSaveBranchEdit}
-                    className="flex flex-wrap items-center gap-2"
-                  >
-                    <input
-                      type="text"
-                      required
-                      value={editBranchCurrency}
-                      onChange={(e) => onChangeEditBranchCurrency?.(e.target.value)}
-                      className="w-24 border border-emerald-200 rounded-lg px-2 py-1 text-xs uppercase"
-                    />
-                    <select
-                      aria-label={`Timezone for ${b.name}`}
-                      value={effectiveEditTz}
-                      onChange={(e) => handleEditTzChange(e.target.value)}
-                      className="border border-emerald-200 rounded-lg px-2 py-1 text-xs bg-white"
-                    >
-                      <option value="">
-                        Org Default ({churchTimezoneInput || "Africa/Accra"})
-                      </option>
-                      {editBranchTzOptions.map((tz) => (
-                        <option key={tz} value={tz}>
-                          {tz}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="submit"
-                      className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                    >
-                      Save
-                    </button>
+                  {!isEditingRow && (
                     <button
                       type="button"
-                      onClick={handleCancelEdit}
-                      className="px-2.5 py-1 rounded border border-emerald-200 text-xs"
-                    >
-                      Cancel
-                    </button>
-                  </form>
-                ) : (
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs text-emerald-800">{b.status}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleStartEdit(String(b.id), bCurr, b.timezone || "")}
-                      className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                      onClick={() => handleStartEdit(b)}
+                      className="px-3 py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
                     >
                       Edit Branch
                     </button>
-                  </div>
+                  )}
+                </div>
+
+                {isEditingRow && (
+                  <form
+                    onSubmit={handleSaveBranchEdit}
+                    className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">
+                          Branch Name
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={effectiveEditName}
+                          onChange={(e) => handleEditNameChange(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                        <input
+                          type="text"
+                          value={effectiveEditPhone}
+                          onChange={(e) => handleEditPhoneChange(e.target.value)}
+                          placeholder="Optional phone"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">
+                          Currency
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={effectiveEditCurrency}
+                          onChange={(e) => handleEditCurrencyChange(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white uppercase"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">
+                          Address
+                        </label>
+                        <input
+                          type="text"
+                          value={effectiveEditAddress}
+                          onChange={(e) => handleEditAddressChange(e.target.value)}
+                          placeholder="Optional address"
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">
+                          Timezone
+                        </label>
+                        <select
+                          aria-label={`Timezone for ${b.name}`}
+                          value={effectiveEditTz}
+                          onChange={(e) => handleEditTzChange(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                        >
+                          <option value="">
+                            Org Default ({churchTimezoneInput || "Africa/Accra"})
+                          </option>
+                          {editBranchTzOptions.map((tz) => (
+                            <option key={tz} value={tz}>
+                              {tz}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-emerald-800">Status</label>
+                        <select
+                          aria-label={`Status for ${b.name}`}
+                          value={effectiveEditStatus}
+                          onChange={(e) => handleEditStatusChange(e.target.value)}
+                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                        >
+                          <option value="active">active</option>
+                          <option value="inactive">inactive</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <label className="inline-flex items-center gap-2 text-xs text-emerald-900">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(effectiveEditIsMain)}
+                          onChange={(e) => handleEditIsMainChange(e.target.checked)}
+                        />
+                        <span>Set as main branch</span>
+                      </label>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCancelEdit}
+                          className="px-3 py-1 rounded-lg border border-emerald-200 bg-white text-xs"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  </form>
                 )}
               </div>
             );
