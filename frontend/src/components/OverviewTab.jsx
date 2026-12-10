@@ -1,4 +1,13 @@
 import React, { useMemo } from "react";
+import { formatMoney } from "./FinanceTab";
+
+export function formatInteger(value, locale = "en-US") {
+  const num = Number(value);
+  const safeNum = Number.isFinite(num) ? Math.trunc(num) : 0;
+  return new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 0,
+  }).format(safeNum);
+}
 
 export default function OverviewTab({
   canSwitchDashboardBranches,
@@ -117,20 +126,26 @@ export default function OverviewTab({
         <div className="bg-white rounded-xl border border-emerald-100 p-4">
           <span className="text-xs text-emerald-700 block">Posted Contributions</span>
           <span className="text-xl font-bold text-emerald-950">
-            {overviewCurrencyDisplay} {summary?.posted_total ?? "0.00"}
+            {formatMoney(summary?.posted_total ?? "0.00", overviewCurrencyDisplay)}
           </span>
         </div>
         <div className="bg-white rounded-xl border border-emerald-100 p-4">
           <span className="text-xs text-emerald-700 block">Members</span>
-          <span className="text-xl font-bold text-emerald-950">{overviewMemberCount}</span>
+          <span className="text-xl font-bold text-emerald-950">
+            {formatInteger(overviewMemberCount)}
+          </span>
         </div>
         <div className="bg-white rounded-xl border border-emerald-100 p-4">
           <span className="text-xs text-emerald-700 block">Departments</span>
-          <span className="text-xl font-bold text-emerald-950">{overviewDepartmentCount}</span>
+          <span className="text-xl font-bold text-emerald-950">
+            {formatInteger(overviewDepartmentCount)}
+          </span>
         </div>
         <div className="bg-white rounded-xl border border-emerald-100 p-4">
           <span className="text-xs text-emerald-700 block">Announcements</span>
-          <span className="text-xl font-bold text-emerald-950">{overviewAnnouncementCount}</span>
+          <span className="text-xl font-bold text-emerald-950">
+            {formatInteger(overviewAnnouncementCount)}
+          </span>
         </div>
       </div>
 
@@ -178,7 +193,7 @@ export default function OverviewTab({
                     </span>
                   </div>
                   <div className="font-semibold text-emerald-900 whitespace-nowrap shrink-0">
-                    {currCode} {c.amount} ({c.status})
+                    {formatMoney(c.amount, currCode)} ({c.status})
                   </div>
                 </div>
               );
