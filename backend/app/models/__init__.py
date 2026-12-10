@@ -12,6 +12,7 @@ from app.models.contribution import (  # noqa: F401
     Receipt,
 )
 from app.models.dept_finance import DepartmentCause, DepartmentContribution  # noqa: F401
+from app.models.expense import Expense  # noqa: F401
 from app.models.member import Department, Member, MemberDepartment  # noqa: F401
 from app.models.member_invite import MemberInvite  # noqa: F401
 from app.models.user import AuthToken, User  # noqa: F401

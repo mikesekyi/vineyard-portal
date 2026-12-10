@@ -4,6 +4,8 @@ import MembersTab from "./components/MembersTab";
 import DepartmentsTab from "./components/DepartmentsTab";
 import EventsTab from "./components/EventsTab";
 import ContributionsTab from "./components/ContributionsTab";
+import FinanceTab from "./components/FinanceTab";
+import ExpensesTab from "./components/ExpensesTab";
 import {
   MyProfileTab,
   MyContributionsTab,
@@ -396,6 +398,23 @@ export default function App() {
   const [contribNotes, setContribNotes] = useState("");
   const [contribMsg, setContribMsg] = useState("");
 
+  // Finance & Expenses state
+  const [financeSummary, setFinanceSummary] = useState(null);
+  const [expenses, setExpenses] = useState([]);
+  const [financeBranchFilter, setFinanceBranchFilter] = useState("");
+  const [financeStatusFilter, setFinanceStatusFilter] = useState("all");
+  const [financeMsg, setFinanceMsg] = useState("");
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseBranchId, setExpenseBranchId] = useState("");
+  const [expenseDepartmentId, setExpenseDepartmentId] = useState("");
+  const [expenseTitle, setExpenseTitle] = useState("");
+  const [expensePayeeName, setExpensePayeeName] = useState("");
+  const [expenseAmount, setExpenseAmount] = useState("");
+  const [expensePaymentMethod, setExpensePaymentMethod] = useState("cash");
+  const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expenseReference, setExpenseReference] = useState("");
+  const [expenseNotes, setExpenseNotes] = useState("");
+
   // Reports & Audits state
   const [reportType, setReportType] = useState("monthly");
   const [reportBranchFilter, setReportBranchFilter] = useState("");
@@ -505,6 +524,10 @@ export default function App() {
 
   const canVoidContributions =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.void");
+
+  const canViewFinance = canViewAllContributions;
+  const canWriteFinance = canWriteContributions;
+  const canVoidFinance = canVoidContributions;
 
   const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
 
@@ -1100,6 +1123,77 @@ export default function App() {
     }
   }
 
+  async function loadFinanceData(branchOverride = undefined, statusOverride = undefined) {
+    if (!token || !canViewFinance) return;
+    const activeBranch =
+      branchOverride !== undefined
+        ? branchOverride
+        : canSwitchDashboardBranches
+        ? financeBranchFilter
+        : "";
+    const activeStatus = statusOverride !== undefined ? statusOverride : financeStatusFilter;
+
+    const sumQs = activeBranch ? `?branch_id=${encodeURIComponent(activeBranch)}` : "";
+    const listParams = new URLSearchParams();
+    if (activeBranch) listParams.set("branch_id", activeBranch);
+    if (activeStatus && activeStatus !== "all") listParams.set("status", activeStatus);
+    const listQs = listParams.toString() ? `?${listParams.toString()}` : "";
+
+    const [sumData, expRows] = await Promise.all([
+      apiFetch(`/api/expenses/summary${sumQs}`).catch(() => null),
+      apiFetch(`/api/expenses${listQs}`).catch(() => []),
+    ]);
+    setFinanceSummary(sumData);
+    setExpenses(Array.isArray(expRows) ? expRows : []);
+  }
+
+  async function handleCreateExpense(e) {
+    e.preventDefault();
+    setFinanceMsg("");
+    try {
+      await apiFetch("/api/expenses", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: expenseBranchId || (branches[0] ? String(branches[0].id) : null),
+          department_id: expenseDepartmentId || null,
+          title: expenseTitle.trim(),
+          payee_name: expensePayeeName.trim() || null,
+          amount: Number(expenseAmount),
+          payment_method: expensePaymentMethod,
+          expense_date: expenseDate,
+          reference_number: expenseReference.trim() || null,
+          notes: expenseNotes.trim() || null,
+        }),
+      });
+      setExpenseTitle("");
+      setExpensePayeeName("");
+      setExpenseAmount("");
+      setExpenseReference("");
+      setExpenseNotes("");
+      setExpenseModalOpen(false);
+      setFinanceMsg("Expense recorded.");
+      await loadFinanceData();
+    } catch (err) {
+      setFinanceMsg(err.message);
+    }
+  }
+
+  async function handleVoidExpense(exp) {
+    const reason = window.prompt("Enter reason for voiding this expense:");
+    if (!reason || !reason.trim()) return;
+    setFinanceMsg("");
+    try {
+      await apiFetch(`/api/expenses/${exp.id}/void`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      setFinanceMsg("Expense voided.");
+      await loadFinanceData();
+    } catch (err) {
+      setFinanceMsg(err.message);
+    }
+  }
+
   async function handleViewMemberContributions(member) {
     if (!member?.id) return;
     const mId = String(member.id);
@@ -1295,6 +1389,7 @@ export default function App() {
         setEventBranchId((prev) => prev || firstBranchId);
         setWelfareBranchId((prev) => prev || firstBranchId);
         setContribBranchId((prev) => prev || firstBranchId);
+        setExpenseBranchId((prev) => prev || firstBranchId);
       }
 
       if (roleList.length > 0) {
@@ -1338,6 +1433,9 @@ export default function App() {
     } else if (activeTab === "contributions" || activeTab === "my_contributions") {
       if (hasPermission("members.view")) loadMembers();
       loadContributionsData();
+    } else if (activeTab === "finance" || activeTab === "expenses") {
+      loadDepartmentsAndWorkspace();
+      loadFinanceData();
     } else if (activeTab === "overview") loadOverviewData();
     else if (activeTab === "reports") loadReportsAndAudits();
     else if (activeTab === "roles") loadUsers();
@@ -1492,6 +1590,7 @@ export default function App() {
     setAssignedDeptIds(new Set());
     setWorkspaceDeptId("");
     setOverviewBranchFilter("");
+    setFinanceBranchFilter("");
   }
 
   async function handleCopyText(text, label = "Link") {
@@ -2401,9 +2500,9 @@ export default function App() {
         allowed: !canViewAllContributions || roleName === "member",
       },
       {
-        key: "contributions",
-        label: "Contributions",
-        allowed: canViewAllContributions,
+        key: "finance",
+        label: "Finance",
+        allowed: canViewFinance,
       },
       {
         key: "reports",
@@ -2419,6 +2518,7 @@ export default function App() {
     canViewDepartments,
     isStaffCheckInOperator,
     canViewAllContributions,
+    canViewFinance,
     roleName,
     canManageRoles,
     canManageBranchesAndChurch,
@@ -3553,66 +3653,152 @@ export default function App() {
             />
           )}
 
-          {activeTab === "contributions" && canViewAllContributions && (
-            <ContributionsTab
-              contributions={contributions}
-              categories={categories}
-              members={members}
+          {activeTab === "finance" && canViewFinance && (
+            <FinanceTab
+              financeSummary={financeSummary}
               branches={branches}
-              church={church}
-              branchNameById={branchNameById}
-              categoryNameById={categoryNameById}
+              canSwitchBranches={canSwitchDashboardBranches}
+              canWriteFinance={canWriteFinance}
+              financeBranchFilter={financeBranchFilter}
+              onChangeFinanceBranchFilter={(nextBr) => {
+                setFinanceBranchFilter(nextBr);
+                loadFinanceData(nextBr, financeStatusFilter);
+              }}
+              financeMsg={financeMsg}
+              onNavigateTab={(targetTab) => setActiveTab(targetTab)}
+              onOpenExpenseModal={() => {
+                setFinanceMsg("");
+                if (!expenseBranchId && branches[0]) setExpenseBranchId(String(branches[0].id));
+                setExpenseModalOpen(true);
+                setActiveTab("expenses");
+              }}
               getBranchCurrency={getBranchCurrency}
-              canManageCategories={canManageCategories}
-              canWriteContributions={canWriteContributions}
-              canVoidContributions={canVoidContributions}
-              hasPermission={hasPermission}
-              contribMemberFilter={contribMemberFilter}
-              onChangeContribMemberFilter={(mId) => {
-                setContribMemberFilter(mId);
-                loadContributionsData({ memberId: mId });
+            />
+          )}
+
+          {activeTab === "contributions" && canViewAllContributions && (
+            <div className="space-y-4">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("finance")}
+                  className="text-xs font-medium text-emerald-700 hover:underline"
+                >
+                  ← Back to Finance
+                </button>
+              </div>
+              <ContributionsTab
+                contributions={contributions}
+                categories={categories}
+                members={members}
+                branches={branches}
+                church={church}
+                branchNameById={branchNameById}
+                categoryNameById={categoryNameById}
+                getBranchCurrency={getBranchCurrency}
+                canManageCategories={canManageCategories}
+                canWriteContributions={canWriteContributions}
+                canVoidContributions={canVoidContributions}
+                hasPermission={hasPermission}
+                contribMemberFilter={contribMemberFilter}
+                onChangeContribMemberFilter={(mId) => {
+                  setContribMemberFilter(mId);
+                  loadContributionsData({ memberId: mId });
+                }}
+                contribCategoryFilter={contribCategoryFilter}
+                onChangeContribCategoryFilter={(cId) => {
+                  setContribCategoryFilter(cId);
+                  loadContributionsData({ categoryId: cId });
+                }}
+                onClearContribFilters={() => {
+                  setContribMemberFilter("");
+                  setContribCategoryFilter("");
+                  loadContributionsData({ memberId: "", categoryId: "" });
+                }}
+                contribMsg={contribMsg}
+                contribModalMode={contribModalMode}
+                onOpenRecordContributionModal={handleOpenRecordContributionModal}
+                onOpenAddCategoryModal={() => setContribModalMode("category")}
+                onCloseContribModal={() => setContribModalMode(null)}
+                contribBranchId={contribBranchId}
+                onChangeContribBranchId={setContribBranchId}
+                contribCategoryId={contribCategoryId}
+                onChangeContribCategoryId={setContribCategoryId}
+                contribMemberId={contribMemberId}
+                onChangeContribMemberId={setContribMemberId}
+                contributorName={contributorName}
+                onChangeContributorName={setContributorName}
+                contribAmount={contribAmount}
+                onChangeContribAmount={setContribAmount}
+                paymentMethod={paymentMethod}
+                onChangePaymentMethod={setPaymentMethod}
+                transactionDate={transactionDate}
+                onChangeTransactionDate={setTransactionDate}
+                referenceNumber={referenceNumber}
+                onChangeReferenceNumber={setReferenceNumber}
+                contribNotes={contribNotes}
+                onChangeContribNotes={setContribNotes}
+                onCreateContribution={handleCreateContribution}
+                newCategoryName={newCategoryName}
+                onChangeNewCategoryName={setNewCategoryName}
+                newCategoryDesc={newCategoryDesc}
+                onChangeNewCategoryDesc={setNewCategoryDesc}
+                onCreateCategory={handleCreateCategory}
+                onOpenPrintableReceipt={handleOpenPrintableReceipt}
+                onVoidContribution={handleVoidContribution}
+              />
+            </div>
+          )}
+
+          {activeTab === "expenses" && canViewFinance && (
+            <ExpensesTab
+              expenses={expenses}
+              financeSummary={financeSummary}
+              branches={branches}
+              departments={departments}
+              canSwitchBranches={canSwitchDashboardBranches}
+              canWriteFinance={canWriteFinance}
+              canVoidFinance={canVoidFinance}
+              financeBranchFilter={financeBranchFilter}
+              onChangeFinanceBranchFilter={(nextBr) => {
+                setFinanceBranchFilter(nextBr);
+                loadFinanceData(nextBr, financeStatusFilter);
               }}
-              contribCategoryFilter={contribCategoryFilter}
-              onChangeContribCategoryFilter={(cId) => {
-                setContribCategoryFilter(cId);
-                loadContributionsData({ categoryId: cId });
+              financeStatusFilter={financeStatusFilter}
+              onChangeFinanceStatusFilter={(nextSt) => {
+                setFinanceStatusFilter(nextSt);
+                loadFinanceData(financeBranchFilter, nextSt);
               }}
-              onClearContribFilters={() => {
-                setContribMemberFilter("");
-                setContribCategoryFilter("");
-                loadContributionsData({ memberId: "", categoryId: "" });
+              financeMsg={financeMsg}
+              onBackToFinance={() => setActiveTab("finance")}
+              expenseModalOpen={expenseModalOpen}
+              onOpenExpenseModal={() => {
+                setFinanceMsg("");
+                if (!expenseBranchId && branches[0]) setExpenseBranchId(String(branches[0].id));
+                setExpenseModalOpen(true);
               }}
-              contribMsg={contribMsg}
-              contribModalMode={contribModalMode}
-              onOpenRecordContributionModal={handleOpenRecordContributionModal}
-              onOpenAddCategoryModal={() => setContribModalMode("category")}
-              onCloseContribModal={() => setContribModalMode(null)}
-              contribBranchId={contribBranchId}
-              onChangeContribBranchId={setContribBranchId}
-              contribCategoryId={contribCategoryId}
-              onChangeContribCategoryId={setContribCategoryId}
-              contribMemberId={contribMemberId}
-              onChangeContribMemberId={setContribMemberId}
-              contributorName={contributorName}
-              onChangeContributorName={setContributorName}
-              contribAmount={contribAmount}
-              onChangeContribAmount={setContribAmount}
-              paymentMethod={paymentMethod}
-              onChangePaymentMethod={setPaymentMethod}
-              transactionDate={transactionDate}
-              onChangeTransactionDate={setTransactionDate}
-              referenceNumber={referenceNumber}
-              onChangeReferenceNumber={setReferenceNumber}
-              contribNotes={contribNotes}
-              onChangeContribNotes={setContribNotes}
-              onCreateContribution={handleCreateContribution}
-              newCategoryName={newCategoryName}
-              onChangeNewCategoryName={setNewCategoryName}
-              newCategoryDesc={newCategoryDesc}
-              onChangeNewCategoryDesc={setNewCategoryDesc}
-              onCreateCategory={handleCreateCategory}
-              onOpenPrintableReceipt={handleOpenPrintableReceipt}
-              onVoidContribution={handleVoidContribution}
+              onCloseExpenseModal={() => setExpenseModalOpen(false)}
+              expenseBranchId={expenseBranchId}
+              onChangeExpenseBranchId={setExpenseBranchId}
+              expenseDepartmentId={expenseDepartmentId}
+              onChangeExpenseDepartmentId={setExpenseDepartmentId}
+              expenseTitle={expenseTitle}
+              onChangeExpenseTitle={setExpenseTitle}
+              expensePayeeName={expensePayeeName}
+              onChangeExpensePayeeName={setExpensePayeeName}
+              expenseAmount={expenseAmount}
+              onChangeExpenseAmount={setExpenseAmount}
+              expensePaymentMethod={expensePaymentMethod}
+              onChangeExpensePaymentMethod={setExpensePaymentMethod}
+              expenseDate={expenseDate}
+              onChangeExpenseDate={setExpenseDate}
+              expenseReference={expenseReference}
+              onChangeExpenseReference={setExpenseReference}
+              expenseNotes={expenseNotes}
+              onChangeExpenseNotes={setExpenseNotes}
+              onCreateExpense={handleCreateExpense}
+              onVoidExpense={handleVoidExpense}
+              getBranchCurrency={getBranchCurrency}
             />
           )}
 
