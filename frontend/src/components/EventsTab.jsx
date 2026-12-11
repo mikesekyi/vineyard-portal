@@ -24,6 +24,14 @@ function escapeCsvCell(value) {
   return str;
 }
 
+function isGuestRecord(rec) {
+  if (!rec) return false;
+  if (typeof rec.is_guest === "boolean") return rec.is_guest;
+  if (String(rec.attendee_type || "").toLowerCase() === "guest") return true;
+  if (!rec.member_id && rec.guest_name) return true;
+  return false;
+}
+
 export default function EventsTab({
   events,
   memberAttendanceByEventId,
@@ -62,6 +70,12 @@ export default function EventsTab({
   onFollowUpTruantMember,
 }) {
   const [elapsedSheetEventId, setElapsedSheetEventId] = useState("");
+  const [attendeeTypeFilter, setAttendeeTypeFilter] = useState("all"); // "all" | "member" | "guest"
+
+  // Local guest manual check-in state (also passed via submit event/payload if parent supports it)
+  const [manualCheckInMode, setManualCheckInMode] = useState("member"); // "member" | "guest"
+  const [guestName, setGuestName] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
 
   const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
 
@@ -75,29 +89,45 @@ export default function EventsTab({
 
   const filteredAttendees = useMemo(() => {
     return (eventAttendance || []).filter((rec) => {
+      const guest = isGuestRecord(rec);
+      if (attendeeTypeFilter === "member" && guest) return false;
+      if (attendeeTypeFilter === "guest" && !guest) return false;
       if (attendeeStatusFilter && rec.status !== attendeeStatusFilter) return false;
       if (attendeeSearch.trim()) {
         const q = attendeeSearch.trim().toLowerCase();
-        const nameMatch = (rec.member_name || "").toLowerCase().includes(q);
-        const phoneMatch = (rec.member_phone || "").toLowerCase().includes(q);
-        if (!nameMatch && !phoneMatch) return false;
+        const displayName = (rec.member_name || rec.guest_name || "").toLowerCase();
+        const displayPhone = (rec.member_phone || rec.guest_phone || "").toLowerCase();
+        const badgeText = guest ? "guest" : "member";
+        if (
+          !displayName.includes(q) &&
+          !displayPhone.includes(q) &&
+          !badgeText.includes(q)
+        ) {
+          return false;
+        }
       }
       return true;
     });
-  }, [eventAttendance, attendeeSearch, attendeeStatusFilter]);
+  }, [eventAttendance, attendeeTypeFilter, attendeeSearch, attendeeStatusFilter]);
 
   const sheetStats = useMemo(() => {
     const list = eventAttendance || [];
     let present = 0;
     let late = 0;
     let excused = 0;
+    let membersCount = 0;
+    let guestsCount = 0;
+
     for (const r of list) {
       const st = String(r.status || "").toLowerCase();
       if (st === "late") late += 1;
       else if (st === "excused") excused += 1;
       else present += 1;
+
+      if (isGuestRecord(r)) guestsCount += 1;
+      else membersCount += 1;
     }
-    return { total: list.length, present, late, excused };
+    return { total: list.length, present, late, excused, membersCount, guestsCount };
   }, [eventAttendance]);
 
   function handleRowClick(ev) {
@@ -110,6 +140,28 @@ export default function EventsTab({
     }
   }
 
+  function handleManualFormSubmit(e) {
+    if (manualCheckInMode === "guest") {
+      e.preventDefault();
+      const trimmedName = guestName.trim();
+      if (!trimmedName) return;
+      onRecordManualAttendance(e, {
+        attendee_type: "guest",
+        guest_name: trimmedName,
+        guest_phone: guestPhone.trim() || null,
+        status: manualStatus,
+      });
+      setGuestName("");
+      setGuestPhone("");
+      return;
+    }
+    onRecordManualAttendance(e, {
+      attendee_type: "member",
+      member_id: manualMemberId,
+      status: manualStatus,
+    });
+  }
+
   function handleExportCsv() {
     const ev = activeSheetEvent || selectedEventObj;
     const rowsToExport = filteredAttendees.length > 0 ? filteredAttendees : eventAttendance || [];
@@ -118,6 +170,7 @@ export default function EventsTab({
       "Event Date",
       "Start Time",
       "Branch",
+      "Attendee Type",
       "Attendee Name",
       "Phone",
       "Status",
@@ -128,21 +181,23 @@ export default function EventsTab({
     const branchLabel = ev?.branch_id ? branchNameById?.[String(ev.branch_id)] || "" : "";
     const csvLines = [
       headers.map(escapeCsvCell).join(","),
-      ...rowsToExport.map((rec) =>
-        [
+      ...rowsToExport.map((rec) => {
+        const guest = isGuestRecord(rec);
+        return [
           ev?.title || "",
           ev?.event_date || "",
           ev?.start_time || "",
           branchLabel,
-          rec.member_name || "",
-          rec.member_phone || "",
+          guest ? "Guest" : "Member",
+          rec.member_name || rec.guest_name || "",
+          rec.member_phone || rec.guest_phone || "",
           rec.status || "",
           rec.check_in_method || "",
           formatCheckInTime(rec.checked_in_at),
         ]
           .map(escapeCsvCell)
-          .join(",")
-      ),
+          .join(",");
+      }),
     ];
 
     const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
@@ -326,8 +381,11 @@ export default function EventsTab({
               <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold">
                 Total: {sheetStats.total}
               </span>
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-50/70 border border-emerald-100 text-emerald-800">
-                Present: {sheetStats.present}
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-100/80 text-emerald-950 font-medium">
+                Members: {sheetStats.membersCount}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-900 font-medium">
+                Guests: {sheetStats.guestsCount}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
                 Late: {sheetStats.late}
@@ -338,16 +396,37 @@ export default function EventsTab({
             </div>
           </div>
 
-          <div className="no-print flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-emerald-900">
-              Attendees ({filteredAttendees.length})
-            </span>
+          <div className="no-print flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: "all", label: `All (${sheetStats.total})` },
+                { key: "member", label: `Members (${sheetStats.membersCount})` },
+                { key: "guest", label: `Guests (${sheetStats.guestsCount})` },
+              ].map((pill) => {
+                const active = attendeeTypeFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setAttendeeTypeFilter(pill.key)}
+                    className={`px-3 py-1 rounded-lg text-xs font-medium border transition ${
+                      active
+                        ? "bg-emerald-700 border-emerald-700 text-white"
+                        : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="flex flex-wrap gap-2">
               <input
                 type="text"
                 value={attendeeSearch}
                 onChange={(e) => onChangeAttendeeSearch(e.target.value)}
-                placeholder="Search attendee name or phone..."
+                placeholder="Search name, phone, or guest..."
                 className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs"
               />
               <select
@@ -369,6 +448,7 @@ export default function EventsTab({
                 <tr>
                   <th className="py-3 px-4 whitespace-nowrap">#</th>
                   <th className="py-3 px-4 whitespace-nowrap">Attendee</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Type</th>
                   <th className="py-3 px-4 whitespace-nowrap">Phone</th>
                   <th className="py-3 px-4 whitespace-nowrap">Status</th>
                   <th className="py-3 px-4 whitespace-nowrap">Method</th>
@@ -378,33 +458,49 @@ export default function EventsTab({
               <tbody className="divide-y divide-emerald-50">
                 {filteredAttendees.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-6 px-4 text-center text-emerald-800/70">
-                      No attendance records found for this elapsed event.
+                    <td colSpan={7} className="py-6 px-4 text-center text-emerald-800/70">
+                      No attendance records match the current filter.
                     </td>
                   </tr>
                 ) : (
-                  filteredAttendees.map((rec, idx) => (
-                    <tr key={rec.id} className="hover:bg-emerald-50/40">
-                      <td className="py-3 px-4 text-xs text-emerald-700 whitespace-nowrap">
-                        {idx + 1}
-                      </td>
-                      <td className="py-3 px-4 font-medium text-emerald-950 whitespace-nowrap">
-                        {rec.member_name}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-emerald-800 whitespace-nowrap">
-                        {rec.member_phone || "—"}
-                      </td>
-                      <td className="py-3 px-4 text-xs font-medium capitalize whitespace-nowrap">
-                        {rec.status}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-emerald-700 whitespace-nowrap">
-                        {rec.check_in_method || "—"}
-                      </td>
-                      <td className="py-3 px-4 text-right text-xs text-emerald-800 whitespace-nowrap">
-                        {formatCheckInTime(rec.checked_in_at)}
-                      </td>
-                    </tr>
-                  ))
+                  filteredAttendees.map((rec, idx) => {
+                    const guest = isGuestRecord(rec);
+                    const nameText = rec.member_name || rec.guest_name || "Attendee";
+                    const phoneText = rec.member_phone || rec.guest_phone || "—";
+                    return (
+                      <tr key={rec.id} className="hover:bg-emerald-50/40">
+                        <td className="py-3 px-4 text-xs text-emerald-700 whitespace-nowrap">
+                          {idx + 1}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-emerald-950 whitespace-nowrap">
+                          {nameText}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                              guest
+                                ? "bg-sky-100 text-sky-900 border border-sky-200"
+                                : "bg-emerald-100 text-emerald-900 border border-emerald-200"
+                            }`}
+                          >
+                            {guest ? "Guest" : "Member"}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-emerald-800 whitespace-nowrap">
+                          {phoneText}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-medium capitalize whitespace-nowrap">
+                          {rec.status}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-emerald-700 whitespace-nowrap">
+                          {rec.check_in_method || "—"}
+                        </td>
+                        <td className="py-3 px-4 text-right text-xs text-emerald-800 whitespace-nowrap">
+                          {formatCheckInTime(rec.checked_in_at)}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -592,46 +688,136 @@ export default function EventsTab({
               </form>
             </div>
 
-            <form onSubmit={onRecordManualAttendance} className="space-y-2">
-              <label className="block text-xs font-medium text-emerald-900">
-                Manual Attendance Check-In
-              </label>
-              <div className="flex gap-2">
-                <select
-                  value={manualMemberId}
-                  onChange={(e) => onChangeManualMemberId(e.target.value)}
-                  className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
-                >
-                  {(members || []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.first_name} {m.last_name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={manualStatus}
-                  onChange={(e) => onChangeManualStatus(e.target.value)}
-                  className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
-                >
-                  <option value="present">Present</option>
-                  <option value="late">Late</option>
-                  <option value="excused">Excused</option>
-                </select>
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-                >
-                  Record
-                </button>
+            <form onSubmit={handleManualFormSubmit} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-emerald-900">
+                  Manual Attendance Check-In
+                </label>
+                <div className="inline-flex rounded-lg border border-emerald-200 bg-emerald-50/50 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setManualCheckInMode("member")}
+                    className={`px-2.5 py-0.5 rounded-md font-medium ${
+                      manualCheckInMode === "member"
+                        ? "bg-emerald-700 text-white"
+                        : "text-emerald-900 hover:bg-emerald-100/70"
+                    }`}
+                  >
+                    Member
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualCheckInMode("guest")}
+                    className={`px-2.5 py-0.5 rounded-md font-medium ${
+                      manualCheckInMode === "guest"
+                        ? "bg-sky-700 text-white"
+                        : "text-emerald-900 hover:bg-emerald-100/70"
+                    }`}
+                  >
+                    Guest
+                  </button>
+                </div>
               </div>
+
+              {manualCheckInMode === "guest" ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={guestName}
+                      onChange={(e) => setGuestName(e.target.value)}
+                      placeholder="Guest full name *"
+                      className="flex-1 min-w-[140px] border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={guestPhone}
+                      onChange={(e) => setGuestPhone(e.target.value)}
+                      placeholder="Phone (optional)"
+                      className="w-36 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <select
+                      value={manualStatus}
+                      onChange={(e) => onChangeManualStatus(e.target.value)}
+                      className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+                    >
+                      <option value="present">Present</option>
+                      <option value="late">Late</option>
+                      <option value="excused">Excused</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 rounded-lg bg-sky-700 text-white text-xs font-medium hover:bg-sky-800 shrink-0"
+                    >
+                      Check In Guest
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <select
+                    value={manualMemberId}
+                    onChange={(e) => onChangeManualMemberId(e.target.value)}
+                    className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+                  >
+                    {(members || []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.first_name} {m.last_name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={manualStatus}
+                    onChange={(e) => onChangeManualStatus(e.target.value)}
+                    className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+                  >
+                    <option value="present">Present</option>
+                    <option value="late">Late</option>
+                    <option value="excused">Excused</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                  >
+                    Record
+                  </button>
+                </div>
+              )}
             </form>
           </div>
 
           <div className="border-t border-emerald-100 pt-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-emerald-900">
-                Event Attendees ({filteredAttendees.length})
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-emerald-900 mr-1">
+                  Event Attendees ({filteredAttendees.length})
+                </span>
+                {[
+                  { key: "all", label: "All" },
+                  { key: "member", label: "Members" },
+                  { key: "guest", label: "Guests" },
+                ].map((pill) => {
+                  const active = attendeeTypeFilter === pill.key;
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      onClick={() => setAttendeeTypeFilter(pill.key)}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium border ${
+                        active
+                          ? "bg-emerald-700 border-emerald-700 text-white"
+                          : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="flex flex-wrap gap-2">
                 <input
                   type="text"
@@ -643,7 +829,7 @@ export default function EventsTab({
                 <select
                   value={attendeeStatusFilter}
                   onChange={(e) => onChangeAttendeeStatusFilter(e.target.value)}
-                  className="border border-emerald-200 rounded-lg px-2 py-1 text-xs"
+                  className="border border-emerald-200 rounded-lg px-2 py-1 text-xs bg-white"
                 >
                   <option value="">All Statuses</option>
                   <option value="present">Present</option>
@@ -659,22 +845,36 @@ export default function EventsTab({
                   No attendance records for this event yet.
                 </p>
               ) : (
-                filteredAttendees.map((rec) => (
-                  <div key={rec.id} className="py-2 flex items-center justify-between gap-2">
-                    <div>
-                      <span className="font-medium">{rec.member_name}</span>
-                      {rec.member_phone && (
-                        <span className="text-xs text-emerald-800 ml-2">{rec.member_phone}</span>
-                      )}
-                      <span className="text-xs text-emerald-700 ml-2">
-                        {rec.check_in_method} • {rec.status}
+                filteredAttendees.map((rec) => {
+                  const guest = isGuestRecord(rec);
+                  const nameText = rec.member_name || rec.guest_name || "Attendee";
+                  const phoneText = rec.member_phone || rec.guest_phone || "";
+                  return (
+                    <div key={rec.id} className="py-2 flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium">{nameText}</span>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            guest
+                              ? "bg-sky-100 text-sky-900 border border-sky-200"
+                              : "bg-emerald-100 text-emerald-900 border border-emerald-200"
+                          }`}
+                        >
+                          {guest ? "Guest" : "Member"}
+                        </span>
+                        {phoneText && (
+                          <span className="text-xs text-emerald-800 ml-1">{phoneText}</span>
+                        )}
+                        <span className="text-xs text-emerald-700 ml-1">
+                          {rec.check_in_method} • {rec.status}
+                        </span>
+                      </div>
+                      <span className="text-xs text-emerald-700">
+                        {formatCheckInTime(rec.checked_in_at)}
                       </span>
                     </div>
-                    <span className="text-xs text-emerald-700">
-                      {formatCheckInTime(rec.checked_in_at)}
-                    </span>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

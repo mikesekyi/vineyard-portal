@@ -35,7 +35,10 @@ class AttendanceRecord(Base):
     church_id = Column(UUID(as_uuid=True), ForeignKey("churches.id", ondelete="CASCADE"), nullable=False, index=True)
     branch_id = Column(UUID(as_uuid=True), ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, index=True)
     event_id = Column(UUID(as_uuid=True), ForeignKey("church_events.id", ondelete="CASCADE"), nullable=False, index=True)
-    member_id = Column(UUID(as_uuid=True), ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)
+    member_id = Column(UUID(as_uuid=True), ForeignKey("members.id", ondelete="CASCADE"), nullable=True, index=True)
+    attendee_type = Column(String(20), nullable=False, default="member")  # member | guest
+    guest_name = Column(String(200), nullable=True)
+    guest_phone = Column(String(30), nullable=True)
     check_in_method = Column(String(30), nullable=False, default="manual")  # qr | manual
     status = Column(String(30), nullable=False, default="present")  # present | late | excused
     checked_in_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

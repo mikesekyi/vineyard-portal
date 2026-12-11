@@ -4,7 +4,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -44,8 +44,26 @@ class EventCreate(BaseModel):
 
 
 class ManualAttendanceCreate(BaseModel):
-    member_id: UUID
+    attendee_type: str | None = Field(default=None, pattern="^(member|guest)$")
+    member_id: UUID | None = None
+    guest_name: str | None = Field(default=None, max_length=200)
+    guest_phone: str | None = Field(default=None, max_length=30)
     status: str = Field(default="present", pattern="^(present|late|excused)$")
+
+    @model_validator(mode="after")
+    def validate_attendee(self) -> "ManualAttendanceCreate":
+        cleaned_guest = (self.guest_name or "").strip()
+        resolved_type = self.attendee_type or ("guest" if cleaned_guest and not self.member_id else "member")
+        self.attendee_type = resolved_type
+        if resolved_type == "guest":
+            if not cleaned_guest:
+                raise ValueError("guest_name is required for guest check-in.")
+            self.guest_name = cleaned_guest
+            self.guest_phone = (self.guest_phone or "").strip() or None
+        else:
+            if self.member_id is None:
+                raise ValueError("member_id is required for member check-in.")
+        return self
 
 
 class QrCheckInRequest(BaseModel):
@@ -264,6 +282,39 @@ def _serialize_event(
     }
 
 
+def _serialize_attendance_row(rec: AttendanceRecord, mem: Member | None) -> dict:
+    stored_type = (getattr(rec, "attendee_type", None) or "").strip().lower()
+    is_guest = stored_type == "guest" or (mem is None and rec.member_id is None)
+    resolved_type = "guest" if is_guest else "member"
+
+    guest_name = getattr(rec, "guest_name", None)
+    guest_phone = getattr(rec, "guest_phone", None)
+
+    if is_guest:
+        display_name = (guest_name or "").strip() or "Guest"
+        display_phone = guest_phone
+    else:
+        display_name = (
+            f"{mem.first_name or ''} {mem.last_name or ''}".strip() if mem else "Member"
+        )
+        display_phone = mem.phone if mem else None
+
+    return {
+        "id": str(rec.id),
+        "event_id": str(rec.event_id),
+        "member_id": str(rec.member_id) if rec.member_id else None,
+        "attendee_type": resolved_type,
+        "is_guest": is_guest,
+        "guest_name": guest_name,
+        "guest_phone": guest_phone,
+        "member_name": display_name,
+        "member_phone": display_phone,
+        "check_in_method": rec.check_in_method,
+        "status": rec.status,
+        "checked_in_at": rec.checked_in_at.isoformat(),
+    }
+
+
 def _verify_usher_event(db: Session, event_id: UUID, event_qr_token: str) -> ChurchEvent:
     ev = (
         db.query(ChurchEvent)
@@ -413,6 +464,7 @@ def list_truant_members(
         .filter(
             AttendanceRecord.church_id == current_user.church_id,
             AttendanceRecord.event_id.in_(event_ids),
+            AttendanceRecord.member_id.isnot(None),
         )
         .all()
     )
@@ -912,24 +964,12 @@ def list_event_attendance(
 
     rows = (
         db.query(AttendanceRecord, Member)
-        .join(Member, Member.id == AttendanceRecord.member_id)
+        .outerjoin(Member, Member.id == AttendanceRecord.member_id)
         .filter(AttendanceRecord.event_id == event_id, AttendanceRecord.church_id == current_user.church_id)
         .order_by(AttendanceRecord.checked_in_at.desc())
         .all()
     )
-    return [
-        {
-            "id": str(rec.id),
-            "event_id": str(rec.event_id),
-            "member_id": str(rec.member_id),
-            "member_name": f"{mem.first_name} {mem.last_name}",
-            "member_phone": mem.phone,
-            "check_in_method": rec.check_in_method,
-            "status": rec.status,
-            "checked_in_at": rec.checked_in_at.isoformat(),
-        }
-        for rec, mem in rows
-    ]
+    return [_serialize_attendance_row(rec, mem) for rec, mem in rows]
 
 
 @router.post("/events/{event_id}/attendance", status_code=status.HTTP_201_CREATED)
@@ -947,6 +987,27 @@ def record_manual_attendance(
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found.")
 
+    now = datetime.now(timezone.utc)
+
+    if payload.attendee_type == "guest":
+        rec = AttendanceRecord(
+            church_id=current_user.church_id,
+            branch_id=ev.branch_id,
+            event_id=ev.id,
+            member_id=None,
+            attendee_type="guest",
+            guest_name=payload.guest_name,
+            guest_phone=payload.guest_phone,
+            check_in_method="manual",
+            status=payload.status,
+            checked_in_at=now,
+            recorded_by=current_user.id,
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+        return _serialize_attendance_row(rec, None)
+
     mem = (
         db.query(Member)
         .filter(Member.id == payload.member_id, Member.church_id == current_user.church_id)
@@ -961,8 +1022,9 @@ def record_manual_attendance(
         .first()
     )
     if existing:
+        existing.attendee_type = "member"
         existing.status = payload.status
-        existing.checked_in_at = datetime.now(timezone.utc)
+        existing.checked_in_at = now
         existing.recorded_by = current_user.id
         db.commit()
         db.refresh(existing)
@@ -973,23 +1035,17 @@ def record_manual_attendance(
             branch_id=ev.branch_id,
             event_id=ev.id,
             member_id=mem.id,
+            attendee_type="member",
             check_in_method="manual",
             status=payload.status,
+            checked_in_at=now,
             recorded_by=current_user.id,
         )
         db.add(rec)
         db.commit()
         db.refresh(rec)
 
-    return {
-        "id": str(rec.id),
-        "event_id": str(rec.event_id),
-        "member_id": str(rec.member_id),
-        "member_name": f"{mem.first_name} {mem.last_name}",
-        "check_in_method": rec.check_in_method,
-        "status": rec.status,
-        "checked_in_at": rec.checked_in_at.isoformat(),
-    }
+    return _serialize_attendance_row(rec, mem)
 
 
 @router.post("/attendance/scan-member", status_code=status.HTTP_201_CREATED)

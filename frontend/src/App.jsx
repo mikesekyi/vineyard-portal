@@ -2234,24 +2234,43 @@ export default function App() {
     }
   }
 
-  async function handleRecordManualAttendance(e) {
-    e.preventDefault();
-    if (!selectedEventId || !manualMemberId) return;
-    setAttendanceMsg("");
-    try {
-      await apiFetch(`/api/events/${selectedEventId}/attendance`, {
-        method: "POST",
-        body: JSON.stringify({
-          member_id: manualMemberId,
-          status: manualStatus,
-        }),
-      });
-      setAttendanceMsg("Manual attendance recorded.");
-      await loadEventsAndAttendance(selectedEventId);
-    } catch (err) {
-      setAttendanceMsg(err.message);
-    }
+  async function handleRecordManualAttendance(e, overridePayload = null) {
+  e.preventDefault();
+  if (!selectedEventId) return;
+  const isGuest = overridePayload?.attendee_type === "guest";
+  const targetMemberId = isGuest ? null : overridePayload?.member_id || manualMemberId;
+  if (!isGuest && !targetMemberId) return;
+  if (isGuest && !String(overridePayload?.guest_name || "").trim()) return;
+
+  setAttendanceMsg("");
+  try {
+    const body = isGuest
+      ? {
+          attendee_type: "guest",
+          guest_name: String(overridePayload.guest_name).trim(),
+          guest_phone: overridePayload.guest_phone ? String(overridePayload.guest_phone).trim() : null,
+          status: overridePayload.status || manualStatus,
+        }
+      : {
+          attendee_type: "member",
+          member_id: targetMemberId,
+          status: overridePayload?.status || manualStatus,
+        };
+
+    await apiFetch(`/api/events/${selectedEventId}/attendance`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    setAttendanceMsg(
+      isGuest
+        ? `Guest "${body.guest_name}" attendance recorded.`
+        : "Manual attendance recorded."
+    );
+    await loadEventsAndAttendance(selectedEventId);
+  } catch (err) {
+    setAttendanceMsg(err.message);
   }
+}
 
   async function submitScannedQrPayload(rawPayload) {
     if (!selectedEventId || !rawPayload.trim()) return;
