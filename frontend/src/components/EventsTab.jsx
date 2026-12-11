@@ -71,11 +71,15 @@ export default function EventsTab({
 }) {
   const [elapsedSheetEventId, setElapsedSheetEventId] = useState("");
   const [attendeeTypeFilter, setAttendeeTypeFilter] = useState("all"); // "all" | "member" | "guest"
+  const [scannerInputOpen, setScannerInputOpen] = useState(false);
 
   // Local guest manual check-in state (also passed via submit event/payload if parent supports it)
   const [manualCheckInMode, setManualCheckInMode] = useState("member"); // "member" | "guest"
   const [guestName, setGuestName] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
+
+  const showQrInputBar =
+    qrCameraOpen || scannerInputOpen || Boolean((memberQrPayloadInput || "").trim());
 
   const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
 
@@ -643,17 +647,26 @@ export default function EventsTab({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-emerald-100">
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="block text-xs font-medium text-emerald-900">
                   QR Code Check-In
                 </label>
-                <button
-                  type="button"
-                  onClick={onToggleQrCamera}
-                  className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                >
-                  {qrCameraOpen ? "Close Camera" : "Scan with Camera"}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setScannerInputOpen((v) => !v)}
+                    className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                  >
+                    {scannerInputOpen ? "Hide Scanner Input" : "Scanner / Payload"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleQrCamera}
+                    className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    {qrCameraOpen ? "Close Camera" : "Scan with Camera"}
+                  </button>
+                </div>
               </div>
 
               <CameraQrScanner
@@ -662,30 +675,32 @@ export default function EventsTab({
                 onStop={onToggleQrCamera}
               />
 
-              <form onSubmit={onScanMemberQr} className="flex gap-2">
-                <input
-                  type="text"
-                  value={memberQrPayloadInput}
-                  onChange={(e) => onChangeMemberQrPayloadInput(e.target.value)}
-                  placeholder="Camera auto-fills or use scanner..."
-                  className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
-                />
-                <select
-                  value={scanStatus}
-                  onChange={(e) => onChangeScanStatus(e.target.value)}
-                  className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs"
-                >
-                  <option value="present">Present</option>
-                  <option value="late">Late</option>
-                  <option value="excused">Excused</option>
-                </select>
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-                >
-                  Check In
-                </button>
-              </form>
+              {showQrInputBar && (
+                <form onSubmit={onScanMemberQr} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={memberQrPayloadInput}
+                    onChange={(e) => onChangeMemberQrPayloadInput(e.target.value)}
+                    placeholder="Camera auto-fills or use scanner..."
+                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                  />
+                  <select
+                    value={scanStatus}
+                    onChange={(e) => onChangeScanStatus(e.target.value)}
+                    className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+                  >
+                    <option value="present">Present</option>
+                    <option value="late">Late</option>
+                    <option value="excused">Excused</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                  >
+                    Check In
+                  </button>
+                </form>
+              )}
             </div>
 
             <form onSubmit={handleManualFormSubmit} className="space-y-2">
