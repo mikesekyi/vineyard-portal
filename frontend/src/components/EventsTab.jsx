@@ -2,6 +2,8 @@ import React, { useMemo, useState } from "react";
 import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
 import CameraQrScanner from "./CameraQrScanner";
 
+const RECENT_EVENTS_LIMIT = 8;
+
 function formatCheckInTime(isoStr) {
   if (!isoStr) return "—";
   const parsed = new Date(isoStr);
@@ -73,6 +75,13 @@ export default function EventsTab({
   const [attendeeTypeFilter, setAttendeeTypeFilter] = useState("all"); // "all" | "member" | "guest"
   const [scannerInputOpen, setScannerInputOpen] = useState(false);
 
+  // Events list scaling controls for 100+ events
+  const [eventScopeMode, setEventScopeMode] = useState("recent"); // "recent" | "all"
+  const [eventTimingFilter, setEventTimingFilter] = useState("all"); // "all" | "active" | "elapsed"
+  const [eventSearchQuery, setEventSearchQuery] = useState("");
+  const [eventPage, setEventPage] = useState(1);
+  const [showAllEventsInSelect, setShowAllEventsInSelect] = useState(false);
+
   // Local guest manual check-in state (also passed via submit event/payload if parent supports it)
   const [manualCheckInMode, setManualCheckInMode] = useState("member"); // "member" | "guest"
   const [guestName, setGuestName] = useState("");
@@ -83,12 +92,74 @@ export default function EventsTab({
 
   const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
 
+  const filteredEventsList = useMemo(() => {
+    const q = eventSearchQuery.trim().toLowerCase();
+    return sortedEvents.filter((ev) => {
+      const elapsed = hasEventElapsed(ev);
+      if (eventTimingFilter === "active" && elapsed) return false;
+      if (eventTimingFilter === "elapsed" && !elapsed) return false;
+      if (q) {
+        const titleMatch = (ev.title || "").toLowerCase().includes(q);
+        const typeMatch = (ev.event_type || "").toLowerCase().includes(q);
+        const dateMatch = (ev.event_date || "").toLowerCase().includes(q);
+        const branchMatch = (branchNameById?.[String(ev.branch_id)] || "")
+          .toLowerCase()
+          .includes(q);
+        if (!titleMatch && !typeMatch && !dateMatch && !branchMatch) return false;
+      }
+      return true;
+    });
+  }, [sortedEvents, eventTimingFilter, eventSearchQuery, branchNameById]);
+
+  const hasActiveListFilter =
+    eventTimingFilter !== "all" || Boolean(eventSearchQuery.trim());
+
+  const scopedEvents = useMemo(() => {
+    if (eventScopeMode === "all" || hasActiveListFilter) {
+      return filteredEventsList;
+    }
+    return filteredEventsList.slice(0, RECENT_EVENTS_LIMIT);
+  }, [filteredEventsList, eventScopeMode, hasActiveListFilter]);
+
+  const totalEventPages = Math.max(
+    1,
+    Math.ceil(scopedEvents.length / RECENT_EVENTS_LIMIT)
+  );
+  const safeEventPage = Math.min(eventPage, totalEventPages);
+
+  const visibleTableEvents = useMemo(() => {
+    const startIdx = (safeEventPage - 1) * RECENT_EVENTS_LIMIT;
+    return scopedEvents.slice(startIdx, startIdx + RECENT_EVENTS_LIMIT);
+  }, [scopedEvents, safeEventPage]);
+
+  const checkInSelectEvents = useMemo(() => {
+    const base = showAllEventsInSelect
+      ? sortedEvents
+      : sortedEvents.slice(0, RECENT_EVENTS_LIMIT);
+    if (
+      selectedEventId &&
+      !base.some((ev) => String(ev.id) === String(selectedEventId))
+    ) {
+      const selected = sortedEvents.find(
+        (ev) => String(ev.id) === String(selectedEventId)
+      );
+      if (selected) return [selected, ...base];
+    }
+    return base;
+  }, [sortedEvents, showAllEventsInSelect, selectedEventId]);
+
   const activeSheetEvent = useMemo(() => {
     if (!elapsedSheetEventId) return null;
-    if (selectedEventObj && String(selectedEventObj.id) === String(elapsedSheetEventId)) {
+    if (
+      selectedEventObj &&
+      String(selectedEventObj.id) === String(elapsedSheetEventId)
+    ) {
       return selectedEventObj;
     }
-    return sortedEvents.find((ev) => String(ev.id) === String(elapsedSheetEventId)) || null;
+    return (
+      sortedEvents.find((ev) => String(ev.id) === String(elapsedSheetEventId)) ||
+      null
+    );
   }, [elapsedSheetEventId, selectedEventObj, sortedEvents]);
 
   const filteredAttendees = useMemo(() => {
@@ -99,8 +170,16 @@ export default function EventsTab({
       if (attendeeStatusFilter && rec.status !== attendeeStatusFilter) return false;
       if (attendeeSearch.trim()) {
         const q = attendeeSearch.trim().toLowerCase();
-        const displayName = (rec.member_name || rec.guest_name || "").toLowerCase();
-        const displayPhone = (rec.member_phone || rec.guest_phone || "").toLowerCase();
+        const displayName = (
+          rec.member_name ||
+          rec.guest_name ||
+          ""
+        ).toLowerCase();
+        const displayPhone = (
+          rec.member_phone ||
+          rec.guest_phone ||
+          ""
+        ).toLowerCase();
         const badgeText = guest ? "guest" : "member";
         if (
           !displayName.includes(q) &&
@@ -131,7 +210,14 @@ export default function EventsTab({
       if (isGuestRecord(r)) guestsCount += 1;
       else membersCount += 1;
     }
-    return { total: list.length, present, late, excused, membersCount, guestsCount };
+    return {
+      total: list.length,
+      present,
+      late,
+      excused,
+      membersCount,
+      guestsCount,
+    };
   }, [eventAttendance]);
 
   function handleRowClick(ev) {
@@ -168,7 +254,8 @@ export default function EventsTab({
 
   function handleExportCsv() {
     const ev = activeSheetEvent || selectedEventObj;
-    const rowsToExport = filteredAttendees.length > 0 ? filteredAttendees : eventAttendance || [];
+    const rowsToExport =
+      filteredAttendees.length > 0 ? filteredAttendees : eventAttendance || [];
     const headers = [
       "Event Title",
       "Event Date",
@@ -182,7 +269,9 @@ export default function EventsTab({
       "Check-In Time",
     ];
 
-    const branchLabel = ev?.branch_id ? branchNameById?.[String(ev.branch_id)] || "" : "";
+    const branchLabel = ev?.branch_id
+      ? branchNameById?.[String(ev.branch_id)] || ""
+      : "";
     const csvLines = [
       headers.map(escapeCsvCell).join(","),
       ...rowsToExport.map((rec) => {
@@ -204,7 +293,9 @@ export default function EventsTab({
       }),
     ];
 
-    const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([csvLines.join("\r\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     const safeTitle = (ev?.title || "event-attendance")
@@ -212,7 +303,9 @@ export default function EventsTab({
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
     link.href = url;
-    link.download = `${safeTitle || "event-attendance"}-${ev?.event_date || "sheet"}.csv`;
+    link.download = `${safeTitle || "event-attendance"}-${
+      ev?.event_date || "sheet"
+    }.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -229,8 +322,8 @@ export default function EventsTab({
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Events</h2>
           <p className="text-sm text-emerald-800/80">
-            Upcoming and past church events. Your attendance updates automatically to Attended or
-            Missed once an event&apos;s date and time pass.
+            Upcoming and past church events. Your attendance updates automatically
+            to Attended or Missed once an event&apos;s date and time pass.
           </p>
         </div>
 
@@ -242,13 +335,18 @@ export default function EventsTab({
                 <th className="py-3 px-4 whitespace-nowrap">Date & Time</th>
                 <th className="py-3 px-4 whitespace-nowrap">Type</th>
                 <th className="py-3 px-4 whitespace-nowrap">Branch</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">My Attendance</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">
+                  My Attendance
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-emerald-50">
               {sortedEvents.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-6 px-4 text-center text-emerald-800/70">
+                  <td
+                    colSpan={5}
+                    className="py-6 px-4 text-center text-emerald-800/70"
+                  >
                     No events scheduled yet.
                   </td>
                 </tr>
@@ -266,7 +364,10 @@ export default function EventsTab({
                   let badgeLabel = "Upcoming";
                   let badgeClass = "bg-emerald-50 text-emerald-800";
                   if (isAttended) {
-                    badgeLabel = recordedStatus === "late" ? "Attended (Late)" : "Attended";
+                    badgeLabel =
+                      recordedStatus === "late"
+                        ? "Attended (Late)"
+                        : "Attended";
                     badgeClass = "bg-emerald-100 text-emerald-900";
                   } else if (recordedStatus === "excused") {
                     badgeLabel = "Excused";
@@ -278,12 +379,16 @@ export default function EventsTab({
 
                   return (
                     <tr key={ev.id} className="hover:bg-emerald-50/40">
-                      <td className="py-3 px-4 font-medium whitespace-nowrap">{ev.title}</td>
+                      <td className="py-3 px-4 font-medium whitespace-nowrap">
+                        {ev.title}
+                      </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         {ev.event_date}
                         {ev.start_time ? ` • ${ev.start_time}` : ""}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">{ev.event_type}</td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {ev.event_type}
+                      </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         {branchNameById[String(ev.branch_id)] || "—"}
                       </td>
@@ -374,7 +479,9 @@ export default function EventsTab({
               <span className="inline-block text-[11px] font-semibold uppercase px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
                 Elapsed Event Attendance Sheet
               </span>
-              <h2 className="text-xl font-bold text-emerald-950">{sheetTitle}</h2>
+              <h2 className="text-xl font-bold text-emerald-950">
+                {sheetTitle}
+              </h2>
               <p className="text-xs text-emerald-800/80">
                 {sheetDate}
                 {sheetTime ? ` • ${sheetTime}` : ""} • Branch: {sheetBranch}
@@ -456,20 +563,26 @@ export default function EventsTab({
                   <th className="py-3 px-4 whitespace-nowrap">Phone</th>
                   <th className="py-3 px-4 whitespace-nowrap">Status</th>
                   <th className="py-3 px-4 whitespace-nowrap">Method</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Check-In Time</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">
+                    Check-In Time
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-emerald-50">
                 {filteredAttendees.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-6 px-4 text-center text-emerald-800/70">
+                    <td
+                      colSpan={7}
+                      className="py-6 px-4 text-center text-emerald-800/70"
+                    >
                       No attendance records match the current filter.
                     </td>
                   </tr>
                 ) : (
                   filteredAttendees.map((rec, idx) => {
                     const guest = isGuestRecord(rec);
-                    const nameText = rec.member_name || rec.guest_name || "Attendee";
+                    const nameText =
+                      rec.member_name || rec.guest_name || "Attendee";
                     const phoneText = rec.member_phone || rec.guest_phone || "—";
                     return (
                       <tr key={rec.id} className="hover:bg-emerald-50/40">
@@ -518,10 +631,13 @@ export default function EventsTab({
     <section className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">Events & Attendance</h2>
+          <h2 className="text-xl font-bold text-emerald-950">
+            Events & Attendance
+          </h2>
           <p className="text-sm text-emerald-800/80">
-            View scheduled events (newest first), scan member QR codes with front/back camera, share
-            usher check-in links, and follow up on truant members.
+            View scheduled events (newest first), scan member QR codes with
+            front/back camera, share usher check-in links, and follow up on
+            truant members.
           </p>
         </div>
         {canWriteEvents && (
@@ -541,6 +657,81 @@ export default function EventsTab({
         </div>
       )}
 
+      <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            {
+              key: "recent",
+              label: `Recent (${Math.min(
+                RECENT_EVENTS_LIMIT,
+                filteredEventsList.length
+              )})`,
+            },
+            {
+              key: "all",
+              label: `All Events (${filteredEventsList.length})`,
+            },
+          ].map((scope) => {
+            const active = eventScopeMode === scope.key && !hasActiveListFilter;
+            return (
+              <button
+                key={scope.key}
+                type="button"
+                onClick={() => {
+                  setEventScopeMode(scope.key);
+                  setEventPage(1);
+                }}
+                className={`px-3 py-1 rounded-lg text-xs font-medium border ${
+                  active
+                    ? "bg-emerald-700 border-emerald-700 text-white"
+                    : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
+                }`}
+              >
+                {scope.label}
+              </button>
+            );
+          })}
+
+          <span className="h-4 w-px bg-emerald-100 mx-0.5" />
+
+          {[
+            { key: "all", label: "All Timing" },
+            { key: "active", label: "Active / Upcoming" },
+            { key: "elapsed", label: "Elapsed" },
+          ].map((t) => {
+            const active = eventTimingFilter === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => {
+                  setEventTimingFilter(t.key);
+                  setEventPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                  active
+                    ? "bg-emerald-100 border-emerald-300 text-emerald-950 font-semibold"
+                    : "bg-white border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <input
+          type="text"
+          value={eventSearchQuery}
+          onChange={(e) => {
+            setEventSearchQuery(e.target.value);
+            setEventPage(1);
+          }}
+          placeholder="Filter events by title, date, or branch..."
+          className="w-full sm:w-64 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+        />
+      </div>
+
       <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
@@ -549,25 +740,34 @@ export default function EventsTab({
               <th className="py-3 px-4 whitespace-nowrap">Date</th>
               <th className="py-3 px-4 whitespace-nowrap">Type</th>
               <th className="py-3 px-4 whitespace-nowrap">Branch</th>
-              <th className="py-3 px-4 text-right whitespace-nowrap">Attendance</th>
+              <th className="py-3 px-4 text-right whitespace-nowrap">
+                Attendance
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-emerald-50">
-            {sortedEvents.length === 0 ? (
+            {visibleTableEvents.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-6 px-4 text-center text-emerald-800/70">
-                  No events scheduled yet.
+                <td
+                  colSpan={5}
+                  className="py-6 px-4 text-center text-emerald-800/70"
+                >
+                  {sortedEvents.length === 0
+                    ? "No events scheduled yet."
+                    : "No events match your current filter."}
                 </td>
               </tr>
             ) : (
-              sortedEvents.map((ev) => {
+              visibleTableEvents.map((ev) => {
                 const elapsed = hasEventElapsed(ev);
                 return (
                   <tr
                     key={ev.id}
                     onClick={() => handleRowClick(ev)}
                     className={`cursor-pointer hover:bg-emerald-50/40 ${
-                      String(selectedEventId) === String(ev.id) ? "bg-emerald-50/60" : ""
+                      String(selectedEventId) === String(ev.id)
+                        ? "bg-emerald-50/60"
+                        : ""
                     }`}
                   >
                     <td className="py-3 px-4 font-medium whitespace-nowrap">
@@ -582,7 +782,9 @@ export default function EventsTab({
                       {ev.event_date}
                       {ev.start_time ? ` • ${ev.start_time}` : ""}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap">{ev.event_type}</td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {ev.event_type}
+                    </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       {branchNameById[String(ev.branch_id)] || "—"}
                     </td>
@@ -595,6 +797,42 @@ export default function EventsTab({
             )}
           </tbody>
         </table>
+
+        {scopedEvents.length > RECENT_EVENTS_LIMIT && (
+          <div className="px-4 py-2.5 border-t border-emerald-100 bg-emerald-50/30 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-800">
+            <span>
+              Showing {(safeEventPage - 1) * RECENT_EVENTS_LIMIT + 1}–
+              {Math.min(
+                safeEventPage * RECENT_EVENTS_LIMIT,
+                scopedEvents.length
+              )}{" "}
+              of {scopedEvents.length} events
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safeEventPage <= 1}
+                onClick={() => setEventPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded border border-emerald-200 bg-white font-medium disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <span>
+                Page {safeEventPage} of {totalEventPages}
+              </span>
+              <button
+                type="button"
+                disabled={safeEventPage >= totalEventPages}
+                onClick={() =>
+                  setEventPage((p) => Math.min(totalEventPages, p + 1))
+                }
+                className="px-2.5 py-1 rounded border border-emerald-200 bg-white font-medium disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {selectedEventId && (
@@ -607,7 +845,9 @@ export default function EventsTab({
               {selectedEventObj && hasEventElapsed(selectedEventObj) && (
                 <button
                   type="button"
-                  onClick={() => setElapsedSheetEventId(String(selectedEventObj.id))}
+                  onClick={() =>
+                    setElapsedSheetEventId(String(selectedEventObj.id))
+                  }
                   className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
                 >
                   Open Attendance Sheet
@@ -627,21 +867,34 @@ export default function EventsTab({
                 onChange={(e) => {
                   const nextId = e.target.value;
                   onSelectEvent(nextId);
-                  const found = sortedEvents.find((item) => String(item.id) === String(nextId));
+                  const found = sortedEvents.find(
+                    (item) => String(item.id) === String(nextId)
+                  );
                   if (found && hasEventElapsed(found)) {
                     setElapsedSheetEventId(String(found.id));
                   } else {
                     setElapsedSheetEventId("");
                   }
                 }}
-                className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
+                className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
               >
-                {sortedEvents.map((ev) => (
+                {checkInSelectEvents.map((ev) => (
                   <option key={ev.id} value={ev.id}>
                     {ev.title} ({ev.event_date})
                   </option>
                 ))}
               </select>
+              {sortedEvents.length > RECENT_EVENTS_LIMIT && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllEventsInSelect((v) => !v)}
+                  className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-800 text-xs hover:bg-emerald-50"
+                >
+                  {showAllEventsInSelect
+                    ? "Recent Only"
+                    : `All (${sortedEvents.length})`}
+                </button>
+              )}
             </div>
           </div>
 
@@ -658,7 +911,9 @@ export default function EventsTab({
                     onClick={() => setScannerInputOpen((v) => !v)}
                     className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
                   >
-                    {scannerInputOpen ? "Hide Scanner Input" : "Scanner / Payload"}
+                    {scannerInputOpen
+                      ? "Hide Scanner Input"
+                      : "Scanner / Payload"}
                   </button>
                   <button
                     type="button"
@@ -677,7 +932,10 @@ export default function EventsTab({
               />
 
               {showQrInputBar && (
-                <form onSubmit={onScanMemberQr} className="flex flex-wrap sm:flex-nowrap gap-2">
+                <form
+                  onSubmit={onScanMemberQr}
+                  className="flex flex-wrap sm:flex-nowrap gap-2"
+                >
                   <input
                     type="text"
                     value={memberQrPayloadInput}
@@ -822,7 +1080,9 @@ export default function EventsTab({
               <label className="text-xs text-emerald-800">Missed streak ≥</label>
               <select
                 value={truancyStreakFilter}
-                onChange={(e) => onChangeTruancyStreakFilter(Number(e.target.value))}
+                onChange={(e) =>
+                  onChangeTruancyStreakFilter(Number(e.target.value))
+                }
                 className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs bg-white"
               >
                 <option value={1}>1 event</option>
@@ -835,7 +1095,8 @@ export default function EventsTab({
 
           {(truantMembers || []).length === 0 ? (
             <p className="text-sm text-emerald-800/70 py-2">
-              No truant members match a streak of {truancyStreakFilter} or more missed events.
+              No truant members match a streak of {truancyStreakFilter} or more
+              missed events.
             </p>
           ) : (
             <div className="divide-y divide-emerald-50 text-sm">
@@ -845,13 +1106,18 @@ export default function EventsTab({
                   className="py-2.5 flex flex-wrap items-center justify-between gap-2"
                 >
                   <div>
-                    <span className="font-medium text-emerald-950">{tm.full_name}</span>
-                    <span className="text-xs text-emerald-800 ml-2">{tm.phone}</span>
+                    <span className="font-medium text-emerald-950">
+                      {tm.full_name}
+                    </span>
+                    <span className="text-xs text-emerald-800 ml-2">
+                      {tm.phone}
+                    </span>
                     <span className="ml-2 text-xs font-medium px-2 py-0.5 rounded bg-amber-100 text-amber-800">
                       Missed {tm.missed_streak} in a row
                     </span>
                     <span className="block text-xs text-emerald-700 mt-0.5">
-                      Last attended: {tm.last_attended_date || "No prior check-in"}
+                      Last attended:{" "}
+                      {tm.last_attended_date || "No prior check-in"}
                     </span>
                   </div>
                   <button
