@@ -601,7 +601,7 @@ export default function EventsTab({
         <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold text-base text-emerald-950">
-              Event Check-In & Attendees ({(eventAttendance || []).length})
+              Event Check-In ({(eventAttendance || []).length} checked in)
             </h3>
             <div className="flex flex-wrap items-center gap-2">
               {selectedEventObj && hasEventElapsed(selectedEventObj) && (
@@ -645,10 +645,11 @@ export default function EventsTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-emerald-100">
-            <div className="space-y-2.5">
+          <div className="space-y-4 pt-3 border-t border-emerald-100">
+            {/* Row 1: QR Code Check-In */}
+            <div className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-xs font-medium text-emerald-900">
+                <label className="block text-xs font-semibold text-emerald-950">
                   QR Code Check-In
                 </label>
                 <div className="flex items-center gap-2">
@@ -676,18 +677,18 @@ export default function EventsTab({
               />
 
               {showQrInputBar && (
-                <form onSubmit={onScanMemberQr} className="flex gap-2">
+                <form onSubmit={onScanMemberQr} className="flex flex-wrap sm:flex-nowrap gap-2">
                   <input
                     type="text"
                     value={memberQrPayloadInput}
                     onChange={(e) => onChangeMemberQrPayloadInput(e.target.value)}
                     placeholder="Camera auto-fills or use scanner..."
-                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                    className="flex-1 min-w-[180px] border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
                   />
                   <select
                     value={scanStatus}
                     onChange={(e) => onChangeScanStatus(e.target.value)}
-                    className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                   >
                     <option value="present">Present</option>
                     <option value="late">Late</option>
@@ -695,7 +696,7 @@ export default function EventsTab({
                   </select>
                   <button
                     type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
                   >
                     Check In
                   </button>
@@ -703,19 +704,23 @@ export default function EventsTab({
               )}
             </div>
 
-            <form onSubmit={handleManualFormSubmit} className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <label className="block text-xs font-medium text-emerald-900">
+            {/* Row 2: Manual Attendance Check-In */}
+            <form
+              onSubmit={handleManualFormSubmit}
+              className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-emerald-950">
                   Manual Attendance Check-In
                 </label>
-                <div className="inline-flex rounded-lg border border-emerald-200 bg-emerald-50/50 p-0.5 text-[11px]">
+                <div className="inline-flex rounded-lg border border-emerald-200 bg-white p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setManualCheckInMode("member")}
                     className={`px-2.5 py-0.5 rounded-md font-medium ${
                       manualCheckInMode === "member"
                         ? "bg-emerald-700 text-white"
-                        : "text-emerald-900 hover:bg-emerald-100/70"
+                        : "text-emerald-900 hover:bg-emerald-50"
                     }`}
                   >
                     Member
@@ -726,7 +731,7 @@ export default function EventsTab({
                     className={`px-2.5 py-0.5 rounded-md font-medium ${
                       manualCheckInMode === "guest"
                         ? "bg-sky-700 text-white"
-                        : "text-emerald-900 hover:bg-emerald-100/70"
+                        : "text-emerald-900 hover:bg-emerald-50"
                     }`}
                   >
                     Guest
@@ -735,48 +740,44 @@ export default function EventsTab({
               </div>
 
               {manualCheckInMode === "guest" ? (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      type="text"
-                      required
-                      value={guestName}
-                      onChange={(e) => setGuestName(e.target.value)}
-                      placeholder="Guest full name *"
-                      className="flex-1 min-w-[140px] border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={guestPhone}
-                      onChange={(e) => setGuestPhone(e.target.value)}
-                      placeholder="Phone (optional)"
-                      className="w-36 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div className="flex gap-2">
-                    <select
-                      value={manualStatus}
-                      onChange={(e) => onChangeManualStatus(e.target.value)}
-                      className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
-                    >
-                      <option value="present">Present</option>
-                      <option value="late">Late</option>
-                      <option value="excused">Excused</option>
-                    </select>
-                    <button
-                      type="submit"
-                      className="px-3 py-1.5 rounded-lg bg-sky-700 text-white text-xs font-medium hover:bg-sky-800 shrink-0"
-                    >
-                      Check In Guest
-                    </button>
-                  </div>
+                <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    placeholder="Guest full name *"
+                    className="flex-1 min-w-[160px] border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    value={guestPhone}
+                    onChange={(e) => setGuestPhone(e.target.value)}
+                    placeholder="Phone (optional)"
+                    className="w-full sm:w-44 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                  />
+                  <select
+                    value={manualStatus}
+                    onChange={(e) => onChangeManualStatus(e.target.value)}
+                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  >
+                    <option value="present">Present</option>
+                    <option value="late">Late</option>
+                    <option value="excused">Excused</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 rounded-lg bg-sky-700 text-white text-xs font-medium hover:bg-sky-800 shrink-0"
+                  >
+                    Check In Guest
+                  </button>
                 </div>
               ) : (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap sm:flex-nowrap gap-2">
                   <select
                     value={manualMemberId}
                     onChange={(e) => onChangeManualMemberId(e.target.value)}
-                    className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+                    className="flex-1 min-w-[180px] border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
                   >
                     {(members || []).map((m) => (
                       <option key={m.id} value={m.id}>
@@ -787,7 +788,7 @@ export default function EventsTab({
                   <select
                     value={manualStatus}
                     onChange={(e) => onChangeManualStatus(e.target.value)}
-                    className="border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                   >
                     <option value="present">Present</option>
                     <option value="late">Late</option>
@@ -795,103 +796,13 @@ export default function EventsTab({
                   </select>
                   <button
                     type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
                   >
                     Record
                   </button>
                 </div>
               )}
             </form>
-          </div>
-
-          <div className="border-t border-emerald-100 pt-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs font-semibold text-emerald-900 mr-1">
-                  Event Attendees ({filteredAttendees.length})
-                </span>
-                {[
-                  { key: "all", label: "All" },
-                  { key: "member", label: "Members" },
-                  { key: "guest", label: "Guests" },
-                ].map((pill) => {
-                  const active = attendeeTypeFilter === pill.key;
-                  return (
-                    <button
-                      key={pill.key}
-                      type="button"
-                      onClick={() => setAttendeeTypeFilter(pill.key)}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium border ${
-                        active
-                          ? "bg-emerald-700 border-emerald-700 text-white"
-                          : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
-                      }`}
-                    >
-                      {pill.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={attendeeSearch}
-                  onChange={(e) => onChangeAttendeeSearch(e.target.value)}
-                  placeholder="Search attendee name or phone..."
-                  className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs"
-                />
-                <select
-                  value={attendeeStatusFilter}
-                  onChange={(e) => onChangeAttendeeStatusFilter(e.target.value)}
-                  className="border border-emerald-200 rounded-lg px-2 py-1 text-xs bg-white"
-                >
-                  <option value="">All Statuses</option>
-                  <option value="present">Present</option>
-                  <option value="late">Late</option>
-                  <option value="excused">Excused</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="divide-y divide-emerald-50 text-sm">
-              {filteredAttendees.length === 0 ? (
-                <p className="py-3 text-emerald-800/70">
-                  No attendance records for this event yet.
-                </p>
-              ) : (
-                filteredAttendees.map((rec) => {
-                  const guest = isGuestRecord(rec);
-                  const nameText = rec.member_name || rec.guest_name || "Attendee";
-                  const phoneText = rec.member_phone || rec.guest_phone || "";
-                  return (
-                    <div key={rec.id} className="py-2 flex items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium">{nameText}</span>
-                        <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                            guest
-                              ? "bg-sky-100 text-sky-900 border border-sky-200"
-                              : "bg-emerald-100 text-emerald-900 border border-emerald-200"
-                          }`}
-                        >
-                          {guest ? "Guest" : "Member"}
-                        </span>
-                        {phoneText && (
-                          <span className="text-xs text-emerald-800 ml-1">{phoneText}</span>
-                        )}
-                        <span className="text-xs text-emerald-700 ml-1">
-                          {rec.check_in_method} • {rec.status}
-                        </span>
-                      </div>
-                      <span className="text-xs text-emerald-700">
-                        {formatCheckInTime(rec.checked_in_at)}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
           </div>
         </div>
       )}
