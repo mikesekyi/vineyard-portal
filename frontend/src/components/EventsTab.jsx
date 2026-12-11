@@ -1,6 +1,28 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
 import CameraQrScanner from "./CameraQrScanner";
+
+function formatCheckInTime(isoStr) {
+  if (!isoStr) return "—";
+  const parsed = new Date(isoStr);
+  if (Number.isNaN(parsed.getTime())) return String(isoStr);
+  return parsed.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function escapeCsvCell(value) {
+  const str = value === null || value === undefined ? "" : String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
 export default function EventsTab({
   events,
@@ -39,7 +61,17 @@ export default function EventsTab({
   truantMembers,
   onFollowUpTruantMember,
 }) {
+  const [elapsedSheetEventId, setElapsedSheetEventId] = useState("");
+
   const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
+
+  const activeSheetEvent = useMemo(() => {
+    if (!elapsedSheetEventId) return null;
+    if (selectedEventObj && String(selectedEventObj.id) === String(elapsedSheetEventId)) {
+      return selectedEventObj;
+    }
+    return sortedEvents.find((ev) => String(ev.id) === String(elapsedSheetEventId)) || null;
+  }, [elapsedSheetEventId, selectedEventObj, sortedEvents]);
 
   const filteredAttendees = useMemo(() => {
     return (eventAttendance || []).filter((rec) => {
@@ -53,6 +85,84 @@ export default function EventsTab({
       return true;
     });
   }, [eventAttendance, attendeeSearch, attendeeStatusFilter]);
+
+  const sheetStats = useMemo(() => {
+    const list = eventAttendance || [];
+    let present = 0;
+    let late = 0;
+    let excused = 0;
+    for (const r of list) {
+      const st = String(r.status || "").toLowerCase();
+      if (st === "late") late += 1;
+      else if (st === "excused") excused += 1;
+      else present += 1;
+    }
+    return { total: list.length, present, late, excused };
+  }, [eventAttendance]);
+
+  function handleRowClick(ev) {
+    const idStr = String(ev.id);
+    onSelectEvent(idStr);
+    if (hasEventElapsed(ev)) {
+      setElapsedSheetEventId(idStr);
+    } else {
+      setElapsedSheetEventId("");
+    }
+  }
+
+  function handleExportCsv() {
+    const ev = activeSheetEvent || selectedEventObj;
+    const rowsToExport = filteredAttendees.length > 0 ? filteredAttendees : eventAttendance || [];
+    const headers = [
+      "Event Title",
+      "Event Date",
+      "Start Time",
+      "Branch",
+      "Attendee Name",
+      "Phone",
+      "Status",
+      "Check-In Method",
+      "Check-In Time",
+    ];
+
+    const branchLabel = ev?.branch_id ? branchNameById?.[String(ev.branch_id)] || "" : "";
+    const csvLines = [
+      headers.map(escapeCsvCell).join(","),
+      ...rowsToExport.map((rec) =>
+        [
+          ev?.title || "",
+          ev?.event_date || "",
+          ev?.start_time || "",
+          branchLabel,
+          rec.member_name || "",
+          rec.member_phone || "",
+          rec.status || "",
+          rec.check_in_method || "",
+          formatCheckInTime(rec.checked_in_at),
+        ]
+          .map(escapeCsvCell)
+          .join(",")
+      ),
+    ];
+
+    const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const safeTitle = (ev?.title || "event-attendance")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    link.href = url;
+    link.download = `${safeTitle || "event-attendance"}-${ev?.event_date || "sheet"}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  function handlePrintPdf() {
+    window.print();
+  }
 
   if (!isStaffCheckInOperator) {
     return (
@@ -136,6 +246,174 @@ export default function EventsTab({
     );
   }
 
+  // Dedicated Attendance Sheet Page for an Elapsed Event
+  if (elapsedSheetEventId) {
+    const sheetTitle = activeSheetEvent?.title || "Elapsed Event";
+    const sheetDate = activeSheetEvent?.event_date || "";
+    const sheetTime = activeSheetEvent?.start_time || "";
+    const sheetBranch = activeSheetEvent?.branch_id
+      ? branchNameById?.[String(activeSheetEvent.branch_id)] || "—"
+      : "—";
+
+    return (
+      <section className="space-y-5">
+        <style>{`
+          @media print {
+            body * {
+              visibility: hidden;
+            }
+            #elapsed-attendance-sheet,
+            #elapsed-attendance-sheet * {
+              visibility: visible;
+            }
+            #elapsed-attendance-sheet {
+              position: static !important;
+              width: 100% !important;
+              box-shadow: none !important;
+              border: none !important;
+              padding: 0 !important;
+            }
+            .no-print {
+              display: none !important;
+            }
+          }
+        `}</style>
+
+        <div className="no-print flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setElapsedSheetEventId("")}
+            className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+          >
+            ← Back to Events & Attendance
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+            >
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+            >
+              Print / Save PDF
+            </button>
+          </div>
+        </div>
+
+        <div
+          id="elapsed-attendance-sheet"
+          className="bg-white rounded-xl border border-emerald-100 p-5 sm:p-6 space-y-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-emerald-100 pb-4">
+            <div className="space-y-1">
+              <span className="inline-block text-[11px] font-semibold uppercase px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                Elapsed Event Attendance Sheet
+              </span>
+              <h2 className="text-xl font-bold text-emerald-950">{sheetTitle}</h2>
+              <p className="text-xs text-emerald-800/80">
+                {sheetDate}
+                {sheetTime ? ` • ${sheetTime}` : ""} • Branch: {sheetBranch}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold">
+                Total: {sheetStats.total}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-50/70 border border-emerald-100 text-emerald-800">
+                Present: {sheetStats.present}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+                Late: {sheetStats.late}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">
+                Excused: {sheetStats.excused}
+              </span>
+            </div>
+          </div>
+
+          <div className="no-print flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-emerald-900">
+              Attendees ({filteredAttendees.length})
+            </span>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={attendeeSearch}
+                onChange={(e) => onChangeAttendeeSearch(e.target.value)}
+                placeholder="Search attendee name or phone..."
+                className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs"
+              />
+              <select
+                value={attendeeStatusFilter}
+                onChange={(e) => onChangeAttendeeStatusFilter(e.target.value)}
+                className="border border-emerald-200 rounded-lg px-2 py-1 text-xs bg-white"
+              >
+                <option value="">All Statuses</option>
+                <option value="present">Present</option>
+                <option value="late">Late</option>
+                <option value="excused">Excused</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+                <tr>
+                  <th className="py-3 px-4 whitespace-nowrap">#</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Attendee</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Phone</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Method</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Check-In Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-emerald-50">
+                {filteredAttendees.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 px-4 text-center text-emerald-800/70">
+                      No attendance records found for this elapsed event.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAttendees.map((rec, idx) => (
+                    <tr key={rec.id} className="hover:bg-emerald-50/40">
+                      <td className="py-3 px-4 text-xs text-emerald-700 whitespace-nowrap">
+                        {idx + 1}
+                      </td>
+                      <td className="py-3 px-4 font-medium text-emerald-950 whitespace-nowrap">
+                        {rec.member_name}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-emerald-800 whitespace-nowrap">
+                        {rec.member_phone || "—"}
+                      </td>
+                      <td className="py-3 px-4 text-xs font-medium capitalize whitespace-nowrap">
+                        {rec.status}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-emerald-700 whitespace-nowrap">
+                        {rec.check_in_method || "—"}
+                      </td>
+                      <td className="py-3 px-4 text-right text-xs text-emerald-800 whitespace-nowrap">
+                        {formatCheckInTime(rec.checked_in_at)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -182,28 +460,38 @@ export default function EventsTab({
                 </td>
               </tr>
             ) : (
-              sortedEvents.map((ev) => (
-                <tr
-                  key={ev.id}
-                  onClick={() => onSelectEvent(String(ev.id))}
-                  className={`cursor-pointer hover:bg-emerald-50/40 ${
-                    String(selectedEventId) === String(ev.id) ? "bg-emerald-50/60" : ""
-                  }`}
-                >
-                  <td className="py-3 px-4 font-medium whitespace-nowrap">{ev.title}</td>
-                  <td className="py-3 px-4 whitespace-nowrap">
-                    {ev.event_date}
-                    {ev.start_time ? ` • ${ev.start_time}` : ""}
-                  </td>
-                  <td className="py-3 px-4 whitespace-nowrap">{ev.event_type}</td>
-                  <td className="py-3 px-4 whitespace-nowrap">
-                    {branchNameById[String(ev.branch_id)] || "—"}
-                  </td>
-                  <td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
-                    {ev.attendance_count ?? 0}
-                  </td>
-                </tr>
-              ))
+              sortedEvents.map((ev) => {
+                const elapsed = hasEventElapsed(ev);
+                return (
+                  <tr
+                    key={ev.id}
+                    onClick={() => handleRowClick(ev)}
+                    className={`cursor-pointer hover:bg-emerald-50/40 ${
+                      String(selectedEventId) === String(ev.id) ? "bg-emerald-50/60" : ""
+                    }`}
+                  >
+                    <td className="py-3 px-4 font-medium whitespace-nowrap">
+                      <span>{ev.title}</span>
+                      {elapsed && (
+                        <span className="ml-2 text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                          Elapsed • View Sheet
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {ev.event_date}
+                      {ev.start_time ? ` • ${ev.start_time}` : ""}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">{ev.event_type}</td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {branchNameById[String(ev.branch_id)] || "—"}
+                    </td>
+                    <td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
+                      {ev.attendance_count ?? 0}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -216,6 +504,15 @@ export default function EventsTab({
               Event Check-In & Attendees ({(eventAttendance || []).length})
             </h3>
             <div className="flex flex-wrap items-center gap-2">
+              {selectedEventObj && hasEventElapsed(selectedEventObj) && (
+                <button
+                  type="button"
+                  onClick={() => setElapsedSheetEventId(String(selectedEventObj.id))}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                >
+                  Open Attendance Sheet
+                </button>
+              )}
               {selectedEventObj?.qr_token && (
                 <button
                   type="button"
@@ -227,7 +524,16 @@ export default function EventsTab({
               )}
               <select
                 value={selectedEventId}
-                onChange={(e) => onSelectEvent(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  onSelectEvent(nextId);
+                  const found = sortedEvents.find((item) => String(item.id) === String(nextId));
+                  if (found && hasEventElapsed(found)) {
+                    setElapsedSheetEventId(String(found.id));
+                  } else {
+                    setElapsedSheetEventId("");
+                  }
+                }}
                 className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm"
               >
                 {sortedEvents.map((ev) => (
@@ -364,7 +670,9 @@ export default function EventsTab({
                         {rec.check_in_method} • {rec.status}
                       </span>
                     </div>
-                    <span className="text-xs text-emerald-700">{rec.checked_in_at}</span>
+                    <span className="text-xs text-emerald-700">
+                      {formatCheckInTime(rec.checked_in_at)}
+                    </span>
                   </div>
                 ))
               )}
