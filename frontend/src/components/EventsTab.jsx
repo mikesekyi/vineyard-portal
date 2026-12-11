@@ -476,7 +476,7 @@ export default function EventsTab({
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-emerald-100 pb-4">
             <div className="space-y-1">
-              <span className="inline-block text-[11px] font-semibold uppercase px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+              <span className="inline-block text-[11px] font-semibold uppercase px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
                 Elapsed Event Attendance Sheet
               </span>
               <h2 className="text-xl font-bold text-emerald-950">
@@ -773,7 +773,7 @@ export default function EventsTab({
                     <td className="py-3 px-4 font-medium whitespace-nowrap">
                       <span>{ev.title}</span>
                       {elapsed && (
-                        <span className="ml-2 text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                        <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
                           Elapsed • View Sheet
                         </span>
                       )}

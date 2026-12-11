@@ -1,5 +1,5 @@
 import secrets
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -53,7 +53,10 @@ class ManualAttendanceCreate(BaseModel):
     @model_validator(mode="after")
     def validate_attendee(self) -> "ManualAttendanceCreate":
         cleaned_guest = (self.guest_name or "").strip()
-        resolved_type = self.attendee_type or ("guest" if cleaned_guest and not self.member_id else "member")
+        resolved_type = (
+            self.attendee_type
+            or ("guest" if cleaned_guest and not self.member_id else "member")
+        )
         self.attendee_type = resolved_type
         if resolved_type == "guest":
             if not cleaned_guest:
@@ -147,10 +150,45 @@ def _get_event_timezone(db: Session, ev: ChurchEvent) -> ZoneInfo:
     return _resolve_zoneinfo(tz_candidate)
 
 
+def _parse_start_hour(start_time: str | None) -> int | None:
+    if not start_time:
+        return None
+    raw = start_time.strip().lower()
+    if not raw:
+        return None
+    try:
+        is_pm = "pm" in raw
+        is_am = "am" in raw
+        cleaned = raw.replace("am", "").replace("pm", "").strip()
+        hour_part = cleaned.split(":")[0].strip()
+        hour = int(hour_part)
+        if is_pm and hour < 12:
+            hour += 12
+        elif is_am and hour == 12:
+            hour = 0
+        if 0 <= hour <= 23:
+            return hour
+        return None
+    except (ValueError, IndexError):
+        return None
+
+
+def _get_event_checkin_cutoff_local(db: Session, ev: ChurchEvent) -> datetime:
+    tz = _get_event_timezone(db, ev)
+    start_hour = _parse_start_hour(ev.start_time)
+
+    # Overnight events starting at 6:00 PM (18:00) or later expire at 23:59:59 the following day
+    if start_hour is not None and start_hour >= 18:
+        next_day = ev.event_date + timedelta(days=1)
+        return datetime.combine(next_day, time(23, 59, 59), tzinfo=tz)
+
+    return datetime.combine(ev.event_date, time(23, 59, 59), tzinfo=tz)
+
+
 def _is_event_checkin_expired(db: Session, ev: ChurchEvent) -> bool:
     tz = _get_event_timezone(db, ev)
     now_local = datetime.now(tz)
-    cutoff_local = datetime.combine(ev.event_date, time(23, 59, 59), tzinfo=tz)
+    cutoff_local = _get_event_checkin_cutoff_local(db, ev)
     return now_local > cutoff_local
 
 
@@ -333,7 +371,7 @@ def _verify_usher_event(db: Session, event_id: UUID, event_qr_token: str) -> Chu
     if _is_event_checkin_expired(db, ev):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
-            detail="Event check-in link expired at 23:59:59 on the event date.",
+            detail="Event check-in window has expired.",
         )
     return ev
 
@@ -987,6 +1025,12 @@ def record_manual_attendance(
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found.")
 
+    if _is_event_checkin_expired(db, ev):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Event check-in window has expired.",
+        )
+
     now = datetime.now(timezone.utc)
 
     if payload.attendee_type == "guest":
@@ -1065,6 +1109,12 @@ def scan_member_for_event(
     )
     if not ev:
         raise HTTPException(status_code=404, detail="Active event not found.")
+
+    if _is_event_checkin_expired(db, ev):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Event check-in window has expired.",
+        )
 
     token = _extract_member_qr_token(payload.member_qr_payload)
     mem = (
