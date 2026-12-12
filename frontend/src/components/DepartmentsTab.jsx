@@ -1,6 +1,33 @@
 import React, { useMemo, useState } from "react";
 import { formatMoney } from "./FinanceTab";
 
+const WELLBEING_LABELS = {
+  okay: "Doing Well",
+  needs_support: "Needs Support",
+  urgent: "Urgent Care",
+};
+
+const STAGE_LABELS = {
+  hod: "With Department HOD",
+  welfare_admin: "Routed to Welfare Officer",
+  church_admin: "Escalated to Church Admin",
+  resolved: "Resolved",
+};
+
+function formatWellbeingLabel(val) {
+  const key = String(val || "").trim().toLowerCase();
+  if (!key) return "—";
+  return WELLBEING_LABELS[key] || key.replace(/_/g, " ");
+}
+
+function formatStageOrStatusLabel(stageVal, statusVal) {
+  const stageKey = String(stageVal || "").trim().toLowerCase();
+  if (STAGE_LABELS[stageKey]) return STAGE_LABELS[stageKey];
+  if (stageKey) return stageKey.replace(/_/g, " ");
+  const statusKey = String(statusVal || "open").trim().toLowerCase();
+  return statusKey.replace(/_/g, " ");
+}
+
 export default function DepartmentsTab({
   departments = [],
   deptCauses = [],
@@ -71,27 +98,51 @@ export default function DepartmentsTab({
   const [submittingContrib, setSubmittingContrib] = useState(false);
 
   const wsDept = activeWorkspaceDept || deptWorkspace?.department || null;
-  const canManageActiveWs = wsDept
-    ? Boolean(canManageDeptWorkspace(wsDept.id))
+  const isCurrentDeptLeader = wsDept
+    ? Boolean(leaderDeptIds?.has?.(String(wsDept.id)))
     : false;
+  const canManageActiveWs = wsDept
+    ? Boolean(canManageDeptWorkspace(wsDept.id)) || isCurrentDeptLeader
+    : false;
+  const canViewMemberContacts = Boolean(
+    isGlobalAdmin || isCurrentDeptLeader || canManageActiveWs
+  );
 
   const wsMembers = useMemo(
     () => (Array.isArray(deptWorkspace?.members) ? deptWorkspace.members : []),
     [deptWorkspace]
   );
 
+  const wsMemberIdSet = useMemo(() => {
+    const set = new Set();
+    for (const m of wsMembers) {
+      if (m.member_id) set.add(String(m.member_id));
+      if (m.id) set.add(String(m.id));
+    }
+    return set;
+  }, [wsMembers]);
+
   const wsEvents = useMemo(
     () => (Array.isArray(deptWorkspace?.events) ? deptWorkspace.events : []),
     [deptWorkspace]
   );
 
-  const wsWelfare = useMemo(
-    () =>
-      Array.isArray(deptWorkspace?.welfare_reports)
-        ? deptWorkspace.welfare_reports
-        : [],
-    [deptWorkspace]
-  );
+  const wsWelfare = useMemo(() => {
+    if (!wsDept?.id) return [];
+    const targetDeptId = String(wsDept.id);
+    const rawList = Array.isArray(deptWorkspace?.welfare_reports)
+      ? deptWorkspace.welfare_reports
+      : [];
+    return rawList.filter((w) => {
+      if (w.department_id && String(w.department_id) !== targetDeptId) {
+        return false;
+      }
+      if (w.member_id && wsMemberIdSet.size > 0) {
+        return wsMemberIdSet.has(String(w.member_id));
+      }
+      return true;
+    });
+  }, [wsDept, deptWorkspace, wsMemberIdSet]);
 
   const wsAnnouncements = useMemo(() => {
     if (!wsDept?.id) return [];
@@ -301,38 +352,50 @@ export default function DepartmentsTab({
                 No members assigned to this department yet.
               </p>
             ) : (
-              <div className="divide-y divide-emerald-50 text-sm">
-                {wsMembers.map((m, i) => {
-                  const roleTag = m.role || "member";
-                  const isLeader = ["hod", "assistant_hod"].includes(
-                    String(roleTag).toLowerCase()
-                  );
-                  return (
-                    <div
-                      key={m.member_id || m.id || i}
-                      className="py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium text-emerald-950 truncate">
-                          {m.full_name}
-                        </div>
-                        <div className="text-xs text-emerald-700">
-                          {m.phone || "No phone"}
-                        </div>
-                      </div>
-                      <span
-                        className={`text-xs font-semibold px-2.5 py-0.5 rounded-full shrink-0 ${
-                          isLeader
-                            ? "bg-emerald-100 text-emerald-950 border border-emerald-200"
-                            : "bg-emerald-50 text-emerald-800"
-                        }`}
-                      >
-                        {roleTag}
-                        {m.is_primary ? " • Primary" : ""}
-                      </span>
-                    </div>
-                  );
-                })}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
+                      <th className="py-2 pr-3">Member</th>
+                      <th className="py-2 px-3">Contact</th>
+                      <th className="py-2 pl-3 text-right">Role</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-50">
+                    {wsMembers.map((m, i) => {
+                      const roleTag = m.role || "member";
+                      const isLeader = ["hod", "assistant_hod"].includes(
+                        String(roleTag).toLowerCase()
+                      );
+                      const contactText = canViewMemberContacts
+                        ? [m.phone, m.email].filter(Boolean).join(" • ") || "No contact info"
+                        : "Visible to HOD & Admin";
+
+                      return (
+                        <tr key={m.member_id || m.id || i}>
+                          <td className="py-2.5 pr-3 font-medium text-emerald-950">
+                            {m.full_name}
+                          </td>
+                          <td className="py-2.5 px-3 text-xs text-emerald-800">
+                            {contactText}
+                          </td>
+                          <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                            <span
+                              className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                                isLeader
+                                  ? "bg-emerald-100 text-emerald-950 border border-emerald-200"
+                                  : "bg-emerald-50 text-emerald-800"
+                              }`}
+                            >
+                              {roleTag}
+                              {m.is_primary ? " • Primary" : ""}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -349,48 +412,54 @@ export default function DepartmentsTab({
                 No events scheduled for this department yet.
               </p>
             ) : (
-              <div className="divide-y divide-emerald-50 text-sm">
-                {wsEvents.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-emerald-950 truncate">
-                        {ev.title}
-                      </div>
-                      <div className="text-xs text-emerald-700">
-                        {ev.event_date}
-                        {ev.start_time ? ` • ${ev.start_time}` : ""}
-                        {ev.event_type ? ` • ${ev.event_type}` : ""}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-semibold text-emerald-900">
-                        {ev.attendance_count ?? 0} checked in
-                      </span>
-                      {typeof onCopyUsherCheckInLink === "function" && ev.qr_token && (
-                        <button
-                          type="button"
-                          onClick={() => onCopyUsherCheckInLink(ev)}
-                          className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
-                        >
-                          Copy Link
-                        </button>
-                      )}
-                      {typeof onOpenEventInAttendance === "function" && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenEventInAttendance(ev)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                        >
-                          Attendance
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
+                      <th className="py-2 pr-3">Event</th>
+                      <th className="py-2 px-3">Schedule</th>
+                      <th className="py-2 pl-3 text-right">Attendance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-50">
+                    {wsEvents.map((ev) => (
+                      <tr key={ev.id}>
+                        <td className="py-2.5 pr-3 font-medium text-emerald-950">
+                          {ev.title}
+                        </td>
+                        <td className="py-2.5 px-3 text-xs text-emerald-700">
+                          {ev.event_date}
+                          {ev.start_time ? ` • ${ev.start_time}` : ""}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
+                            <span className="text-xs font-semibold text-emerald-900">
+                              {ev.attendance_count ?? 0} checked in
+                            </span>
+                            {typeof onCopyUsherCheckInLink === "function" && ev.qr_token && (
+                              <button
+                                type="button"
+                                onClick={() => onCopyUsherCheckInLink(ev)}
+                                className="px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                              >
+                                Copy Link
+                              </button>
+                            )}
+                            {typeof onOpenEventInAttendance === "function" && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenEventInAttendance(ev)}
+                                className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                              >
+                                Attendance
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -565,32 +634,39 @@ export default function DepartmentsTab({
               No welfare reports logged for this department yet.
             </p>
           ) : (
-            <div className="divide-y divide-emerald-50 text-sm">
-              {wsWelfare.map((w) => (
-                <div
-                  key={w.id}
-                  className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-emerald-950">{w.summary}</div>
-                    {w.details && (
-                      <div className="text-xs text-emerald-800/80 mt-0.5">
-                        {w.details}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {w.wellbeing_status && (
-                      <span className="text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                        {String(w.wellbeing_status).replace(/_/g, " ")}
-                      </span>
-                    )}
-                    <span className="text-xs font-semibold uppercase px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900">
-                      {w.stage || w.status || "open"}
-                    </span>
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
+                    <th className="py-2 pr-3">Report</th>
+                    <th className="py-2 px-3">Notes</th>
+                    <th className="py-2 px-3">Wellbeing</th>
+                    <th className="py-2 pl-3 text-right">Care Stage</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-50">
+                  {wsWelfare.map((w) => (
+                    <tr key={w.id}>
+                      <td className="py-2.5 pr-3 font-medium text-emerald-950">
+                        {w.summary}
+                      </td>
+                      <td className="py-2.5 px-3 text-xs text-emerald-800/85">
+                        {w.details || "—"}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                          {formatWellbeingLabel(w.wellbeing_status)}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                        <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900">
+                          {formatStageOrStatusLabel(w.stage, w.status)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

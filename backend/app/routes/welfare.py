@@ -1,12 +1,16 @@
 from datetime import datetime, timezone
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.models.church import Role
 from app.models.member import Department, Member
+from app.models.user import User
 from app.models.welfare import WelfareReport
 from app.security.dependencies import (
     get_current_user,
@@ -28,7 +32,32 @@ WELFARE_OFFICER_ROLES = (
     "welfare_officer",
 )
 
+BRANCH_SCOPED_WELFARE_ROLES = {"welfare_admin", "welfare_officer"}
+
 ALLOWED_CASE_STATUSES = {"open", "no_response", "closed"}
+
+
+def _get_user_role_name(db: Session, user: User) -> str:
+    if getattr(user, "role", None) and getattr(user.role, "name", None):
+        return str(user.role.name).strip().lower()
+    if getattr(user, "role_id", None):
+        role = db.scalar(select(Role).where(Role.id == user.role_id))
+        if role and role.name:
+            return str(role.name).strip().lower()
+    return ""
+
+
+def _is_branch_scoped_welfare_officer(db: Session, user: User) -> bool:
+    role_name = _get_user_role_name(db, user)
+    return role_name in BRANCH_SCOPED_WELFARE_ROLES and getattr(user, "branch_id", None) is not None
+
+
+def _enforce_officer_branch_access(db: Session, user: User, target_branch_id: UUID | None) -> None:
+    if _is_branch_scoped_welfare_officer(db, user) and target_branch_id != user.branch_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Welfare officers can only access reports for their assigned branch.",
+        )
 
 
 def _normalize_case_status(raw_status: str | None) -> str | None:
@@ -73,15 +102,19 @@ class WelfareCaseUpdateRequest(BaseModel):
     status: str | None = Field(default=None, max_length=30)
 
 
-def _serialize_welfare(w: WelfareReport, member: Member | None = None, dept: Department | None = None) -> dict:
+def _serialize_welfare(
+    w: WelfareReport,
+    member: Member | None = None,
+    dept: Department | None = None,
+) -> dict:
     return {
         "id": str(w.id),
         "church_id": str(w.church_id),
         "branch_id": str(w.branch_id),
-        "department_id": str(w.department_id),
+        "department_id": str(w.department_id) if w.department_id else None,
         "department_name": dept.name if dept else None,
-        "member_id": str(w.member_id),
-        "member_name": f"{member.first_name} {member.last_name}" if member else None,
+        "member_id": str(w.member_id) if w.member_id else None,
+        "member_name": f"{member.first_name} {member.last_name}".strip() if member else None,
         "wellbeing_status": w.wellbeing_status,
         "category": w.category,
         "summary": w.summary,
@@ -100,20 +133,32 @@ def _serialize_welfare(w: WelfareReport, member: Member | None = None, dept: Dep
 def list_welfare_reports(
     stage: str | None = Query(default=None),
     department_id: UUID | None = Query(default=None),
+    branch_id: Optional[UUID] = Query(default=None),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     q = db.query(WelfareReport).filter(WelfareReport.church_id == current_user.church_id)
+
+    if _is_branch_scoped_welfare_officer(db, current_user):
+        if branch_id is not None and branch_id != current_user.branch_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Welfare officers can only view reports for their assigned branch.",
+            )
+        q = q.filter(WelfareReport.branch_id == current_user.branch_id)
+    elif branch_id is not None:
+        q = q.filter(WelfareReport.branch_id == branch_id)
+
     if stage:
-        q = q.filter(WelfareReport.stage == stage)
+        q = q.filter(WelfareReport.stage == stage.strip().lower())
     if department_id:
         q = q.filter(WelfareReport.department_id == department_id)
 
     reports = q.order_by(WelfareReport.created_at.desc()).all()
     out = []
     for w in reports:
-        mem = db.query(Member).filter(Member.id == w.member_id).first()
-        dept = db.query(Department).filter(Department.id == w.department_id).first()
+        mem = db.query(Member).filter(Member.id == w.member_id).first() if w.member_id else None
+        dept = db.query(Department).filter(Department.id == w.department_id).first() if w.department_id else None
         out.append(_serialize_welfare(w, mem, dept))
     return out
 
@@ -122,7 +167,7 @@ def list_welfare_reports(
 def submit_welfare_report(
     payload: WelfareCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     dept = (
         db.query(Department)
@@ -172,7 +217,7 @@ def update_welfare_case(
     report_id: UUID,
     payload: WelfareCaseUpdateRequest,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles(*WELFARE_OFFICER_ROLES)),
+    current_user: User = Depends(require_roles(*WELFARE_OFFICER_ROLES)),
 ):
     w = (
         db.query(WelfareReport)
@@ -182,8 +227,14 @@ def update_welfare_case(
     if not w:
         raise HTTPException(status_code=404, detail="Welfare report not found.")
 
+    _enforce_officer_branch_access(db, current_user, w.branch_id)
+
     now = datetime.now(timezone.utc)
-    actor_name = getattr(current_user, "full_name", None) or getattr(current_user, "email", None) or "Welfare Officer"
+    actor_name = (
+        getattr(current_user, "full_name", None)
+        or getattr(current_user, "email", None)
+        or "Welfare Officer"
+    )
     feedback_text = (payload.feedback or payload.notes or "").strip()
 
     if payload.take_up:
@@ -209,8 +260,8 @@ def update_welfare_case(
 
     db.commit()
     db.refresh(w)
-    mem = db.query(Member).filter(Member.id == w.member_id).first()
-    dept = db.query(Department).filter(Department.id == w.department_id).first()
+    mem = db.query(Member).filter(Member.id == w.member_id).first() if w.member_id else None
+    dept = db.query(Department).filter(Department.id == w.department_id).first() if w.department_id else None
     return _serialize_welfare(w, mem, dept)
 
 
@@ -219,7 +270,7 @@ def hod_review_report(
     report_id: UUID,
     payload: WelfareReviewRequest,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles("super_admin", "church_admin", "branch_admin", "hod")),
+    current_user: User = Depends(require_roles("super_admin", "church_admin", "branch_admin", "hod")),
 ):
     w = (
         db.query(WelfareReport)
@@ -242,8 +293,8 @@ def hod_review_report(
 
     db.commit()
     db.refresh(w)
-    mem = db.query(Member).filter(Member.id == w.member_id).first()
-    dept = db.query(Department).filter(Department.id == w.department_id).first()
+    mem = db.query(Member).filter(Member.id == w.member_id).first() if w.member_id else None
+    dept = db.query(Department).filter(Department.id == w.department_id).first() if w.department_id else None
     return _serialize_welfare(w, mem, dept)
 
 
@@ -252,7 +303,7 @@ def welfare_admin_review_report(
     report_id: UUID,
     payload: WelfareReviewRequest,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles(*WELFARE_OFFICER_ROLES)),
+    current_user: User = Depends(require_roles(*WELFARE_OFFICER_ROLES)),
 ):
     w = (
         db.query(WelfareReport)
@@ -261,6 +312,8 @@ def welfare_admin_review_report(
     )
     if not w:
         raise HTTPException(status_code=404, detail="Welfare report not found.")
+
+    _enforce_officer_branch_access(db, current_user, w.branch_id)
 
     w.welfare_admin_notes = payload.notes
     w.welfare_reviewed_by = current_user.id
@@ -275,8 +328,8 @@ def welfare_admin_review_report(
 
     db.commit()
     db.refresh(w)
-    mem = db.query(Member).filter(Member.id == w.member_id).first()
-    dept = db.query(Department).filter(Department.id == w.department_id).first()
+    mem = db.query(Member).filter(Member.id == w.member_id).first() if w.member_id else None
+    dept = db.query(Department).filter(Department.id == w.department_id).first() if w.department_id else None
     return _serialize_welfare(w, mem, dept)
 
 
@@ -285,7 +338,7 @@ def church_admin_review_report(
     report_id: UUID,
     payload: WelfareReviewRequest,
     db: Session = Depends(get_db),
-    current_user=Depends(require_roles("super_admin", "church_admin")),
+    current_user: User = Depends(require_roles("super_admin", "church_admin")),
 ):
     w = (
         db.query(WelfareReport)
@@ -305,6 +358,6 @@ def church_admin_review_report(
 
     db.commit()
     db.refresh(w)
-    mem = db.query(Member).filter(Member.id == w.member_id).first()
-    dept = db.query(Department).filter(Department.id == w.department_id).first()
+    mem = db.query(Member).filter(Member.id == w.member_id).first() if w.member_id else None
+    dept = db.query(Department).filter(Department.id == w.department_id).first() if w.department_id else None
     return _serialize_welfare(w, mem, dept)
