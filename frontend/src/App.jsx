@@ -1288,32 +1288,33 @@ export default function App() {
     const list = sortEventsNewestFirst(evRows);
     setEvents(list);
 
-    if (!isStaffCheckInOperator) {
-      const profileMem = myProfile || (await loadMyProfile());
-      const myMemberId = profileMem?.id ? String(profileMem.id) : "";
-      const myUserId = String(me?.id || me?.user_id || jwtClaims.sub || "");
-      const statusMap = {};
+    const profileMem = myProfile || (await loadMyProfile());
+    const myMemberId = profileMem?.id ? String(profileMem.id) : "";
+    const myUserId = String(me?.id || me?.user_id || jwtClaims.sub || "");
+    const statusMap = {};
 
-      await Promise.all(
-        list.map(async (ev) => {
-          if (ev.my_attendance_status) {
-            statusMap[String(ev.id)] = ev.my_attendance_status;
-            return;
+    await Promise.all(
+      list.map(async (ev) => {
+        if (ev.my_attendance_status) {
+          statusMap[String(ev.id)] = ev.my_attendance_status;
+          return;
+        }
+        const attRows = await apiFetch(`/api/events/${ev.id}/attendance`).catch(() => null);
+        if (Array.isArray(attRows)) {
+          const matched = attRows.find(
+            (r) =>
+              (myMemberId && String(r.member_id) === myMemberId) ||
+              (myUserId && String(r.user_id || "") === myUserId)
+          );
+          if (matched) {
+            statusMap[String(ev.id)] = matched.status || "present";
           }
-          const attRows = await apiFetch(`/api/events/${ev.id}/attendance`).catch(() => null);
-          if (Array.isArray(attRows)) {
-            const matched = attRows.find(
-              (r) =>
-                (myMemberId && String(r.member_id) === myMemberId) ||
-                (myUserId && String(r.user_id || "") === myUserId)
-            );
-            if (matched) {
-              statusMap[String(ev.id)] = matched.status || "present";
-            }
-          }
-        })
-      );
-      setMemberAttendanceByEventId(statusMap);
+        }
+      })
+    );
+    setMemberAttendanceByEventId(statusMap);
+
+    if (!isStaffCheckInOperator) {
       return;
     }
 

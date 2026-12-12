@@ -34,6 +34,33 @@ function isGuestRecord(rec) {
   return false;
 }
 
+function getPersonalAttendanceBadge(ev, memberAttendanceByEventId) {
+  const recordedStatus = (
+    memberAttendanceByEventId?.[String(ev.id)] || ""
+  ).toLowerCase();
+  const isAttended =
+    recordedStatus === "present" ||
+    recordedStatus === "late" ||
+    recordedStatus === "attended";
+  const elapsed = hasEventElapsed(ev);
+
+  let badgeLabel = "Upcoming";
+  let badgeClass = "bg-emerald-50 text-emerald-800";
+  if (isAttended) {
+    badgeLabel =
+      recordedStatus === "late" ? "Attended (Late)" : "Attended";
+    badgeClass = "bg-emerald-100 text-emerald-900";
+  } else if (recordedStatus === "excused") {
+    badgeLabel = "Excused";
+    badgeClass = "bg-amber-50 text-amber-800";
+  } else if (elapsed) {
+    badgeLabel = "Missed";
+    badgeClass = "bg-rose-50 text-rose-700";
+  }
+
+  return { badgeLabel, badgeClass };
+}
+
 export default function EventsTab({
   events,
   memberAttendanceByEventId,
@@ -100,7 +127,9 @@ export default function EventsTab({
       lockedBranchId
     : "";
 
-  const isDeptOnlyOperator = Boolean(isStaffCheckInOperator && !isGlobalAdmin && isAnyDeptLeader);
+  const isDeptOnlyOperator = Boolean(
+    isStaffCheckInOperator && !isGlobalAdmin && isAnyDeptLeader
+  );
 
   const allowedDeptSet = useMemo(() => {
     const merged = new Set();
@@ -112,6 +141,8 @@ export default function EventsTab({
     }
     return merged;
   }, [leaderDeptIds, assignedDeptIds]);
+
+  const allSortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
 
   const scopedRawEvents = useMemo(() => {
     const list = Array.isArray(events) ? events : [];
@@ -195,10 +226,10 @@ export default function EventsTab({
       return selectedEventObj;
     }
     return (
-      sortedEvents.find((ev) => String(ev.id) === String(elapsedSheetEventId)) ||
+      allSortedEvents.find((ev) => String(ev.id) === String(elapsedSheetEventId)) ||
       null
     );
-  }, [elapsedSheetEventId, selectedEventObj, sortedEvents]);
+  }, [elapsedSheetEventId, selectedEventObj, allSortedEvents]);
 
   const filteredAttendees = useMemo(() => {
     return (eventAttendance || []).filter((rec) => {
@@ -354,14 +385,14 @@ export default function EventsTab({
     window.print();
   }
 
-  if (!isStaffCheckInOperator) {
+  function renderPersonalAttendanceSection(title = "My Attendance", subtitle = "") {
     return (
-      <section className="space-y-6">
+      <div className="space-y-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">Events</h2>
+          <h3 className="text-lg font-bold text-emerald-950">{title}</h3>
           <p className="text-sm text-emerald-800/80">
-            Upcoming and past church events. Your attendance updates automatically
-            to Attended or Missed once an event&apos;s date and time pass.
+            {subtitle ||
+              "Upcoming and past church events. Your attendance updates automatically to Attended or Missed once an event's date and time pass."}
           </p>
         </div>
 
@@ -379,7 +410,7 @@ export default function EventsTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-emerald-50">
-              {sortedEvents.length === 0 ? (
+              {allSortedEvents.length === 0 ? (
                 <tr>
                   <td
                     colSpan={5}
@@ -389,31 +420,11 @@ export default function EventsTab({
                   </td>
                 </tr>
               ) : (
-                sortedEvents.map((ev) => {
-                  const recordedStatus = (
-                    memberAttendanceByEventId?.[String(ev.id)] || ""
-                  ).toLowerCase();
-                  const isAttended =
-                    recordedStatus === "present" ||
-                    recordedStatus === "late" ||
-                    recordedStatus === "attended";
-                  const elapsed = hasEventElapsed(ev);
-
-                  let badgeLabel = "Upcoming";
-                  let badgeClass = "bg-emerald-50 text-emerald-800";
-                  if (isAttended) {
-                    badgeLabel =
-                      recordedStatus === "late"
-                        ? "Attended (Late)"
-                        : "Attended";
-                    badgeClass = "bg-emerald-100 text-emerald-900";
-                  } else if (recordedStatus === "excused") {
-                    badgeLabel = "Excused";
-                    badgeClass = "bg-amber-50 text-amber-800";
-                  } else if (elapsed) {
-                    badgeLabel = "Missed";
-                    badgeClass = "bg-rose-50 text-rose-700";
-                  }
+                allSortedEvents.map((ev) => {
+                  const { badgeLabel, badgeClass } = getPersonalAttendanceBadge(
+                    ev,
+                    memberAttendanceByEventId
+                  );
 
                   return (
                     <tr key={ev.id} className="hover:bg-emerald-50/40">
@@ -444,6 +455,20 @@ export default function EventsTab({
             </tbody>
           </table>
         </div>
+      </div>
+    );
+  }
+
+  if (!isStaffCheckInOperator) {
+    return (
+      <section className="space-y-6">
+        <div>
+          <h2 className="text-xl font-bold text-emerald-950">Events</h2>
+        </div>
+        {renderPersonalAttendanceSection(
+          "My Attendance",
+          "Upcoming and past church events. Your attendance updates automatically to Attended or Missed once an event's date and time pass."
+        )}
       </section>
     );
   }
@@ -674,7 +699,7 @@ export default function EventsTab({
           </h2>
           <p className="text-sm text-emerald-800/80">
             {isDeptOnlyOperator
-              ? "Events and attendance for your assigned department(s)."
+              ? "Events and attendance for your assigned department(s), plus your personal attendance below."
               : "View scheduled events (newest first), scan member QR codes with front/back camera, share usher check-in links, and follow up on truant members."}
           </p>
         </div>
@@ -1117,6 +1142,8 @@ export default function EventsTab({
           </div>
         </div>
       )}
+
+      {renderPersonalAttendanceSection()}
 
       {isGlobalAdmin && (
         <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
