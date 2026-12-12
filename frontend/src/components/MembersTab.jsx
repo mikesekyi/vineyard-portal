@@ -427,7 +427,6 @@ export default function MembersTab({
                 </span>
               </div>
 
-              {/* Family & Household Members Block */}
               <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-emerald-100 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-emerald-900">
@@ -658,12 +657,14 @@ export default function MembersTab({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Phone (Optional)
+                </label>
                 <input
                   type="text"
-                  required
                   value={memberForm.phone}
                   onChange={(e) => onChangeMemberForm((p) => ({ ...p, phone: e.target.value }))}
+                  placeholder="Optional"
                   className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>

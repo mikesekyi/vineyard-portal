@@ -421,8 +421,8 @@ def create_member(
         clean_family_role in DEPENDENT_FAMILY_ROLES and explicit_user is None
     )
 
-    clean_email = payload.email.lower().strip() if payload.email else None
-    clean_phone = payload.phone.strip()
+    clean_email = payload.email.lower().strip() if payload.email and payload.email.strip() else None
+    clean_phone = payload.phone.strip() if payload.phone and payload.phone.strip() else None
 
     member = Member(
         church_id=current_user.church_id,
@@ -454,8 +454,8 @@ def create_member(
     member_role = db.scalar(select(Role).where(Role.name == "member"))
     linked_user: User | None = explicit_user
 
-    if not is_dependent_without_login and member_role is not None:
-        if linked_user is None and (clean_email or clean_phone):
+    if not is_dependent_without_login and member_role is not None and (clean_email or clean_phone):
+        if linked_user is None:
             conditions = []
             if clean_email:
                 conditions.append(User.email == clean_email)
@@ -562,9 +562,9 @@ def update_member(
     if payload.last_name is not None:
         member.last_name = payload.last_name.strip()
     if payload.phone is not None:
-        member.phone = payload.phone.strip()
+        member.phone = payload.phone.strip() or None
     if payload.email is not None:
-        member.email = payload.email.lower().strip()
+        member.email = payload.email.lower().strip() or None
     if payload.gender is not None:
         member.gender = payload.gender.strip() or None
     if payload.date_of_birth is not None:

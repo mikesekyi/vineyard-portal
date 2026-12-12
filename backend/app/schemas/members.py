@@ -62,7 +62,7 @@ class MemberCreate(BaseModel):
     family_role: Optional[str] = Field(default=None, max_length=50)
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
-    phone: str = Field(..., min_length=4, max_length=20)
+    phone: Optional[str] = Field(default=None, max_length=20)
     email: Optional[str] = Field(default=None, max_length=255)
     gender: Optional[str] = Field(default=None, max_length=20)
     date_of_birth: Optional[date] = None
@@ -77,7 +77,7 @@ class MemberUpdate(BaseModel):
     family_role: Optional[str] = Field(default=None, max_length=50)
     first_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     last_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
-    phone: Optional[str] = Field(default=None, min_length=4, max_length=20)
+    phone: Optional[str] = Field(default=None, max_length=20)
     email: Optional[str] = Field(default=None, max_length=255)
     gender: Optional[str] = Field(default=None, max_length=20)
     date_of_birth: Optional[date] = None
@@ -98,7 +98,7 @@ class MemberResponse(BaseModel):
     family_members: list[FamilyMemberSummary] = []
     first_name: str
     last_name: str
-    phone: str
+    phone: Optional[str] = None
     email: Optional[str] = None
     gender: Optional[str] = None
     date_of_birth: Optional[date] = None
