@@ -123,16 +123,16 @@ function CategoryBarGraph({ items, defaultCurrency }) {
   );
 }
 
-function BranchGrowthGraph({ branchesData, fallbackCurrency }) {
+function BranchGrowthGraph({ branchesData }) {
   if (!branchesData || branchesData.length === 0) {
     return (
       <p className="text-sm text-emerald-800/70 py-8 text-center">
-        No branch contribution data available yet.
+        No branch active member data available yet.
       </p>
     );
   }
 
-  const maxVal = Math.max(...branchesData.map((b) => b.total), 1);
+  const maxVal = Math.max(...branchesData.map((b) => b.activeCount), 1);
   const svgWidth = Math.max(440, branchesData.length * 115);
   const svgHeight = 235;
   const padLeft = 18;
@@ -145,7 +145,7 @@ function BranchGrowthGraph({ branchesData, fallbackCurrency }) {
   const barWidth = Math.min(54, Math.max(24, slotWidth * 0.5));
 
   const points = branchesData.map((b, idx) => {
-    const h = Math.max(4, (b.total / maxVal) * chartHeight);
+    const h = b.activeCount > 0 ? Math.max(6, (b.activeCount / maxVal) * chartHeight) : 2;
     const cx = padLeft + idx * slotWidth + slotWidth / 2;
     const cy = padTop + chartHeight - h;
     return { ...b, cx, cy, h };
@@ -161,7 +161,7 @@ function BranchGrowthGraph({ branchesData, fallbackCurrency }) {
         viewBox={`0 0 ${svgWidth} ${svgHeight}`}
         className="w-full min-w-[380px] h-56 select-none"
         role="img"
-        aria-label="Consolidated branch growth graph"
+        aria-label="Consolidated branch active member growth graph"
       >
         {[0.25, 0.5, 0.75, 1].map((ratio) => {
           const y = padTop + chartHeight * (1 - ratio);
@@ -193,17 +193,18 @@ function BranchGrowthGraph({ branchesData, fallbackCurrency }) {
           const color = BRANCH_BAR_COLORS[idx % BRANCH_BAR_COLORS.length];
           const shortName =
             pt.name.length > 15 ? `${pt.name.slice(0, 14)}…` : pt.name;
+          const memberLabel = `${pt.activeCount} ${pt.activeCount === 1 ? "member" : "members"}`;
 
           return (
             <g key={pt.id}>
-              <title>{`${pt.name}: ${formatMoney(pt.total, pt.currency || fallbackCurrency)} (${pt.count} contributions, ${pt.sharePct}% of consolidated total)`}</title>
+              <title>{`${pt.name}: ${memberLabel} active (${pt.sharePct}% of active members, ${pt.totalMembers} total)`}</title>
               <text
                 x={pt.cx}
                 y={Math.max(12, pt.cy - 8)}
                 textAnchor="middle"
                 className="fill-emerald-950 text-[10px] font-semibold"
               >
-                {formatMoney(pt.total, pt.currency || fallbackCurrency)}
+                {memberLabel}
               </text>
               <rect
                 x={x}
@@ -228,7 +229,7 @@ function BranchGrowthGraph({ branchesData, fallbackCurrency }) {
                 textAnchor="middle"
                 className="fill-emerald-700 text-[10px]"
               >
-                {pt.count} gifts ({pt.sharePct}%)
+                {pt.sharePct}% share ({pt.totalMembers} total)
               </text>
             </g>
           );
@@ -338,53 +339,52 @@ export default function OverviewTab({
   }, [recentContributions, categoryNameById, getBranchCurrency, defaultCurrency]);
 
   const branchGrowthData = useMemo(() => {
-    const totalsByBranch = new Map();
+    const statsByBranch = new Map();
     for (const b of branches || []) {
       const idStr = String(b.id);
-      totalsByBranch.set(idStr, {
+      statsByBranch.set(idStr, {
         id: idStr,
         name: b.name || "Branch",
-        total: 0,
-        count: 0,
-        currency:
-          typeof getBranchCurrency === "function"
-            ? getBranchCurrency(b.id, b.currency)
-            : defaultCurrency,
+        activeCount: 0,
+        totalMembers: 0,
       });
     }
 
-    for (const c of recentContributions || []) {
-      if (String(c.status || "").toLowerCase() === "voided") continue;
-      const bId = String(c.branch_id || "unassigned");
+    for (const m of members || []) {
+      const bId = String(m.branch_id || "unassigned");
       const bName =
         branchNameById?.[bId] ||
-        c.branch_name ||
+        m.branch_name ||
         (bId === "unassigned" ? "Main / Unassigned" : `Branch ${bId.slice(0, 6)}`);
-      const amt = Number(c.amount) || 0;
-      const curr =
-        typeof getBranchCurrency === "function"
-          ? getBranchCurrency(c.branch_id, c.currency)
-          : defaultCurrency;
+      const isActive =
+        String(m.membership_status || "active").toLowerCase() === "active";
 
-      const entry = totalsByBranch.get(bId) || {
+      const entry = statsByBranch.get(bId) || {
         id: bId,
         name: bName,
-        total: 0,
-        count: 0,
-        currency: curr,
+        activeCount: 0,
+        totalMembers: 0,
       };
-      entry.total += amt;
-      entry.count += 1;
-      totalsByBranch.set(bId, entry);
+      entry.totalMembers += 1;
+      if (isActive) {
+        entry.activeCount += 1;
+      }
+      statsByBranch.set(bId, entry);
     }
 
-    const list = Array.from(totalsByBranch.values());
-    const grandTotal = list.reduce((acc, item) => acc + item.total, 0);
+    const list = Array.from(statsByBranch.values());
+    const totalActiveAllBranches = list.reduce(
+      (acc, item) => acc + item.activeCount,
+      0
+    );
     return list.map((item) => ({
       ...item,
-      sharePct: grandTotal > 0 ? Math.round((item.total / grandTotal) * 100) : 0,
+      sharePct:
+        totalActiveAllBranches > 0
+          ? Math.round((item.activeCount / totalActiveAllBranches) * 100)
+          : 0,
     }));
-  }, [branches, recentContributions, branchNameById, getBranchCurrency, defaultCurrency]);
+  }, [branches, members, branchNameById]);
 
   const methodBreakdown = useMemo(() => {
     const map = new Map();
@@ -513,28 +513,25 @@ export default function OverviewTab({
         </div>
       </div>
 
-      {/* Consolidated Branch Growth Graph (Admin Consolidated View) */}
+      {/* Consolidated Branch Growth Graph (Active Members) */}
       {isConsolidatedAdminView && (
         <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-semibold text-base text-emerald-950">
-                Branch Growth (All Branches Consolidated)
+                Branch Growth (Active Members)
               </h3>
               <p className="text-xs text-emerald-800/75">
-                Comparison of posted contribution totals and volume across branches
+                Comparison of active membership across branches in consolidated view
               </p>
             </div>
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-              {branchGrowthData.length}{" "}
+              {activeMembersCount} Active Across {branchGrowthData.length}{" "}
               {branchGrowthData.length === 1 ? "Branch" : "Branches"}
             </span>
           </div>
 
-          <BranchGrowthGraph
-            branchesData={branchGrowthData}
-            fallbackCurrency={defaultCurrency}
-          />
+          <BranchGrowthGraph branchesData={branchGrowthData} />
         </div>
       )}
 
