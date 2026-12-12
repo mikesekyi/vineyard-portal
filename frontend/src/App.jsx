@@ -36,12 +36,16 @@ const ALL_PERMISSIONS = [
   "contributions.view",
   "contributions.write",
   "contributions.void",
+  "expenses.view",
+  "expenses.write",
+  "expenses.void",
   "receipts.view",
   "events.view",
   "events.write",
   "attendance.checkin",
   "welfare.view",
   "welfare.escalate",
+  "announcements.write",
   "users.manage",
   "roles.manage",
   "branches.manage",
@@ -64,12 +68,16 @@ const FALLBACK_PERMS_BY_ROLE = {
     "contributions.view",
     "contributions.write",
     "contributions.void",
+    "expenses.view",
+    "expenses.write",
+    "expenses.void",
     "receipts.view",
     "events.view",
     "events.write",
     "attendance.checkin",
     "welfare.view",
     "welfare.escalate",
+    "announcements.write",
     "users.manage",
   ],
   treasurer: [
@@ -80,6 +88,9 @@ const FALLBACK_PERMS_BY_ROLE = {
     "contributions.view",
     "contributions.write",
     "contributions.void",
+    "expenses.view",
+    "expenses.write",
+    "expenses.void",
     "receipts.view",
   ],
   auditor: [
@@ -88,6 +99,7 @@ const FALLBACK_PERMS_BY_ROLE = {
     "exports.download",
     "members.view",
     "contributions.view",
+    "expenses.view",
     "receipts.view",
     "audit.view",
   ],
@@ -519,7 +531,7 @@ export default function App() {
     hasPermission("branches.manage") ||
     hasPermission("roles.manage");
 
-  const canEditAnnouncements = isGlobalAdmin;
+  const canEditAnnouncements = isGlobalAdmin || hasPermission("announcements.write");
   const canWriteMembers = isGlobalAdmin || hasPermission("members.write");
   const canWriteDepartments = isGlobalAdmin || hasPermission("departments.write");
   const canAssignDeptRoles =
@@ -552,9 +564,9 @@ export default function App() {
   const canVoidContributions =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.void");
 
-  const canViewFinance = canViewAllContributions;
-  const canWriteFinance = canWriteContributions;
-  const canVoidFinance = canVoidContributions;
+  const canViewFinance = canViewAllContributions || hasPermission("expenses.view");
+  const canWriteFinance = canWriteContributions || hasPermission("expenses.write");
+  const canVoidFinance = canVoidContributions || hasPermission("expenses.void");
 
   const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
 
