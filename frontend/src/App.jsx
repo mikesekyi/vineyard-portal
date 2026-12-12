@@ -6,6 +6,7 @@ import EventsTab from "./components/EventsTab";
 import ContributionsTab from "./components/ContributionsTab";
 import FinanceTab, { formatMoney } from "./components/FinanceTab";
 import ExpensesTab from "./components/ExpensesTab";
+import SecurityTab from "./components/SecurityTab";
 import {
   MyProfileTab,
   MyContributionsTab,
@@ -263,23 +264,18 @@ export default function App() {
   const [usherMsg, setUsherMsg] = useState("");
   const [usherError, setUsherError] = useState("");
 
-  // Auth & Church Signup & Password Reset state
+  // Auth & Church Signup & Password Reset & 2FA Challenge state
   const [authMode, setAuthMode] = useState("login"); // "login" | "signup" | "forgot"
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [twoFactorChallengeToken, setTwoFactorChallengeToken] = useState("");
+  const [loginTwoFactorCode, setLoginTwoFactorCode] = useState("");
   const [signupForm, setSignupForm] = useState(EMPTY_SIGNUP_FORM);
   const [forgotIdentifier, setForgotIdentifier] = useState("");
   const [resetTokenInput, setResetTokenInput] = useState("");
   const [resetNewPassword, setResetNewPassword] = useState("");
   const [forgotMsg, setForgotMsg] = useState("");
   const [authError, setAuthError] = useState("");
-
-  // Change Password modal state
-  const [changePwOpen, setChangePwOpen] = useState(false);
-  const [currentPasswordInput, setCurrentPasswordInput] = useState("");
-  const [newPasswordInput, setNewPasswordInput] = useState("");
-  const [changePwMsg, setChangePwMsg] = useState("");
-  const [changePwError, setChangePwError] = useState("");
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState(
@@ -376,7 +372,7 @@ export default function App() {
   const [welfareDetails, setWelfareDetails] = useState("");
   const [welfareMsg, setWelfareMsg] = useState("");
 
-  // Branches, Organization Settings & Subscription state (with branch-level currency, timezone & details)
+  // Branches, Organization Settings & Subscription state
   const [newBranchName, setNewBranchName] = useState("");
   const [newBranchAddress, setNewBranchAddress] = useState("");
   const [newBranchPhone, setNewBranchPhone] = useState("");
@@ -635,14 +631,6 @@ export default function App() {
     return map;
   }, [categories]);
 
-  const authHeaders = useMemo(
-    () => ({
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    }),
-    [token]
-  );
-
   async function clearSessionState({ notice = "" } = {}) {
     try {
       if (refreshToken) {
@@ -661,6 +649,8 @@ export default function App() {
     localStorage.removeItem("vy_last_activity");
     setToken("");
     setRefreshToken("");
+    setTwoFactorChallengeToken("");
+    setLoginTwoFactorCode("");
     setMe(null);
     setMyProfile(null);
     setLeaderDeptIds(new Set());
@@ -888,6 +878,9 @@ export default function App() {
 
   function applySessionTokens(data) {
     setSessionNotice("");
+    setTwoFactorChallengeToken("");
+    setLoginTwoFactorCode("");
+    setPassword("");
     recordUserActivity();
     localStorage.setItem("vy_access_token", data.access_token);
     if (data.refresh_token) localStorage.setItem("vy_refresh_token", data.refresh_token);
@@ -1691,6 +1684,8 @@ export default function App() {
     e.preventDefault();
     setAuthError("");
     setSessionNotice("");
+    setTwoFactorChallengeToken("");
+    setLoginTwoFactorCode("");
     try {
       const data = await fetch(`${API_BASE}/api/auth/login`, {
         method: "POST",
@@ -1699,6 +1694,33 @@ export default function App() {
       }).then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.detail || "Login failed");
+        return d;
+      });
+      if (data?.requires_2fa && data?.challenge_token) {
+        setTwoFactorChallengeToken(data.challenge_token);
+        return;
+      }
+      applySessionTokens(data);
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleVerifyLoginTwoFactor(e) {
+    e.preventDefault();
+    if (!twoFactorChallengeToken) return;
+    setAuthError("");
+    try {
+      const data = await fetch(`${API_BASE}/api/auth/2fa/login-verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challenge_token: twoFactorChallengeToken,
+          code: loginTwoFactorCode.trim(),
+        }),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Two-factor verification failed");
         return d;
       });
       applySessionTokens(data);
@@ -1792,28 +1814,39 @@ export default function App() {
     }
   }
 
-  async function handleChangePassword(e) {
-    e.preventDefault();
-    setChangePwError("");
-    setChangePwMsg("");
-    try {
-      await apiFetch("/api/auth/change-password", {
-        method: "POST",
-        body: JSON.stringify({
-          current_password: currentPasswordInput,
-          new_password: newPasswordInput,
-        }),
-      });
-      setCurrentPasswordInput("");
-      setNewPasswordInput("");
-      setChangePwMsg("Password changed successfully.");
-      setTimeout(() => {
-        setChangePwOpen(false);
-        setChangePwMsg("");
-      }, 1000);
-    } catch (err) {
-      setChangePwError(err.message);
-    }
+  async function handleSecurityChangePassword({ current_password, new_password }) {
+    await apiFetch("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        current_password,
+        new_password,
+      }),
+    });
+    setMe((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+  }
+
+  async function handleStartTotpSetup() {
+    return apiFetch("/api/auth/2fa/setup", {
+      method: "POST",
+    });
+  }
+
+  async function handleVerifyTotpSetup(code) {
+    const res = await apiFetch("/api/auth/2fa/verify", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    setMe((prev) => (prev ? { ...prev, totp_enabled: Boolean(res?.enabled) } : prev));
+    return res;
+  }
+
+  async function handleDisableTotp(code) {
+    const res = await apiFetch("/api/auth/2fa/disable", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    setMe((prev) => (prev ? { ...prev, totp_enabled: Boolean(res?.enabled) } : prev));
+    return res;
   }
 
   async function handleCopyText(text, label = "Link") {
@@ -2235,42 +2268,44 @@ export default function App() {
   }
 
   async function handleRecordManualAttendance(e, overridePayload = null) {
-  e.preventDefault();
-  if (!selectedEventId) return;
-  const isGuest = overridePayload?.attendee_type === "guest";
-  const targetMemberId = isGuest ? null : overridePayload?.member_id || manualMemberId;
-  if (!isGuest && !targetMemberId) return;
-  if (isGuest && !String(overridePayload?.guest_name || "").trim()) return;
+    e.preventDefault();
+    if (!selectedEventId) return;
+    const isGuest = overridePayload?.attendee_type === "guest";
+    const targetMemberId = isGuest ? null : overridePayload?.member_id || manualMemberId;
+    if (!isGuest && !targetMemberId) return;
+    if (isGuest && !String(overridePayload?.guest_name || "").trim()) return;
 
-  setAttendanceMsg("");
-  try {
-    const body = isGuest
-      ? {
-          attendee_type: "guest",
-          guest_name: String(overridePayload.guest_name).trim(),
-          guest_phone: overridePayload.guest_phone ? String(overridePayload.guest_phone).trim() : null,
-          status: overridePayload.status || manualStatus,
-        }
-      : {
-          attendee_type: "member",
-          member_id: targetMemberId,
-          status: overridePayload?.status || manualStatus,
-        };
+    setAttendanceMsg("");
+    try {
+      const body = isGuest
+        ? {
+            attendee_type: "guest",
+            guest_name: String(overridePayload.guest_name).trim(),
+            guest_phone: overridePayload.guest_phone
+              ? String(overridePayload.guest_phone).trim()
+              : null,
+            status: overridePayload.status || manualStatus,
+          }
+        : {
+            attendee_type: "member",
+            member_id: targetMemberId,
+            status: overridePayload?.status || manualStatus,
+          };
 
-    await apiFetch(`/api/events/${selectedEventId}/attendance`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    setAttendanceMsg(
-      isGuest
-        ? `Guest "${body.guest_name}" attendance recorded.`
-        : "Manual attendance recorded."
-    );
-    await loadEventsAndAttendance(selectedEventId);
-  } catch (err) {
-    setAttendanceMsg(err.message);
+      await apiFetch(`/api/events/${selectedEventId}/attendance`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      setAttendanceMsg(
+        isGuest
+          ? `Guest "${body.guest_name}" attendance recorded.`
+          : "Manual attendance recorded."
+      );
+      await loadEventsAndAttendance(selectedEventId);
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
   }
-}
 
   async function submitScannedQrPayload(rawPayload) {
     if (!selectedEventId || !rawPayload.trim()) return;
@@ -2753,6 +2788,7 @@ export default function App() {
       },
       { key: "branches", label: "Branches & Settings", allowed: canManageBranchesAndChurch },
       { key: "roles", label: "Roles & Permissions", allowed: canManageRoles },
+      { key: "security", label: "Security", allowed: true },
     ];
     return items.filter((item) => item.allowed);
   }, [
@@ -3072,7 +3108,9 @@ export default function App() {
               The VineYard
             </h1>
             <p className="text-sm font-medium text-emerald-700 mt-1">
-              {authMode === "signup"
+              {twoFactorChallengeToken
+                ? "Two-Factor Verification"
+                : authMode === "signup"
                 ? "Create Church Account"
                 : authMode === "forgot"
                 ? "Reset Password"
@@ -3092,68 +3130,111 @@ export default function App() {
           )}
           {authError && <p className="text-sm text-rose-600">{authError}</p>}
 
-          {authMode === "login" && (
-            <form onSubmit={handleLogin} className="space-y-4">
+          {twoFactorChallengeToken ? (
+            <form onSubmit={handleVerifyLoginTwoFactor} className="space-y-4">
+              <p className="text-xs text-emerald-800">
+                Enter the 6-digit code from your authenticator app or a recovery code to finish signing in.
+              </p>
               <div>
-                <label className="block text-sm font-medium text-emerald-950">Email or Phone</label>
+                <label className="block text-sm font-medium text-emerald-950">
+                  Authenticator / Recovery Code
+                </label>
                 <input
                   type="text"
+                  inputMode="numeric"
                   required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-              <div>
-                <div className="flex items-center justify-between">
-                  <label className="block text-sm font-medium text-emerald-950">Password</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode("forgot");
-                      setAuthError("");
-                      setSessionNotice("");
-                      setForgotMsg("");
-                      setForgotIdentifier(identifier);
-                    }}
-                    className="text-xs font-medium text-emerald-700 hover:underline"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                  value={loginTwoFactorCode}
+                  onChange={(e) => setLoginTwoFactorCode(e.target.value)}
+                  placeholder="123456"
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none focus:border-emerald-500"
                 />
               </div>
               <button
                 type="submit"
                 className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700"
               >
-                Sign In
+                Verify & Sign In
               </button>
-
-              <p className="text-center text-xs text-emerald-900 pt-1">
-                Don&apos;t have an account yet?{" "}
+              <div className="text-center pt-1">
                 <button
                   type="button"
                   onClick={() => {
-                    setAuthMode("signup");
+                    setTwoFactorChallengeToken("");
+                    setLoginTwoFactorCode("");
                     setAuthError("");
-                    setSessionNotice("");
                   }}
-                  className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+                  className="text-xs font-medium text-emerald-700 underline"
                 >
-                  Sign up instead
+                  Back to Sign In
                 </button>
-              </p>
+              </div>
             </form>
+          ) : (
+            authMode === "login" && (
+              <form onSubmit={handleLogin} className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-emerald-950">
+                    Email or Phone
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className="block text-sm font-medium text-emerald-950">Password</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode("forgot");
+                        setAuthError("");
+                        setSessionNotice("");
+                        setForgotMsg("");
+                        setForgotIdentifier(identifier);
+                      }}
+                      className="text-xs font-medium text-emerald-700 hover:underline"
+                    >
+                      Forgot Password?
+                    </button>
+                  </div>
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700"
+                >
+                  Sign In
+                </button>
+
+                <p className="text-center text-xs text-emerald-900 pt-1">
+                  Don&apos;t have an account yet?{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("signup");
+                      setAuthError("");
+                      setSessionNotice("");
+                    }}
+                    className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+                  >
+                    Sign up instead
+                  </button>
+                </p>
+              </form>
+            )
           )}
 
-          {authMode === "forgot" && (
+          {!twoFactorChallengeToken && authMode === "forgot" && (
             <div className="space-y-4">
               <form onSubmit={handleRequestPasswordReset} className="space-y-3">
                 <div>
@@ -3232,7 +3313,7 @@ export default function App() {
             </div>
           )}
 
-          {authMode === "signup" && (
+          {!twoFactorChallengeToken && authMode === "signup" && (
             <form onSubmit={handleChurchSignup} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -3390,69 +3471,6 @@ export default function App() {
           {appBarTitle}
         </span>
       </header>
-
-      {/* Change Password Modal */}
-      {changePwOpen && (
-        <div className="no-print fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleChangePassword}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">Change Password</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setChangePwOpen(false);
-                  setChangePwError("");
-                  setChangePwMsg("");
-                }}
-                className="text-xs text-emerald-700 underline"
-              >
-                Close
-              </button>
-            </div>
-            {changePwError && <p className="text-xs text-rose-600">{changePwError}</p>}
-            {changePwMsg && <p className="text-xs text-emerald-700 font-medium">{changePwMsg}</p>}
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">Current Password</label>
-              <input
-                type="password"
-                required
-                value={currentPasswordInput}
-                onChange={(e) => setCurrentPasswordInput(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">New Password</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={newPasswordInput}
-                onChange={(e) => setNewPasswordInput(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setChangePwOpen(false)}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-              >
-                Update Password
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {/* Printable Receipt Modal */}
       {receiptModalData && (
@@ -3708,18 +3726,6 @@ export default function App() {
               <div className="px-3 py-1 text-xs font-medium text-emerald-900 truncate">
                 {me?.full_name || "User"} ({roleName || "role"})
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setDrawerOpen(false);
-                  setChangePwError("");
-                  setChangePwMsg("");
-                  setChangePwOpen(true);
-                }}
-                className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-emerald-800 hover:bg-emerald-50"
-              >
-                Change Password
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -4275,6 +4281,17 @@ export default function App() {
                 setEditRolePerms((prev) => togglePermInList(prev, perm))
               }
               onSaveRolePermissions={handleSaveRolePermissions}
+            />
+          )}
+
+          {activeTab === "security" && (
+            <SecurityTab
+              userEmail={me?.email || me?.phone || ""}
+              twoFactorEnabled={Boolean(me?.totp_enabled)}
+              onChangePassword={handleSecurityChangePassword}
+              onStartTotpSetup={handleStartTotpSetup}
+              onVerifyTotpSetup={handleVerifyTotpSetup}
+              onDisableTotp={handleDisableTotp}
             />
           )}
         </main>
