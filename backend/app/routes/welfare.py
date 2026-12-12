@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.models.church import Role
-from app.models.member import Department, Member
+from app.models.member import Department, Member, MemberDepartment
 from app.models.user import User
 from app.models.welfare import WelfareReport
 from app.security.dependencies import (
@@ -33,6 +33,7 @@ WELFARE_OFFICER_ROLES = (
 )
 
 BRANCH_SCOPED_WELFARE_ROLES = {"welfare_admin", "welfare_officer"}
+DEPT_LEADER_ROLES = {"hod", "assistant_hod"}
 
 ALLOWED_CASE_STATUSES = {"open", "no_response", "closed"}
 
@@ -58,6 +59,44 @@ def _enforce_officer_branch_access(db: Session, user: User, target_branch_id: UU
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Welfare officers can only access reports for their assigned branch.",
         )
+
+
+def _is_dept_leader_for_report(db: Session, user: User, report: WelfareReport) -> bool:
+    if not getattr(report, "department_id", None):
+        return False
+    linked_member = db.scalar(
+        select(Member).where(
+            Member.user_id == user.id,
+            Member.church_id == user.church_id,
+        )
+    )
+    if linked_member is None:
+        return False
+    rows = list(
+        db.scalars(
+            select(MemberDepartment).where(
+                MemberDepartment.member_id == linked_member.id,
+                MemberDepartment.department_id == report.department_id,
+                MemberDepartment.church_id == user.church_id,
+            )
+        ).all()
+    )
+    return any(str(r.role or "").strip().lower() in DEPT_LEADER_ROLES for r in rows)
+
+
+def _enforce_case_update_permission(db: Session, user: User, report: WelfareReport) -> bool:
+    role_name = _get_user_role_name(db, user)
+    if role_name in WELFARE_OFFICER_ROLES:
+        _enforce_officer_branch_access(db, user, report.branch_id)
+        return False
+
+    if _is_dept_leader_for_report(db, user, report):
+        return True
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Insufficient permissions for this action",
+    )
 
 
 def _normalize_case_status(raw_status: str | None) -> str | None:
@@ -217,7 +256,7 @@ def update_welfare_case(
     report_id: UUID,
     payload: WelfareCaseUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(*WELFARE_OFFICER_ROLES)),
+    current_user: User = Depends(get_current_user),
 ):
     w = (
         db.query(WelfareReport)
@@ -227,24 +266,28 @@ def update_welfare_case(
     if not w:
         raise HTTPException(status_code=404, detail="Welfare report not found.")
 
-    _enforce_officer_branch_access(db, current_user, w.branch_id)
+    is_dept_hod_actor = _enforce_case_update_permission(db, current_user, w)
 
     now = datetime.now(timezone.utc)
     actor_name = (
         getattr(current_user, "full_name", None)
         or getattr(current_user, "email", None)
-        or "Welfare Officer"
+        or ("Department HOD" if is_dept_hod_actor else "Welfare Officer")
     )
     feedback_text = (payload.feedback or payload.notes or "").strip()
 
     if payload.take_up:
-        w.stage = "welfare_officer"
+        if not is_dept_hod_actor:
+            w.stage = "welfare_officer"
         if not w.status or w.status == "escalated":
             w.status = "open"
 
     if feedback_text:
-        w.welfare_admin_notes = _append_feedback_log(w.welfare_admin_notes, feedback_text, actor_name)
-        w.stage = "welfare_officer"
+        if is_dept_hod_actor:
+            w.hod_notes = _append_feedback_log(w.hod_notes, feedback_text, actor_name)
+        else:
+            w.welfare_admin_notes = _append_feedback_log(w.welfare_admin_notes, feedback_text, actor_name)
+            w.stage = "welfare_officer"
 
     normalized_status = _normalize_case_status(payload.status)
     if normalized_status:
@@ -252,10 +295,15 @@ def update_welfare_case(
         if normalized_status == "closed":
             w.stage = "closed"
         elif w.stage == "closed":
-            w.stage = "welfare_officer"
+            w.stage = "hod" if is_dept_hod_actor else "welfare_officer"
 
-    w.welfare_reviewed_by = current_user.id
-    w.welfare_reviewed_at = now
+    if is_dept_hod_actor:
+        w.hod_reviewed_by = current_user.id
+        w.hod_reviewed_at = now
+    else:
+        w.welfare_reviewed_by = current_user.id
+        w.welfare_reviewed_at = now
+
     w.updated_at = now
 
     db.commit()

@@ -38,6 +38,9 @@ export default function EventsTab({
   events,
   memberAttendanceByEventId,
   isStaffCheckInOperator,
+  isAnyDeptLeader = false,
+  leaderDeptIds = new Set(),
+  assignedDeptIds = new Set(),
   canWriteEvents,
   isGlobalAdmin,
   isBranchScopedUser = false,
@@ -97,10 +100,35 @@ export default function EventsTab({
       lockedBranchId
     : "";
 
+  const isDeptOnlyOperator = Boolean(isStaffCheckInOperator && !isGlobalAdmin && isAnyDeptLeader);
+
+  const allowedDeptSet = useMemo(() => {
+    const merged = new Set();
+    if (leaderDeptIds && typeof leaderDeptIds[Symbol.iterator] === "function") {
+      for (const id of leaderDeptIds) merged.add(String(id));
+    }
+    if (assignedDeptIds && typeof assignedDeptIds[Symbol.iterator] === "function") {
+      for (const id of assignedDeptIds) merged.add(String(id));
+    }
+    return merged;
+  }, [leaderDeptIds, assignedDeptIds]);
+
+  const scopedRawEvents = useMemo(() => {
+    const list = Array.isArray(events) ? events : [];
+    if (!isDeptOnlyOperator) return list;
+    return list.filter((ev) => {
+      const deptId = ev?.department_id ? String(ev.department_id) : "";
+      return deptId && allowedDeptSet.has(deptId);
+    });
+  }, [events, isDeptOnlyOperator, allowedDeptSet]);
+
   const showQrInputBar =
     qrCameraOpen || scannerInputOpen || Boolean((memberQrPayloadInput || "").trim());
 
-  const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
+  const sortedEvents = useMemo(
+    () => sortEventsNewestFirst(scopedRawEvents),
+    [scopedRawEvents]
+  );
 
   const filteredEventsList = useMemo(() => {
     const q = eventSearchQuery.trim().toLowerCase();
@@ -645,9 +673,9 @@ export default function EventsTab({
             Events & Attendance
           </h2>
           <p className="text-sm text-emerald-800/80">
-            View scheduled events (newest first), scan member QR codes with
-            front/back camera, share usher check-in links, and follow up on
-            truant members.
+            {isDeptOnlyOperator
+              ? "Events and attendance for your assigned department(s)."
+              : "View scheduled events (newest first), scan member QR codes with front/back camera, share usher check-in links, and follow up on truant members."}
           </p>
         </div>
         {canWriteEvents && (
@@ -776,7 +804,9 @@ export default function EventsTab({
                   className="py-6 px-4 text-center text-emerald-800/70"
                 >
                   {sortedEvents.length === 0
-                    ? "No events scheduled yet."
+                    ? isDeptOnlyOperator
+                      ? "No department events scheduled for your department yet."
+                      : "No events scheduled yet."
                     : "No events match your current filter."}
                 </td>
               </tr>

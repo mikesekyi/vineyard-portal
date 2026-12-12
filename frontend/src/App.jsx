@@ -4319,6 +4319,9 @@ export default function App() {
               branchNameById={branchNameById}
               isStaffCheckInOperator={isStaffCheckInOperator}
               isGlobalAdmin={isGlobalAdmin}
+              isAnyDeptLeader={isAnyDeptLeader}
+              leaderDeptIds={leaderDeptIds}
+              assignedDeptIds={assignedDeptIds}
               isBranchScopedUser={isBranchScopedUser}
               scopedBranchId={scopedBranchId}
               canWriteEvents={canWriteEvents}
