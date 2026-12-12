@@ -13,9 +13,33 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.connection import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin
+
+
+class FamilyGroup(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "family_groups"
+    __table_args__ = (
+        UniqueConstraint("id", "church_id", name="uq_family_groups_id_church"),
+        ForeignKeyConstraint(
+            ["branch_id", "church_id"],
+            ["branches.id", "branches.church_id"],
+            name="fk_family_groups_branch_church",
+        ),
+    )
+
+    church_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("churches.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    branch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    family_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    members: Mapped[list["Member"]] = relationship(back_populates="family_group")
 
 
 class Department(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
@@ -65,6 +89,13 @@ class Member(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     branch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    family_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("family_groups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    family_role: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     first_name: Mapped[str] = mapped_column(String(100), nullable=False)
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
     phone: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -80,6 +111,8 @@ class Member(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
         default=lambda: secrets.token_urlsafe(12),
     )
+
+    family_group: Mapped[Optional["FamilyGroup"]] = relationship(back_populates="members")
 
 
 class MemberDepartment(CreatedAtMixin, Base):

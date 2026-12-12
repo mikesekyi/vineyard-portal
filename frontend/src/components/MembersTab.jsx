@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useState } from "react";
 
 export default function MembersTab({
   members,
   branches,
   users,
+  familyGroups = [],
   branchNameById,
   canWriteMembers,
   canViewAllContributions,
@@ -42,7 +43,59 @@ export default function MembersTab({
   onStartEditMember,
   onCloseMemberModal,
   onSaveMember,
+  onCreateFamilyGroup,
 }) {
+  const [newFamilyName, setNewFamilyName] = useState("");
+  const [creatingFamily, setCreatingFamily] = useState(false);
+
+  const familyNameById = Object.fromEntries(
+    (familyGroups || []).map((fg) => [String(fg.id), fg.family_name])
+  );
+
+  const relatedFamilyMembers = (() => {
+    if (!viewedMember) return [];
+    if (Array.isArray(viewedMember.family_members) && viewedMember.family_members.length > 0) {
+      return viewedMember.family_members;
+    }
+    if (!viewedMember.family_id) return [];
+    return (members || []).filter(
+      (m) =>
+        String(m.family_id || "") === String(viewedMember.family_id) &&
+        String(m.id) !== String(viewedMember.id)
+    );
+  })();
+
+  function handleFamilyRoleChange(nextRole) {
+    const normalized = nextRole;
+    const isDependent = ["child", "dependent"].includes(
+      String(normalized || "").toLowerCase()
+    );
+    onChangeMemberForm((p) => ({
+      ...p,
+      family_role: normalized,
+      ...(memberModalMode === "create" && isDependent && !p.user_id
+        ? { user_id: "" }
+        : {}),
+    }));
+  }
+
+  async function handleQuickCreateFamilyGroup() {
+    if (!newFamilyName.trim() || typeof onCreateFamilyGroup !== "function") return;
+    setCreatingFamily(true);
+    try {
+      const created = await onCreateFamilyGroup({
+        branch_id: memberForm.branch_id || branches?.[0]?.id || null,
+        family_name: newFamilyName.trim(),
+      });
+      if (created?.id) {
+        onChangeMemberForm((p) => ({ ...p, family_id: String(created.id) }));
+      }
+      setNewFamilyName("");
+    } finally {
+      setCreatingFamily(false);
+    }
+  }
+
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -326,6 +379,26 @@ export default function MembersTab({
                 <span className="text-xs text-emerald-700 block">Membership Status</span>
                 <span className="font-medium">{viewedMember.membership_status || "active"}</span>
               </div>
+              <div>
+                <span className="text-xs text-emerald-700 block">Family Group</span>
+                <span className="font-medium">
+                  {viewedMember.family_name ||
+                    (viewedMember.family_id && familyNameById[String(viewedMember.family_id)]) ||
+                    "Not assigned"}
+                </span>
+              </div>
+              <div>
+                <span className="text-xs text-emerald-700 block">Household Role</span>
+                <span className="font-medium capitalize">
+                  {viewedMember.family_role || "—"}
+                </span>
+              </div>
+              <div>
+                <span className="text-xs text-emerald-700 block">Portal Login</span>
+                <span className="font-medium">
+                  {viewedMember.user_id ? "Linked account" : "No login (dependent/unlinked)"}
+                </span>
+              </div>
               {(viewedMember.inactive_reason || inactiveReasons?.[String(viewedMember.id)]) && (
                 <div className="sm:col-span-2 md:col-span-3">
                   <span className="text-xs text-emerald-700 block">Inactive Reason</span>
@@ -352,6 +425,59 @@ export default function MembersTab({
                         .join(", ")
                     : "No departments assigned"}
                 </span>
+              </div>
+
+              {/* Family & Household Members Block */}
+              <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-emerald-100 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-emerald-900">
+                    Family & Dependents ({relatedFamilyMembers.length})
+                  </span>
+                </div>
+                {relatedFamilyMembers.length === 0 ? (
+                  <p className="text-xs text-emerald-800/70">
+                    {viewedMember.family_id
+                      ? "No other members linked to this family group yet."
+                      : "Assign a family group when creating or editing this member to link parents, spouses, or dependent children."}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-emerald-50 rounded-lg border border-emerald-100 bg-emerald-50/20 px-3">
+                    {relatedFamilyMembers.map((rel) => {
+                      const relName =
+                        rel.full_name ||
+                        `${rel.first_name || ""} ${rel.last_name || ""}`.trim();
+                      const fullMemberObj =
+                        (members || []).find((m) => String(m.id) === String(rel.id)) || rel;
+                      return (
+                        <div
+                          key={rel.id}
+                          className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-medium text-emerald-950">{relName}</span>
+                            {rel.family_role && (
+                              <span className="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 capitalize">
+                                {rel.family_role}
+                              </span>
+                            )}
+                            {rel.date_of_birth && (
+                              <span className="ml-2 text-emerald-700">
+                                DOB: {rel.date_of_birth}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onViewMemberDetails(fullMemberObj)}
+                            className="px-2 py-0.5 rounded border border-emerald-200 bg-white text-emerald-900 font-medium hover:bg-emerald-50"
+                          >
+                            Open Profile
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-emerald-100 flex flex-col sm:flex-row items-start sm:items-center gap-4">
@@ -583,6 +709,66 @@ export default function MembersTab({
                 />
               </div>
             )}
+
+            {/* Family Group & Household Role */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-lg bg-emerald-50/40 border border-emerald-100">
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Family Group (Optional)
+                </label>
+                <select
+                  value={memberForm.family_id || ""}
+                  onChange={(e) =>
+                    onChangeMemberForm((p) => ({ ...p, family_id: e.target.value }))
+                  }
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">No family group</option>
+                  {(familyGroups || []).map((fg) => (
+                    <option key={fg.id} value={fg.id}>
+                      {fg.family_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Household Role
+                </label>
+                <select
+                  value={memberForm.family_role || ""}
+                  onChange={(e) => handleFamilyRoleChange(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Select role (optional)</option>
+                  <option value="head">Head / Parent</option>
+                  <option value="spouse">Spouse</option>
+                  <option value="child">Child (No login by default)</option>
+                  <option value="dependent">Dependent (No login by default)</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+
+              {typeof onCreateFamilyGroup === "function" && (
+                <div className="md:col-span-2 flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={newFamilyName}
+                    onChange={(e) => setNewFamilyName(e.target.value)}
+                    placeholder="New family group name, e.g., The Mensah Family"
+                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={creatingFamily || !newFamilyName.trim()}
+                    onClick={handleQuickCreateFamilyGroup}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 disabled:opacity-50 shrink-0"
+                  >
+                    {creatingFamily ? "Adding..." : "+ Add Family Group"}
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>

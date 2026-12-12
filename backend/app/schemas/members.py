@@ -5,6 +5,35 @@ import uuid
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class FamilyGroupCreate(BaseModel):
+    branch_id: uuid.UUID
+    family_name: str = Field(..., min_length=1, max_length=150)
+    notes: Optional[str] = None
+
+
+class FamilyGroupResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    church_id: uuid.UUID
+    branch_id: uuid.UUID
+    family_name: str
+    notes: Optional[str] = None
+
+
+class FamilyMemberSummary(BaseModel):
+    id: uuid.UUID
+    first_name: str
+    last_name: str
+    full_name: str
+    family_role: Optional[str] = None
+    date_of_birth: Optional[date] = None
+    gender: Optional[str] = None
+    phone: Optional[str] = None
+    membership_status: str = "active"
+    has_login: bool = False
+
+
 class DepartmentCreate(BaseModel):
     branch_id: uuid.UUID
     name: str = Field(..., min_length=2, max_length=150)
@@ -29,6 +58,8 @@ class DepartmentResponse(BaseModel):
 class MemberCreate(BaseModel):
     branch_id: uuid.UUID
     user_id: Optional[uuid.UUID] = None
+    family_id: Optional[uuid.UUID] = None
+    family_role: Optional[str] = Field(default=None, max_length=50)
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
     phone: str = Field(..., min_length=4, max_length=20)
@@ -42,6 +73,8 @@ class MemberCreate(BaseModel):
 class MemberUpdate(BaseModel):
     branch_id: Optional[uuid.UUID] = None
     user_id: Optional[uuid.UUID] = None
+    family_id: Optional[uuid.UUID] = None
+    family_role: Optional[str] = Field(default=None, max_length=50)
     first_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     last_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     phone: Optional[str] = Field(default=None, min_length=4, max_length=20)
@@ -49,7 +82,7 @@ class MemberUpdate(BaseModel):
     gender: Optional[str] = Field(default=None, max_length=20)
     date_of_birth: Optional[date] = None
     address: Optional[str] = None
-    membership_status: Optional[str] = Field(default=None, max_length=50)
+    membership_status: Optional[str] = Field(default=None, min_length=1, max_length=50)
 
 
 class MemberResponse(BaseModel):
@@ -59,6 +92,10 @@ class MemberResponse(BaseModel):
     church_id: uuid.UUID
     branch_id: uuid.UUID
     user_id: Optional[uuid.UUID] = None
+    family_id: Optional[uuid.UUID] = None
+    family_role: Optional[str] = None
+    family_name: Optional[str] = None
+    family_members: list[FamilyMemberSummary] = []
     first_name: str
     last_name: str
     phone: str

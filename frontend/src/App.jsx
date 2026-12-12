@@ -115,6 +115,8 @@ const FALLBACK_PERMS_BY_ROLE = {
 const EMPTY_MEMBER_FORM = {
   branch_id: "",
   user_id: "",
+  family_id: "",
+  family_role: "",
   first_name: "",
   last_name: "",
   phone: "",
@@ -306,8 +308,9 @@ export default function App() {
   const [recentContributions, setRecentContributions] = useState([]);
   const [recentContribCategoryFilter, setRecentContribCategoryFilter] = useState("");
 
-  // Members & Directory state
+  // Members, Family Groups & Directory state
   const [members, setMembers] = useState([]);
+  const [familyGroups, setFamilyGroups] = useState([]);
   const [inactiveReasons, setInactiveReasons] = useState({});
   const [memberInviteLinks, setMemberInviteLinks] = useState({});
   const [latestCreatedInvite, setLatestCreatedInvite] = useState(null);
@@ -959,6 +962,35 @@ export default function App() {
     return mem;
   }
 
+  async function loadFamilyGroups(branchId = "") {
+    if (!token) return [];
+    const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : "";
+    const rows = await apiFetch(`/api/family-groups${qs}`).catch(() => []);
+    const list = Array.isArray(rows) ? rows : [];
+    setFamilyGroups(list);
+    return list;
+  }
+
+  async function handleCreateFamilyGroup(payload) {
+    setMemberMsg("");
+    const branchTarget =
+      payload?.branch_id ||
+      memberForm.branch_id ||
+      memberBranchFilter ||
+      (branches[0] ? String(branches[0].id) : null);
+    const created = await apiFetch("/api/family-groups", {
+      method: "POST",
+      body: JSON.stringify({
+        branch_id: branchTarget,
+        family_name: String(payload?.family_name || "").trim(),
+        notes: payload?.notes ? String(payload.notes).trim() : null,
+      }),
+    });
+    await loadFamilyGroups();
+    setMemberMsg(`Created family group "${created.family_name}".`);
+    return created;
+  }
+
   async function loadMembers() {
     if (!token) return;
     const params = new URLSearchParams();
@@ -966,7 +998,10 @@ export default function App() {
     if (memberStatusFilter) params.set("membership_status", memberStatusFilter);
     if (memberSearch.trim()) params.set("q", memberSearch.trim());
     const qs = params.toString() ? `?${params.toString()}` : "";
-    const rows = await apiFetch(`/api/members${qs}`).catch(() => []);
+    const [rows] = await Promise.all([
+      apiFetch(`/api/members${qs}`).catch(() => []),
+      loadFamilyGroups(),
+    ]);
     const list = sortMembersAlphabetically(rows);
     setMembers(list);
     if (!assignMemberId && list.length > 0) setAssignMemberId(String(list[0].id));
@@ -1995,6 +2030,8 @@ export default function App() {
     setMemberForm({
       branch_id: member.branch_id ? String(member.branch_id) : "",
       user_id: member.user_id ? String(member.user_id) : "",
+      family_id: member.family_id ? String(member.family_id) : "",
+      family_role: member.family_role || "",
       first_name: member.first_name || "",
       last_name: member.last_name || "",
       phone: member.phone || "",
@@ -2100,9 +2137,17 @@ export default function App() {
   async function handleSaveMember(e) {
     e.preventDefault();
     setMemberMsg("");
+    const normalizedFamilyRole = (memberForm.family_role || "").trim().toLowerCase() || null;
+    const isDependentChild =
+      memberModalMode === "create" &&
+      ["child", "dependent"].includes(normalizedFamilyRole || "") &&
+      !memberForm.user_id;
+
     const payload = {
       branch_id: memberForm.branch_id || null,
-      user_id: memberForm.user_id || null,
+      user_id: isDependentChild ? null : memberForm.user_id || null,
+      family_id: memberForm.family_id || null,
+      family_role: normalizedFamilyRole,
       first_name: memberForm.first_name.trim(),
       last_name: memberForm.last_name.trim(),
       phone: memberForm.phone.trim(),
@@ -2144,6 +2189,10 @@ export default function App() {
             inviteUrl: inviteLink,
           });
           setMemberMsg(`Member "${fullName}" created. Login invite link ready below.`);
+        } else if (isDependentChild) {
+          setMemberMsg(
+            `Dependent member "${fullName}" created without a login account.`
+          );
         } else {
           setMemberMsg(`Member "${fullName}" created.`);
         }
@@ -3814,6 +3863,7 @@ export default function App() {
               members={members}
               branches={branches}
               users={users}
+              familyGroups={familyGroups}
               branchNameById={branchNameById}
               canWriteMembers={canWriteMembers}
               canViewAllContributions={canViewAllContributions}
@@ -3856,6 +3906,7 @@ export default function App() {
               onStartEditMember={handleStartEditMember}
               onCloseMemberModal={closeMemberModal}
               onSaveMember={handleSaveMember}
+              onCreateFamilyGroup={handleCreateFamilyGroup}
             />
           )}
 

@@ -9,13 +9,16 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.models.audit import AuditLog
 from app.models.church import Branch, Role
-from app.models.member import Department, Member, MemberDepartment
+from app.models.member import Department, FamilyGroup, Member, MemberDepartment
 from app.models.user import User
 from app.routes.auth import create_member_invite_link
 from app.schemas.members import (
     DepartmentCreate,
     DepartmentResponse,
     DepartmentUpdate,
+    FamilyGroupCreate,
+    FamilyGroupResponse,
+    FamilyMemberSummary,
     MemberCreate,
     MemberDepartmentResponse,
     MemberResponse,
@@ -37,6 +40,7 @@ router = APIRouter(
 
 STAFF_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 DIRECTORY_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin")
+DEPENDENT_FAMILY_ROLES = {"child", "dependent"}
 
 
 def _serialize_department(dept: Department) -> dict:
@@ -49,12 +53,24 @@ def _serialize_department(dept: Department) -> dict:
     }
 
 
+def _serialize_family_group(fg: FamilyGroup) -> dict:
+    return {
+        "id": str(fg.id),
+        "church_id": str(fg.church_id),
+        "branch_id": str(fg.branch_id),
+        "family_name": fg.family_name,
+        "notes": fg.notes,
+    }
+
+
 def _serialize_member(member: Member) -> dict:
     return {
         "id": str(member.id),
         "church_id": str(member.church_id),
         "branch_id": str(member.branch_id),
         "user_id": str(member.user_id) if member.user_id else None,
+        "family_id": str(member.family_id) if member.family_id else None,
+        "family_role": member.family_role,
         "first_name": member.first_name,
         "last_name": member.last_name,
         "phone": member.phone,
@@ -68,6 +84,50 @@ def _serialize_member(member: Member) -> dict:
     }
 
 
+def _attach_family_context(db: Session, member: Member, church_id: uuid.UUID) -> Member:
+    if member.family_id is None:
+        setattr(member, "family_name", None)
+        setattr(member, "family_members", [])
+        return member
+
+    fg = db.scalar(
+        select(FamilyGroup).where(
+            FamilyGroup.id == member.family_id,
+            FamilyGroup.church_id == church_id,
+        )
+    )
+    setattr(member, "family_name", fg.family_name if fg else None)
+
+    relatives = list(
+        db.scalars(
+            select(Member)
+            .where(
+                Member.family_id == member.family_id,
+                Member.church_id == church_id,
+                Member.id != member.id,
+            )
+            .order_by(Member.last_name.asc(), Member.first_name.asc())
+        ).all()
+    )
+    summaries = [
+        FamilyMemberSummary(
+            id=rel.id,
+            first_name=rel.first_name,
+            last_name=rel.last_name,
+            full_name=f"{rel.first_name} {rel.last_name}".strip(),
+            family_role=rel.family_role,
+            date_of_birth=rel.date_of_birth,
+            gender=rel.gender,
+            phone=rel.phone,
+            membership_status=rel.membership_status,
+            has_login=rel.user_id is not None,
+        )
+        for rel in relatives
+    ]
+    setattr(member, "family_members", summaries)
+    return member
+
+
 def _ensure_branch_in_church(db: Session, branch_id: uuid.UUID, church_id: uuid.UUID) -> Branch:
     branch = db.scalar(
         select(Branch).where(Branch.id == branch_id, Branch.church_id == church_id)
@@ -78,6 +138,20 @@ def _ensure_branch_in_church(db: Session, branch_id: uuid.UUID, church_id: uuid.
             detail="Branch not found in this church",
         )
     return branch
+
+
+def _ensure_family_group_in_church(
+    db: Session, family_id: uuid.UUID, church_id: uuid.UUID
+) -> FamilyGroup:
+    fg = db.scalar(
+        select(FamilyGroup).where(FamilyGroup.id == family_id, FamilyGroup.church_id == church_id)
+    )
+    if fg is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Family group not found in this church",
+        )
+    return fg
 
 
 def _ensure_user_in_church(db: Session, user_id: uuid.UUID, church_id: uuid.UUID) -> User:
@@ -99,6 +173,54 @@ def _user_has_staff_role(db: Session, current_user: User) -> bool:
             return True
     role_row = db.scalar(select(Role).where(Role.id == current_user.role_id))
     return bool(role_row and (role_row.name or "").strip().lower() in STAFF_ROLES)
+
+
+# --- Family Groups ---
+
+@router.get("/family-groups", response_model=list[FamilyGroupResponse])
+def list_family_groups(
+    branch_id: uuid.UUID | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[FamilyGroup]:
+    stmt = select(FamilyGroup).where(FamilyGroup.church_id == current_user.church_id)
+    if branch_id is not None:
+        stmt = stmt.where(FamilyGroup.branch_id == branch_id)
+    stmt = stmt.order_by(FamilyGroup.family_name.asc())
+    return list(db.scalars(stmt).all())
+
+
+@router.post("/family-groups", response_model=FamilyGroupResponse, status_code=status.HTTP_201_CREATED)
+def create_family_group(
+    payload: FamilyGroupCreate,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> FamilyGroup:
+    _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
+
+    fg = FamilyGroup(
+        church_id=current_user.church_id,
+        branch_id=payload.branch_id,
+        family_name=payload.family_name.strip(),
+        notes=payload.notes.strip() if payload.notes else None,
+    )
+    db.add(fg)
+    db.flush()
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=fg.branch_id,
+            user_id=current_user.id,
+            action="family_group.created",
+            table_name="family_groups",
+            record_id=fg.id,
+            new_value=_serialize_family_group(fg),
+        )
+    )
+    db.commit()
+    db.refresh(fg)
+    return fg
 
 
 # --- Departments ---
@@ -256,7 +378,8 @@ def list_members(
             )
         )
     stmt = stmt.order_by(Member.last_name.asc(), Member.first_name.asc())
-    return list(db.scalars(stmt).all())
+    rows = list(db.scalars(stmt).all())
+    return [_attach_family_context(db, m, current_user.church_id) for m in rows]
 
 
 @router.get("/members/{member_id}", response_model=MemberResponse)
@@ -273,7 +396,7 @@ def get_member(
     )
     if member is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
-    return member
+    return _attach_family_context(db, member, current_user.church_id)
 
 
 @router.post("/members", response_model=MemberResponse, status_code=status.HTTP_201_CREATED)
@@ -284,9 +407,19 @@ def create_member(
 ) -> Member:
     _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
 
+    if payload.family_id is not None:
+        _ensure_family_group_in_church(db, payload.family_id, current_user.church_id)
+
     explicit_user: User | None = None
     if payload.user_id is not None:
         explicit_user = _ensure_user_in_church(db, payload.user_id, current_user.church_id)
+
+    clean_family_role = (
+        payload.family_role.strip().lower() if payload.family_role and payload.family_role.strip() else None
+    )
+    is_dependent_without_login = (
+        clean_family_role in DEPENDENT_FAMILY_ROLES and explicit_user is None
+    )
 
     clean_email = payload.email.lower().strip() if payload.email else None
     clean_phone = payload.phone.strip()
@@ -295,6 +428,8 @@ def create_member(
         church_id=current_user.church_id,
         branch_id=payload.branch_id,
         user_id=explicit_user.id if explicit_user else None,
+        family_id=payload.family_id,
+        family_role=clean_family_role,
         first_name=payload.first_name.strip(),
         last_name=payload.last_name.strip(),
         phone=clean_phone,
@@ -315,11 +450,11 @@ def create_member(
             detail="Member conflict with existing linked user or constraints",
         )
 
-    member_role = db.scalar(select(Role).where(Role.name == "member"))
     invite_url: str | None = None
+    member_role = db.scalar(select(Role).where(Role.name == "member"))
     linked_user: User | None = explicit_user
 
-    if member_role is not None:
+    if not is_dependent_without_login and member_role is not None:
         if linked_user is None and (clean_email or clean_phone):
             conditions = []
             if clean_email:
@@ -379,6 +514,7 @@ def create_member(
     )
     db.commit()
     db.refresh(member)
+    _attach_family_context(db, member, current_user.church_id)
 
     if invite_url:
         send_member_invite_via_brevo(
@@ -413,6 +549,11 @@ def update_member(
     if payload.branch_id is not None:
         _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
         member.branch_id = payload.branch_id
+    if payload.family_id is not None:
+        _ensure_family_group_in_church(db, payload.family_id, current_user.church_id)
+        member.family_id = payload.family_id
+    if payload.family_role is not None:
+        member.family_role = payload.family_role.strip().lower() or None
     if payload.user_id is not None:
         _ensure_user_in_church(db, payload.user_id, current_user.church_id)
         member.user_id = payload.user_id
@@ -456,7 +597,7 @@ def update_member(
     )
     db.commit()
     db.refresh(member)
-    return member
+    return _attach_family_context(db, member, current_user.church_id)
 
 
 @router.post("/members/{member_id}/invite")
@@ -592,6 +733,7 @@ def list_member_departments(
             department_id=md.department_id,
             department_name=dept.name,
             branch_id=dept.branch_id,
+            role=md.role,
             is_primary=md.is_primary,
             created_at=md.created_at,
         )
