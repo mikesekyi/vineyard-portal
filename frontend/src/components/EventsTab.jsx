@@ -396,7 +396,52 @@ export default function EventsTab({
           </p>
         </div>
 
-        <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+        {/* Mobile Personal Attendance Cards */}
+        <div className="md:hidden space-y-2.5">
+          {allSortedEvents.length === 0 ? (
+            <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+              No events scheduled yet.
+            </div>
+          ) : (
+            allSortedEvents.map((ev) => {
+              const { badgeLabel, badgeClass } = getPersonalAttendanceBadge(
+                ev,
+                memberAttendanceByEventId
+              );
+              const branchLabel = branchNameById[String(ev.branch_id)] || "—";
+              return (
+                <div
+                  key={ev.id}
+                  className="bg-white rounded-xl border border-emerald-100 p-3.5 space-y-2 shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-emerald-950">
+                        {ev.title}
+                      </div>
+                      <div className="text-xs text-emerald-800 mt-0.5">
+                        {ev.event_date}
+                        {ev.start_time ? ` • ${ev.start_time}` : ""}
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full shrink-0 ${badgeClass}`}
+                    >
+                      {badgeLabel}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-emerald-700 pt-1 border-t border-emerald-50">
+                    <span className="capitalize">Type: {ev.event_type || "service"}</span>
+                    <span>Branch: {branchLabel}</span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Personal Attendance Table */}
+        <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
               <tr>
@@ -506,27 +551,27 @@ export default function EventsTab({
           }
         `}</style>
 
-        <div className="no-print flex flex-wrap items-center justify-between gap-3">
+        <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={() => setElapsedSheetEventId("")}
-            className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+            className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
           >
             ← Back to Events & Attendance
           </button>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <button
               type="button"
               onClick={handleExportCsv}
-              className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
             >
               Export CSV
             </button>
             <button
               type="button"
               onClick={handlePrintPdf}
-              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
             >
               Print / Save PDF
             </button>
@@ -535,7 +580,7 @@ export default function EventsTab({
 
         <div
           id="elapsed-attendance-sheet"
-          className="bg-white rounded-xl border border-emerald-100 p-5 sm:p-6 space-y-5"
+          className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-6 space-y-5"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-emerald-100 pb-4">
             <div className="space-y-1">
@@ -551,7 +596,7 @@ export default function EventsTab({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
               <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold">
                 Total: {sheetStats.total}
               </span>
@@ -570,7 +615,7 @@ export default function EventsTab({
             </div>
           </div>
 
-          <div className="no-print flex flex-wrap items-center justify-between gap-2.5">
+          <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { key: "all", label: `All (${sheetStats.total})` },
@@ -583,7 +628,7 @@ export default function EventsTab({
                     key={pill.key}
                     type="button"
                     onClick={() => setAttendeeTypeFilter(pill.key)}
-                    className={`px-3 py-1 rounded-lg text-xs font-medium border transition ${
+                    className={`px-3 py-1.5 sm:py-1 rounded-lg text-xs font-medium border transition ${
                       active
                         ? "bg-emerald-700 border-emerald-700 text-white"
                         : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
@@ -595,18 +640,18 @@ export default function EventsTab({
               })}
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
               <input
                 type="text"
                 value={attendeeSearch}
                 onChange={(e) => onChangeAttendeeSearch(e.target.value)}
                 placeholder="Search name, phone, or guest..."
-                className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs"
+                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs"
               />
               <select
                 value={attendeeStatusFilter}
                 onChange={(e) => onChangeAttendeeStatusFilter(e.target.value)}
-                className="border border-emerald-200 rounded-lg px-2 py-1 text-xs bg-white"
+                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-2 py-1.5 sm:py-1 text-xs bg-white"
               >
                 <option value="">All Statuses</option>
                 <option value="present">Present</option>
@@ -616,7 +661,50 @@ export default function EventsTab({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Attendee Cards */}
+          <div className="md:hidden divide-y divide-emerald-100 border border-emerald-100 rounded-xl overflow-hidden">
+            {filteredAttendees.length === 0 ? (
+              <div className="py-6 px-4 text-center text-xs text-emerald-800/70">
+                No attendance records match the current filter.
+              </div>
+            ) : (
+              filteredAttendees.map((rec, idx) => {
+                const guest = isGuestRecord(rec);
+                const nameText = rec.member_name || rec.guest_name || "Attendee";
+                const phoneText = rec.member_phone || rec.guest_phone || "—";
+                return (
+                  <div key={rec.id} className="p-3.5 space-y-1.5 bg-white">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-semibold text-sm text-emerald-950">
+                        <span className="text-xs text-emerald-700 mr-1.5">#{idx + 1}</span>
+                        {nameText}
+                      </div>
+                      <span
+                        className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                          guest
+                            ? "bg-sky-100 text-sky-900 border border-sky-200"
+                            : "bg-emerald-100 text-emerald-900 border border-emerald-200"
+                        }`}
+                      >
+                        {guest ? "Guest" : "Member"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-800">
+                      <span>Phone: {phoneText}</span>
+                      <span className="font-semibold capitalize">{rec.status}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-700">
+                      <span>Method: {rec.check_in_method || "—"}</span>
+                      <span>{formatCheckInTime(rec.checked_in_at)}</span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Attendee Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
                 <tr>
@@ -692,7 +780,7 @@ export default function EventsTab({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">
             Events & Attendance
@@ -707,7 +795,7 @@ export default function EventsTab({
           <button
             type="button"
             onClick={() => onOpenCreateEventModal("", lockedBranchId || "")}
-            className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+            className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
           >
             Create Event
           </button>
@@ -715,14 +803,14 @@ export default function EventsTab({
       </div>
 
       {lockedBranchId && (
-        <div className="bg-white rounded-xl border border-emerald-100 px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+        <div className="bg-white rounded-xl border border-emerald-100 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <span className="text-emerald-800 font-medium">Scoped Branch</span>
           <input
             type="text"
             readOnly
             aria-readonly="true"
             value={lockedBranchDisplayName}
-            className="border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-2.5 py-1 text-xs font-medium cursor-not-allowed"
+            className="w-full sm:w-auto border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-medium cursor-not-allowed"
           />
         </div>
       )}
@@ -733,7 +821,7 @@ export default function EventsTab({
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
             {
@@ -768,7 +856,7 @@ export default function EventsTab({
             );
           })}
 
-          <span className="h-4 w-px bg-emerald-100 mx-0.5" />
+          <span className="hidden sm:inline-block h-4 w-px bg-emerald-100 mx-0.5" />
 
           {[
             { key: "all", label: "All Timing" },
@@ -804,11 +892,99 @@ export default function EventsTab({
             setEventPage(1);
           }}
           placeholder="Filter events by title, date, or branch..."
-          className="w-full sm:w-64 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+          className="w-full sm:w-64 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
         />
       </div>
 
-      <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+      {/* Mobile Events Cards */}
+      <div className="md:hidden space-y-2.5">
+        {visibleTableEvents.length === 0 ? (
+          <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+            {sortedEvents.length === 0
+              ? isDeptOnlyOperator
+                ? "No department events scheduled for your department yet."
+                : "No events scheduled yet."
+              : "No events match your current filter."}
+          </div>
+        ) : (
+          visibleTableEvents.map((ev) => {
+            const elapsed = hasEventElapsed(ev);
+            const isSelected = String(selectedEventId) === String(ev.id);
+            return (
+              <div
+                key={ev.id}
+                onClick={() => handleRowClick(ev)}
+                className={`cursor-pointer rounded-xl border p-3.5 space-y-2 transition ${
+                  isSelected
+                    ? "bg-emerald-50/70 border-emerald-300"
+                    : "bg-white border-emerald-100 hover:bg-emerald-50/40"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-emerald-950">
+                      {ev.title}
+                    </div>
+                    <div className="text-xs text-emerald-800 mt-0.5">
+                      {ev.event_date}
+                      {ev.start_time ? ` • ${ev.start_time}` : ""}
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs font-bold shrink-0">
+                    {ev.attendance_count ?? 0} attended
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-700 pt-1 border-t border-emerald-50">
+                  <span>
+                    {ev.event_type} • {branchNameById[String(ev.branch_id)] || "—"}
+                  </span>
+                  {elapsed ? (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                      Elapsed • View Sheet
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-medium text-emerald-700">
+                      Tap to Check In →
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        {scopedEvents.length > RECENT_EVENTS_LIMIT && (
+          <div className="bg-white rounded-xl border border-emerald-100 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-emerald-800">
+            <span>
+              Page {safeEventPage}/{totalEventPages} ({scopedEvents.length} total)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safeEventPage <= 1}
+                onClick={() => setEventPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded border border-emerald-200 bg-white font-medium disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={safeEventPage >= totalEventPages}
+                onClick={() =>
+                  setEventPage((p) => Math.min(totalEventPages, p + 1))
+                }
+                className="px-2.5 py-1 rounded border border-emerald-200 bg-white font-medium disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Events Table */}
+      <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
             <tr>
@@ -914,19 +1090,19 @@ export default function EventsTab({
       </div>
 
       {selectedEventId && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <h3 className="font-semibold text-base text-emerald-950">
               Event Check-In ({(eventAttendance || []).length} checked in)
             </h3>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
               {selectedEventObj && hasEventElapsed(selectedEventObj) && (
                 <button
                   type="button"
                   onClick={() =>
                     setElapsedSheetEventId(String(selectedEventObj.id))
                   }
-                  className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                  className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
                 >
                   Open Attendance Sheet
                 </button>
@@ -935,7 +1111,7 @@ export default function EventsTab({
                 <button
                   type="button"
                   onClick={() => onCopyUsherCheckInLink(selectedEventObj)}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                  className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
                 >
                   Copy Usher Check-In Link
                 </button>
@@ -954,7 +1130,7 @@ export default function EventsTab({
                     setElapsedSheetEventId("");
                   }
                 }}
-                className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
               >
                 {checkInSelectEvents.map((ev) => (
                   <option key={ev.id} value={ev.id}>
@@ -966,7 +1142,7 @@ export default function EventsTab({
                 <button
                   type="button"
                   onClick={() => setShowAllEventsInSelect((v) => !v)}
-                  className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-800 text-xs hover:bg-emerald-50"
+                  className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-800 text-xs hover:bg-emerald-50"
                 >
                   {showAllEventsInSelect
                     ? "Recent Only"
@@ -978,16 +1154,16 @@ export default function EventsTab({
 
           <div className="space-y-4 pt-3 border-t border-emerald-100">
             {/* Row 1: QR Code Check-In */}
-            <div className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-4 space-y-3">
+            <div className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-3.5 sm:p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-emerald-950">
                   QR Code Check-In
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setScannerInputOpen((v) => !v)}
-                    className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                    className="flex-1 sm:flex-initial px-2.5 py-1.5 sm:py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
                   >
                     {scannerInputOpen
                       ? "Hide Scanner Input"
@@ -996,7 +1172,7 @@ export default function EventsTab({
                   <button
                     type="button"
                     onClick={onToggleQrCamera}
-                    className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                   >
                     {qrCameraOpen ? "Close Camera" : "Scan with Camera"}
                   </button>
@@ -1012,30 +1188,32 @@ export default function EventsTab({
               {showQrInputBar && (
                 <form
                   onSubmit={onScanMemberQr}
-                  className="flex flex-wrap sm:flex-nowrap gap-2"
+                  className="flex flex-col sm:flex-row gap-2"
                 >
                   <input
                     type="text"
                     value={memberQrPayloadInput}
                     onChange={(e) => onChangeMemberQrPayloadInput(e.target.value)}
                     placeholder="Camera auto-fills or use scanner..."
-                    className="flex-1 min-w-[180px] border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                    className="w-full sm:flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   />
-                  <select
-                    value={scanStatus}
-                    onChange={(e) => onChangeScanStatus(e.target.value)}
-                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
-                  >
-                    <option value="present">Present</option>
-                    <option value="late">Late</option>
-                    <option value="excused">Excused</option>
-                  </select>
-                  <button
-                    type="submit"
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
-                  >
-                    Check In
-                  </button>
+                  <div className="flex gap-2">
+                    <select
+                      value={scanStatus}
+                      onChange={(e) => onChangeScanStatus(e.target.value)}
+                      className="flex-1 sm:flex-initial border border-emerald-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
+                    >
+                      <option value="present">Present</option>
+                      <option value="late">Late</option>
+                      <option value="excused">Excused</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="flex-1 sm:flex-initial px-3.5 py-2 sm:py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
+                    >
+                      Check In
+                    </button>
+                  </div>
                 </form>
               )}
             </div>
@@ -1043,7 +1221,7 @@ export default function EventsTab({
             {/* Row 2: Manual Attendance Check-In */}
             <form
               onSubmit={handleManualFormSubmit}
-              className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-4 space-y-3"
+              className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-3.5 sm:p-4 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-emerald-950">
@@ -1076,44 +1254,46 @@ export default function EventsTab({
               </div>
 
               {manualCheckInMode === "guest" ? (
-                <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     required
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
                     placeholder="Guest full name *"
-                    className="flex-1 min-w-[160px] border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                    className="w-full sm:flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   />
                   <input
                     type="text"
                     value={guestPhone}
                     onChange={(e) => setGuestPhone(e.target.value)}
                     placeholder="Phone (optional)"
-                    className="w-full sm:w-44 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                    className="w-full sm:w-44 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   />
-                  <select
-                    value={manualStatus}
-                    onChange={(e) => onChangeManualStatus(e.target.value)}
-                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
-                  >
-                    <option value="present">Present</option>
-                    <option value="late">Late</option>
-                    <option value="excused">Excused</option>
-                  </select>
-                  <button
-                    type="submit"
-                    className="px-3.5 py-1.5 rounded-lg bg-sky-700 text-white text-xs font-medium hover:bg-sky-800 shrink-0"
-                  >
-                    Check In Guest
-                  </button>
+                  <div className="flex gap-2">
+                    <select
+                      value={manualStatus}
+                      onChange={(e) => onChangeManualStatus(e.target.value)}
+                      className="flex-1 sm:flex-initial border border-emerald-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
+                    >
+                      <option value="present">Present</option>
+                      <option value="late">Late</option>
+                      <option value="excused">Excused</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="flex-1 sm:flex-initial px-3.5 py-2 sm:py-1.5 rounded-lg bg-sky-700 text-white text-xs font-medium hover:bg-sky-800 shrink-0"
+                    >
+                      Check In Guest
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <select
                     value={manualMemberId}
                     onChange={(e) => onChangeManualMemberId(e.target.value)}
-                    className="flex-1 min-w-[180px] border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                    className="w-full sm:flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   >
                     {(members || []).map((m) => (
                       <option key={m.id} value={m.id}>
@@ -1121,21 +1301,23 @@ export default function EventsTab({
                       </option>
                     ))}
                   </select>
-                  <select
-                    value={manualStatus}
-                    onChange={(e) => onChangeManualStatus(e.target.value)}
-                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
-                  >
-                    <option value="present">Present</option>
-                    <option value="late">Late</option>
-                    <option value="excused">Excused</option>
-                  </select>
-                  <button
-                    type="submit"
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
-                  >
-                    Record
-                  </button>
+                  <div className="flex gap-2">
+                    <select
+                      value={manualStatus}
+                      onChange={(e) => onChangeManualStatus(e.target.value)}
+                      className="flex-1 sm:flex-initial border border-emerald-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
+                    >
+                      <option value="present">Present</option>
+                      <option value="late">Late</option>
+                      <option value="excused">Excused</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="flex-1 sm:flex-initial px-3.5 py-2 sm:py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
+                    >
+                      Record
+                    </button>
+                  </div>
                 </div>
               )}
             </form>
@@ -1146,8 +1328,8 @@ export default function EventsTab({
       {renderPersonalAttendanceSection()}
 
       {isGlobalAdmin && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h3 className="font-semibold text-base text-emerald-950">
                 Attendance Tracking & Truancy Follow-Up
@@ -1163,7 +1345,7 @@ export default function EventsTab({
                 onChange={(e) =>
                   onChangeTruancyStreakFilter(Number(e.target.value))
                 }
-                className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs bg-white"
+                className="border border-emerald-200 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs bg-white"
               >
                 <option value={1}>1 event</option>
                 <option value={2}>2 events</option>
@@ -1183,7 +1365,7 @@ export default function EventsTab({
               {truantMembers.map((tm) => (
                 <div
                   key={tm.member_id}
-                  className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                 >
                   <div>
                     <span className="font-medium text-emerald-950">
@@ -1203,7 +1385,7 @@ export default function EventsTab({
                   <button
                     type="button"
                     onClick={() => onFollowUpTruantMember(tm)}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                   >
                     Follow Up (Welfare)
                   </button>

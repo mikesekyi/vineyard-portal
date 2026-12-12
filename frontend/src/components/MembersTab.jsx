@@ -111,11 +111,10 @@ export default function MembersTab({
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Members & Directory</h2>
           <p className="text-sm text-emerald-800/80">
-            Sheet-style member directory (A–Z) with single-line rows; click View for full details
-            and actions.
+            Member directory (A–Z); tap View for full details and actions.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row flex-wrap gap-2 w-full sm:w-auto">
           {canWriteMembers && (
             <>
               <button
@@ -143,7 +142,7 @@ export default function MembersTab({
           value={memberSearch}
           onChange={(e) => onChangeMemberSearch(e.target.value)}
           placeholder="Search name, phone, email..."
-          className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+          className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
         />
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
           {lockedBranchId ? (
@@ -152,13 +151,13 @@ export default function MembersTab({
               readOnly
               aria-readonly="true"
               value={lockedBranchDisplayName}
-              className="w-full sm:w-auto border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-1.5 text-sm cursor-not-allowed"
+              className="w-full sm:w-auto border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 sm:py-1.5 text-sm cursor-not-allowed"
             />
           ) : (
             <select
               value={memberBranchFilter}
               onChange={(e) => onChangeMemberBranchFilter(e.target.value)}
-              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
             >
               <option value="">All Branches</option>
               {(branches || []).map((b) => (
@@ -171,7 +170,7 @@ export default function MembersTab({
           <select
             value={memberStatusFilter}
             onChange={(e) => onChangeMemberStatusFilter(e.target.value)}
-            className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+            className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
           >
             <option value="">All Statuses</option>
             <option value="active">Active</option>
@@ -180,7 +179,7 @@ export default function MembersTab({
           <button
             type="button"
             onClick={onSearchMembers}
-            className="w-full sm:w-auto px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 shrink-0"
+            className="w-full sm:w-auto px-3.5 py-2 sm:py-1.5 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 shrink-0"
           >
             Search
           </button>
@@ -194,7 +193,7 @@ export default function MembersTab({
       )}
 
       {latestCreatedInvite && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-sm">
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
           <div className="min-w-0 flex-1">
             <span className="font-semibold text-emerald-950">
               Member Login Link ({latestCreatedInvite.memberName}):{" "}
@@ -208,11 +207,11 @@ export default function MembersTab({
               {latestCreatedInvite.inviteUrl}
             </a>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onCopyText(latestCreatedInvite.inviteUrl, "Invite link")}
-              className="px-2.5 py-1 rounded border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+              className="px-2.5 py-1.5 rounded border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-100"
             >
               Copy Link
             </button>
@@ -227,8 +226,75 @@ export default function MembersTab({
         </div>
       )}
 
-      {/* Sheet-Style One-Line Member Table */}
-      <div className="bg-white rounded-xl border border-emerald-200 overflow-x-auto">
+      {/* Mobile Card View */}
+      <div className="md:hidden space-y-2.5">
+        {(members || []).length === 0 ? (
+          <div className="bg-white rounded-xl border border-emerald-200 p-6 text-center text-sm text-emerald-800/70">
+            No members found.
+          </div>
+        ) : (
+          members.map((m) => {
+            const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
+            const branchLabel = branchNameById[String(m.branch_id)] || "—";
+            return (
+              <div
+                key={m.id}
+                className="bg-white rounded-xl border border-emerald-200 p-3.5 space-y-2.5 shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-emerald-950 truncate">
+                      {fullName}
+                    </div>
+                    <div className="text-xs text-emerald-700 mt-0.5">{branchLabel}</div>
+                  </div>
+                  <span
+                    className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded shrink-0 capitalize ${
+                      m.membership_status === "inactive"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-emerald-100 text-emerald-800"
+                    }`}
+                  >
+                    {m.membership_status || "active"}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-1 text-xs text-emerald-900/90 pt-1 border-t border-emerald-50">
+                  <div>
+                    <span className="text-emerald-700">Phone: </span>
+                    <span className="font-medium">{m.phone || "—"}</span>
+                  </div>
+                  {m.email && (
+                    <div className="truncate">
+                      <span className="text-emerald-700">Email: </span>
+                      <span className="font-medium">{m.email}</span>
+                    </div>
+                  )}
+                  {m.address && (
+                    <div className="truncate">
+                      <span className="text-emerald-700">Address: </span>
+                      <span>{m.address}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onViewMemberDetails(m)}
+                    className="w-full py-2 rounded-lg border border-emerald-200 bg-emerald-50/60 text-emerald-950 text-xs font-semibold hover:bg-emerald-100/70"
+                  >
+                    View Details & Actions
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Sheet-Style One-Line Member Table */}
+      <div className="hidden md:block bg-white rounded-xl border border-emerald-200 overflow-x-auto">
         <table className="w-full text-left text-sm border-collapse">
           <thead className="bg-emerald-50 border-b border-emerald-200 text-xs font-semibold text-emerald-950">
             <tr>
@@ -304,9 +370,9 @@ export default function MembersTab({
 
       {/* Member Details Modal */}
       {viewedMember && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-bold text-emerald-950">
                   {viewedMember.first_name} {viewedMember.last_name}
@@ -384,7 +450,7 @@ export default function MembersTab({
               </div>
               <div>
                 <span className="text-xs text-emerald-700 block">Email</span>
-                <span className="font-medium">{viewedMember.email || "—"}</span>
+                <span className="font-medium break-all">{viewedMember.email || "—"}</span>
               </div>
               <div>
                 <span className="text-xs text-emerald-700 block">Gender</span>
@@ -560,10 +626,10 @@ export default function MembersTab({
 
       {/* Mark Inactive Modal */}
       {inactiveTargetMember && canWriteMembers && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onConfirmMarkInactive}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4"
           >
             <div>
               <h3 className="text-base font-bold text-emerald-950">Mark Member as Inactive</h3>
@@ -591,17 +657,17 @@ export default function MembersTab({
               />
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={onCloseMarkInactiveModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium hover:bg-amber-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium hover:bg-amber-700"
               >
                 Confirm Inactive
               </button>
@@ -612,10 +678,10 @@ export default function MembersTab({
 
       {/* Create / Edit Member Modal */}
       {memberModalMode && canWriteMembers && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onSaveMember}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">
@@ -789,13 +855,13 @@ export default function MembersTab({
                     value={newFamilyName}
                     onChange={(e) => setNewFamilyName(e.target.value)}
                     placeholder="New family group name, e.g., The Mensah Family"
-                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   />
                   <button
                     type="button"
                     disabled={creatingFamily || !newFamilyName.trim()}
                     onClick={handleQuickCreateFamilyGroup}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 disabled:opacity-50 shrink-0"
+                    className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 disabled:opacity-50 shrink-0"
                   >
                     {creatingFamily ? "Adding..." : "+ Add Family Group"}
                   </button>
@@ -859,17 +925,17 @@ export default function MembersTab({
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={onCloseMemberModal}
-                className="px-4 py-2 rounded-lg border border-emerald-200 text-sm font-medium"
+                className="w-full sm:w-auto px-4 py-2 rounded-lg border border-emerald-200 text-sm font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
               >
                 {memberModalMode === "edit" ? "Save Member Changes" : "Create Member"}
               </button>

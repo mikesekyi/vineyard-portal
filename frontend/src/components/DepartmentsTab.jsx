@@ -232,7 +232,7 @@ export default function DepartmentsTab({
 
     return (
       <section className="space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
               Department Workspace
@@ -248,7 +248,7 @@ export default function DepartmentsTab({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
             {canManageActiveWs && typeof onOpenCreateAnnouncementModal === "function" && (
               <button
                 type="button"
@@ -258,7 +258,7 @@ export default function DepartmentsTab({
                     lockedBranchId || wsDept.branch_id || ""
                   )
                 }
-                className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
               >
                 Post Announcement
               </button>
@@ -273,7 +273,7 @@ export default function DepartmentsTab({
                     lockedBranchId || wsDept.branch_id || ""
                   )
                 }
-                className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 Create Department Event
               </button>
@@ -286,7 +286,7 @@ export default function DepartmentsTab({
                   onChangeAssignDeptId?.(String(wsDept.id));
                   onOpenDeptModal?.("assign");
                 }}
-                className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs font-medium hover:bg-emerald-50"
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs font-medium hover:bg-emerald-50"
               >
                 Assign Member / Role
               </button>
@@ -303,7 +303,7 @@ export default function DepartmentsTab({
                   }
                   onOpenDeptModal?.("project");
                 }}
-                className="px-3.5 py-2 rounded-lg bg-emerald-800 text-white text-xs font-medium hover:bg-emerald-900"
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg bg-emerald-800 text-white text-xs font-medium hover:bg-emerald-900"
               >
                 New Project / Cause
               </button>
@@ -312,7 +312,7 @@ export default function DepartmentsTab({
             <button
               type="button"
               onClick={() => onExitWorkspace?.()}
-              className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
             >
               ← All Departments
             </button>
@@ -345,7 +345,7 @@ export default function DepartmentsTab({
             <div className="text-xs text-emerald-700">Projects / Causes</div>
             <div className="text-lg font-bold text-emerald-950">{wsCauses.length}</div>
           </div>
-          <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
+          <div className="col-span-2 sm:col-span-1 bg-white rounded-xl border border-emerald-100 p-3.5">
             <div className="text-xs text-emerald-700">Welfare Reports</div>
             <div className="text-lg font-bold text-emerald-950">{wsWelfare.length}</div>
           </div>
@@ -353,7 +353,7 @@ export default function DepartmentsTab({
 
         {/* Members + Events Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+          <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">
                 Department Members ({wsMembers.length})
@@ -365,55 +365,90 @@ export default function DepartmentsTab({
                 No members assigned to this department yet.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
-                      <th className="py-2 pr-3">Member</th>
-                      <th className="py-2 px-3">Contact</th>
-                      <th className="py-2 pl-3 text-right">Role</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-emerald-50">
-                    {wsMembers.map((m, i) => {
-                      const roleTag = m.role || "member";
-                      const isLeader = ["hod", "assistant_hod"].includes(
-                        String(roleTag).toLowerCase()
-                      );
-                      const contactText = canViewMemberContacts
-                        ? [m.phone, m.email].filter(Boolean).join(" • ") || "No contact info"
-                        : "Visible to HOD & Admin";
+              <>
+                <div className="md:hidden divide-y divide-emerald-100">
+                  {wsMembers.map((m, i) => {
+                    const roleTag = m.role || "member";
+                    const isLeader = ["hod", "assistant_hod"].includes(
+                      String(roleTag).toLowerCase()
+                    );
+                    const contactText = canViewMemberContacts
+                      ? [m.phone, m.email].filter(Boolean).join(" • ") || "No contact info"
+                      : "Visible to HOD & Admin";
 
-                      return (
-                        <tr key={m.member_id || m.id || i}>
-                          <td className="py-2.5 pr-3 font-medium text-emerald-950">
+                    return (
+                      <div key={m.member_id || m.id || i} className="py-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-sm text-emerald-950">
                             {m.full_name}
-                          </td>
-                          <td className="py-2.5 px-3 text-xs text-emerald-800">
-                            {contactText}
-                          </td>
-                          <td className="py-2.5 pl-3 text-right whitespace-nowrap">
-                            <span
-                              className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                                isLeader
-                                  ? "bg-emerald-100 text-emerald-950 border border-emerald-200"
-                                  : "bg-emerald-50 text-emerald-800"
-                              }`}
-                            >
-                              {roleTag}
-                              {m.is_primary ? " • Primary" : ""}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </span>
+                          <span
+                            className={`text-xs font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                              isLeader
+                                ? "bg-emerald-100 text-emerald-950 border border-emerald-200"
+                                : "bg-emerald-50 text-emerald-800"
+                            }`}
+                          >
+                            {roleTag}
+                            {m.is_primary ? " • Primary" : ""}
+                          </span>
+                        </div>
+                        <div className="text-xs text-emerald-800 break-all">{contactText}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
+                        <th className="py-2 pr-3">Member</th>
+                        <th className="py-2 px-3">Contact</th>
+                        <th className="py-2 pl-3 text-right">Role</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-emerald-50">
+                      {wsMembers.map((m, i) => {
+                        const roleTag = m.role || "member";
+                        const isLeader = ["hod", "assistant_hod"].includes(
+                          String(roleTag).toLowerCase()
+                        );
+                        const contactText = canViewMemberContacts
+                          ? [m.phone, m.email].filter(Boolean).join(" • ") || "No contact info"
+                          : "Visible to HOD & Admin";
+
+                        return (
+                          <tr key={m.member_id || m.id || i}>
+                            <td className="py-2.5 pr-3 font-medium text-emerald-950">
+                              {m.full_name}
+                            </td>
+                            <td className="py-2.5 px-3 text-xs text-emerald-800">
+                              {contactText}
+                            </td>
+                            <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                              <span
+                                className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                                  isLeader
+                                    ? "bg-emerald-100 text-emerald-950 border border-emerald-200"
+                                    : "bg-emerald-50 text-emerald-800"
+                                }`}
+                              >
+                                {roleTag}
+                                {m.is_primary ? " • Primary" : ""}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
 
-          <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+          <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">
                 Department Events ({wsEvents.length})
@@ -425,62 +460,103 @@ export default function DepartmentsTab({
                 No events scheduled for this department yet.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
-                      <th className="py-2 pr-3">Event</th>
-                      <th className="py-2 px-3">Schedule</th>
-                      <th className="py-2 pl-3 text-right">Attendance</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-emerald-50">
-                    {wsEvents.map((ev) => (
-                      <tr key={ev.id}>
-                        <td className="py-2.5 pr-3 font-medium text-emerald-950">
-                          {ev.title}
-                        </td>
-                        <td className="py-2.5 px-3 text-xs text-emerald-700">
-                          {ev.event_date}
-                          {ev.start_time ? ` • ${ev.start_time}` : ""}
-                        </td>
-                        <td className="py-2.5 pl-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2">
-                            <span className="text-xs font-semibold text-emerald-900">
-                              {ev.attendance_count ?? 0} checked in
-                            </span>
-                            {typeof onCopyUsherCheckInLink === "function" && ev.qr_token && (
-                              <button
-                                type="button"
-                                onClick={() => onCopyUsherCheckInLink(ev)}
-                                className="px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
-                              >
-                                Copy Link
-                              </button>
-                            )}
-                            {typeof onOpenEventInAttendance === "function" && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenEventInAttendance(ev)}
-                                className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                              >
-                                Attendance
-                              </button>
-                            )}
+              <>
+                <div className="md:hidden divide-y divide-emerald-100">
+                  {wsEvents.map((ev) => (
+                    <div key={ev.id} className="py-3 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-medium text-sm text-emerald-950">{ev.title}</div>
+                          <div className="text-xs text-emerald-700 mt-0.5">
+                            {ev.event_date}
+                            {ev.start_time ? ` • ${ev.start_time}` : ""}
                           </div>
-                        </td>
+                        </div>
+                        <span className="text-xs font-semibold text-emerald-900 shrink-0">
+                          {ev.attendance_count ?? 0} checked in
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {typeof onCopyUsherCheckInLink === "function" && ev.qr_token && (
+                          <button
+                            type="button"
+                            onClick={() => onCopyUsherCheckInLink(ev)}
+                            className="flex-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                          >
+                            Copy Link
+                          </button>
+                        )}
+                        {typeof onOpenEventInAttendance === "function" && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenEventInAttendance(ev)}
+                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                          >
+                            Attendance
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
+                        <th className="py-2 pr-3">Event</th>
+                        <th className="py-2 px-3">Schedule</th>
+                        <th className="py-2 pl-3 text-right">Attendance</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-emerald-50">
+                      {wsEvents.map((ev) => (
+                        <tr key={ev.id}>
+                          <td className="py-2.5 pr-3 font-medium text-emerald-950">
+                            {ev.title}
+                          </td>
+                          <td className="py-2.5 px-3 text-xs text-emerald-700">
+                            {ev.event_date}
+                            {ev.start_time ? ` • ${ev.start_time}` : ""}
+                          </td>
+                          <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <span className="text-xs font-semibold text-emerald-900">
+                                {ev.attendance_count ?? 0} checked in
+                              </span>
+                              {typeof onCopyUsherCheckInLink === "function" && ev.qr_token && (
+                                <button
+                                  type="button"
+                                  onClick={() => onCopyUsherCheckInLink(ev)}
+                                  className="px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                                >
+                                  Copy Link
+                                </button>
+                              )}
+                              {typeof onOpenEventInAttendance === "function" && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenEventInAttendance(ev)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                                >
+                                  Attendance
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
 
         {/* Department Announcements Card */}
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h3 className="font-semibold text-base text-emerald-950">
               Department Announcements ({wsAnnouncements.length})
             </h3>
@@ -493,7 +569,7 @@ export default function DepartmentsTab({
                     lockedBranchId || wsDept.branch_id || ""
                   )
                 }
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 + Post Announcement
               </button>
@@ -542,8 +618,8 @@ export default function DepartmentsTab({
         </div>
 
         {/* Projects / Causes Card */}
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h3 className="font-semibold text-base text-emerald-950">
               Department Projects / Causes ({wsCauses.length})
             </h3>
@@ -558,7 +634,7 @@ export default function DepartmentsTab({
                   }
                   onOpenDeptModal?.("project");
                 }}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 + New Project / Cause
               </button>
@@ -587,7 +663,7 @@ export default function DepartmentsTab({
                     key={cause.id}
                     className="rounded-xl border border-emerald-100 p-4 space-y-2.5 bg-emerald-50/15"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                       <div>
                         <div className="font-semibold text-sm text-emerald-950">
                           {cause.title}
@@ -603,7 +679,7 @@ export default function DepartmentsTab({
                           <button
                             type="button"
                             onClick={() => openContributeModal(cause)}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
+                            className="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
                           >
                             Record Gift
                           </button>
@@ -611,7 +687,7 @@ export default function DepartmentsTab({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs font-medium text-emerald-900">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-emerald-900">
                         <span>Collected: {formatMoney(collected, curr)}</span>
                         <span>
                           {target > 0
@@ -636,7 +712,7 @@ export default function DepartmentsTab({
         </div>
 
         {/* Department Welfare Reports Card */}
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-base text-emerald-950">
               Department Welfare & Care ({wsWelfare.length})
@@ -648,49 +724,70 @@ export default function DepartmentsTab({
               No welfare reports logged for this department yet.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
-                    <th className="py-2 pr-3">Report</th>
-                    <th className="py-2 px-3">Notes</th>
-                    <th className="py-2 px-3">Wellbeing</th>
-                    <th className="py-2 pl-3 text-right">Care Stage</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-emerald-50">
-                  {wsWelfare.map((w) => (
-                    <tr key={w.id}>
-                      <td className="py-2.5 pr-3 font-medium text-emerald-950">
-                        {w.summary}
-                      </td>
-                      <td className="py-2.5 px-3 text-xs text-emerald-800/85">
-                        {w.details || "—"}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
-                          {formatWellbeingLabel(w.wellbeing_status)}
-                        </span>
-                      </td>
-                      <td className="py-2.5 pl-3 text-right whitespace-nowrap">
-                        <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900">
-                          {formatStageOrStatusLabel(w.stage, w.status)}
-                        </span>
-                      </td>
+            <>
+              <div className="md:hidden divide-y divide-emerald-100">
+                {wsWelfare.map((w) => (
+                  <div key={w.id} className="py-3 space-y-1.5">
+                    <div className="font-medium text-sm text-emerald-950">{w.summary}</div>
+                    {w.details && (
+                      <p className="text-xs text-emerald-800/85">{w.details}</p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                        {formatWellbeingLabel(w.wellbeing_status)}
+                      </span>
+                      <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900">
+                        {formatStageOrStatusLabel(w.stage, w.status)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-emerald-100 text-[11px] font-semibold uppercase text-emerald-700">
+                      <th className="py-2 pr-3">Report</th>
+                      <th className="py-2 px-3">Notes</th>
+                      <th className="py-2 px-3">Wellbeing</th>
+                      <th className="py-2 pl-3 text-right">Care Stage</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-emerald-50">
+                    {wsWelfare.map((w) => (
+                      <tr key={w.id}>
+                        <td className="py-2.5 pr-3 font-medium text-emerald-950">
+                          {w.summary}
+                        </td>
+                        <td className="py-2.5 px-3 text-xs text-emerald-800/85">
+                          {w.details || "—"}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                            {formatWellbeingLabel(w.wellbeing_status)}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                          <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900">
+                            {formatStageOrStatusLabel(w.stage, w.status)}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
 
         {/* Assign Member / Role Modal */}
         {deptModalMode === "assign" && canAssignDeptRoles && (
-          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
             <form
               onSubmit={onAssignDeptRole}
-              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-semibold text-base text-emerald-950">
@@ -736,7 +833,7 @@ export default function DepartmentsTab({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-emerald-800">
                     Role
@@ -752,7 +849,7 @@ export default function DepartmentsTab({
                     <option value="member">Member</option>
                   </select>
                 </div>
-                <div className="flex items-end pb-2">
+                <div className="flex items-end pb-1 sm:pb-2">
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-emerald-900">
                     <input
                       type="checkbox"
@@ -763,17 +860,17 @@ export default function DepartmentsTab({
                   </label>
                 </div>
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => onCloseDeptModal?.()}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                 >
                   Save Assignment
                 </button>
@@ -784,10 +881,10 @@ export default function DepartmentsTab({
 
         {/* New Project / Cause Modal */}
         {deptModalMode === "project" && canManageActiveWs && (
-          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
             <form
               onSubmit={onCreateDepartmentProject}
-              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-semibold text-base text-emerald-950">
@@ -852,17 +949,17 @@ export default function DepartmentsTab({
                   className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => onCloseDeptModal?.()}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                 >
                   Create Project
                 </button>
@@ -873,10 +970,10 @@ export default function DepartmentsTab({
 
         {/* Record Department Contribution Modal */}
         {contribModalCause && (
-          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
             <form
               onSubmit={handleSubmitCauseContribution}
-              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-semibold text-base text-emerald-950">
@@ -922,7 +1019,7 @@ export default function DepartmentsTab({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-emerald-800">
                     Amount ({contribModalCause.currency || wsCurrency})
@@ -951,7 +1048,7 @@ export default function DepartmentsTab({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-emerald-800">
                     Payment Method
@@ -991,18 +1088,18 @@ export default function DepartmentsTab({
                 />
               </div>
 
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setContribModalCause(null)}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submittingContrib}
-                  className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
+                  className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {submittingContrib ? "Saving..." : "Save Contribution"}
                 </button>
@@ -1017,7 +1114,7 @@ export default function DepartmentsTab({
   // Departments List View
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">
             Departments & Projects
@@ -1029,12 +1126,12 @@ export default function DepartmentsTab({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
           {canAssignDeptRoles && departments.length > 0 && (
             <button
               type="button"
               onClick={() => onOpenDeptModal?.("assign")}
-              className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs sm:text-sm font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs sm:text-sm font-medium hover:bg-emerald-50"
             >
               Assign Member / Role
             </button>
@@ -1050,7 +1147,7 @@ export default function DepartmentsTab({
                 }
                 onOpenDeptModal?.("create");
               }}
-              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs sm:text-sm font-medium hover:bg-emerald-700"
+              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs sm:text-sm font-medium hover:bg-emerald-700 shrink-0"
             >
               Create Department
             </button>
@@ -1120,10 +1217,10 @@ export default function DepartmentsTab({
 
       {/* Create Department Modal */}
       {deptModalMode === "create" && canWriteDepartments && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onCreateDepartment}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">
@@ -1193,17 +1290,17 @@ export default function DepartmentsTab({
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={() => onCloseDeptModal?.()}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 Create Department
               </button>
@@ -1214,10 +1311,10 @@ export default function DepartmentsTab({
 
       {/* Assign Member / Role Modal */}
       {deptModalMode === "assign" && canAssignDeptRoles && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onAssignDeptRole}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">
@@ -1263,7 +1360,7 @@ export default function DepartmentsTab({
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-emerald-800">
                   Role
@@ -1279,7 +1376,7 @@ export default function DepartmentsTab({
                   <option value="member">Member</option>
                 </select>
               </div>
-              <div className="flex items-end pb-2">
+              <div className="flex items-end pb-1 sm:pb-2">
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-emerald-900">
                   <input
                     type="checkbox"
@@ -1290,17 +1387,17 @@ export default function DepartmentsTab({
                 </label>
               </div>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={() => onCloseDeptModal?.()}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 Save Assignment
               </button>

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { formatMoney } from "./FinanceTab";
 
 const FALLBACK_TIMEZONES = [
   "Africa/Accra",
@@ -44,7 +45,7 @@ function getTimezoneOptions(currentValue = "") {
 export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">My Profile & QR Pass</h2>
           <p className="text-sm text-emerald-800/80">
@@ -55,7 +56,7 @@ export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
           <button
             type="button"
             onClick={() => onPrintMemberPass(myProfile)}
-            className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+            className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 shrink-0"
           >
             Print QR Pass
           </button>
@@ -67,7 +68,7 @@ export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
           No member profile is linked to this account yet.
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-5">
+        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-5">
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 pb-4 border-b border-emerald-100">
             {(myProfile.qr_payload || myProfile.qr_token) && (
               <img
@@ -103,7 +104,7 @@ export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
             </div>
             <div>
               <span className="text-xs text-emerald-700 block">Email</span>
-              <span className="font-medium">{myProfile.email || "—"}</span>
+              <span className="font-medium break-all">{myProfile.email || "—"}</span>
             </div>
             <div>
               <span className="text-xs text-emerald-700 block">Gender</span>
@@ -145,7 +146,61 @@ export function MyContributionsTab({
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+      {/* Mobile Contribution Cards */}
+      <div className="md:hidden space-y-2.5">
+        {(myContributions || []).length === 0 ? (
+          <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+            No personal contributions found yet.
+          </div>
+        ) : (
+          myContributions.map((c) => {
+            const matchedReceipt =
+              c.receipt ||
+              (myReceipts || []).find((r) => String(r.contribution_id) === String(c.id));
+            const currCode = getBranchCurrency(c.branch_id, c.currency);
+            const catLabel = c.category_name || categoryNameById?.[String(c.category_id)] || "—";
+
+            return (
+              <div
+                key={c.id}
+                className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2.5 shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-sm text-emerald-950">{catLabel}</div>
+                    <div className="text-xs text-emerald-700 mt-0.5">
+                      {c.transaction_date} • <span className="capitalize">{c.payment_method}</span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-bold text-sm text-emerald-950">
+                      {formatMoney(c.amount, currCode)}
+                    </div>
+                    <span className="inline-block mt-1 text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 capitalize">
+                      {c.status}
+                    </span>
+                  </div>
+                </div>
+
+                {matchedReceipt && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenPrintableReceipt(c, matchedReceipt)}
+                      className="w-full py-2 px-3 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs font-medium hover:bg-emerald-50"
+                    >
+                      {matchedReceipt.receipt_number || "View Receipt"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Contributions Table */}
+      <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
             <tr>
@@ -178,7 +233,7 @@ export function MyContributionsTab({
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">{c.payment_method}</td>
                     <td className="py-3 px-4 font-medium whitespace-nowrap">
-                      {currCode} {c.amount}
+                      {formatMoney(c.amount, currCode)}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">{c.status}</td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -452,7 +507,7 @@ export function WelfareTab({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Welfare & Care</h2>
           <p className="text-sm text-emerald-800/80">
@@ -463,7 +518,7 @@ export function WelfareTab({
         <button
           type="button"
           onClick={onOpenWelfareModal}
-          className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
+          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
         >
           New Welfare Report
         </button>
@@ -489,7 +544,7 @@ export function WelfareTab({
                 key={tab.key}
                 type="button"
                 onClick={() => setStatusFilter(tab.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-medium transition ${
                   active
                     ? "bg-emerald-700 text-white"
                     : "bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
@@ -506,7 +561,7 @@ export function WelfareTab({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search member, summary, phone, or department..."
-          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white text-emerald-950"
+          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-emerald-950"
         />
       </div>
 
@@ -586,20 +641,20 @@ export function WelfareTab({
                   </div>
                 )}
 
-                <div className="pt-2.5 border-t border-emerald-50 flex flex-wrap items-center justify-between gap-2">
+                <div className="pt-2.5 border-t border-emerald-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => handleOpenContactModal(w)}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-emerald-900 text-xs font-medium hover:bg-emerald-100/70"
+                    className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-emerald-900 text-xs font-medium hover:bg-emerald-100/70"
                   >
                     View Contact
                   </button>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleTakeUpClick(w)}
-                      className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                      className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-xs font-medium ${
                         isTakenUp
                           ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/60"
                           : "border-emerald-300 bg-white text-emerald-950 hover:bg-emerald-50"
@@ -611,7 +666,7 @@ export function WelfareTab({
                     <button
                       type="button"
                       onClick={() => openFeedbackModal(w)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                     >
                       Log Feedback
                     </button>
@@ -620,7 +675,7 @@ export function WelfareTab({
                       aria-label={`Status for ${w.summary}`}
                       value={currentStatus}
                       onChange={(e) => handleStatusChangeClick(w, e.target.value)}
-                      className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-emerald-950 font-medium"
+                      className="w-full sm:w-auto border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-emerald-950 font-medium"
                     >
                       <option value="open">Open</option>
                       <option value="no_response">No Response</option>
@@ -635,8 +690,8 @@ export function WelfareTab({
       </div>
 
       {contactModalData && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-semibold text-base text-emerald-950">
@@ -726,7 +781,7 @@ export function WelfareTab({
               <button
                 type="button"
                 onClick={closeContactModal}
-                className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
               >
                 Done
               </button>
@@ -736,10 +791,10 @@ export function WelfareTab({
       )}
 
       {feedbackReport && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={handleSubmitFeedback}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-lg w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-lg w-full p-4 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -783,17 +838,17 @@ export function WelfareTab({
               />
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={closeFeedbackModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 Save Feedback
               </button>
@@ -803,10 +858,10 @@ export function WelfareTab({
       )}
 
       {welfareModalOpen && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onCreateWelfareReport}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">Submit Welfare Report</h3>
@@ -901,17 +956,17 @@ export function WelfareTab({
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={onCloseWelfareModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 Save Welfare Report
               </button>
@@ -1125,7 +1180,7 @@ export function BranchesTab({
 
       <form
         onSubmit={onSaveBillingAndExemption}
-        className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4"
+        className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1176,7 +1231,7 @@ export function BranchesTab({
 
         <button
           type="submit"
-          className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
         >
           Save Subscription Settings
         </button>
@@ -1185,7 +1240,7 @@ export function BranchesTab({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <form
           onSubmit={onSaveChurchSettings}
-          className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3"
+          className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3"
         >
           <h3 className="font-semibold text-base text-emerald-950">Organization Settings</h3>
           <div>
@@ -1246,7 +1301,7 @@ export function BranchesTab({
           </div>
           <button
             type="submit"
-            className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
+            className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
           >
             Save Organization Settings
           </button>
@@ -1254,7 +1309,7 @@ export function BranchesTab({
 
         <form
           onSubmit={onCreateBranch}
-          className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3"
+          className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3"
         >
           <h3 className="font-semibold text-base text-emerald-950">Create Branch</h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1325,14 +1380,14 @@ export function BranchesTab({
           </label>
           <button
             type="submit"
-            className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+            className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
           >
             Create Branch
           </button>
         </form>
       </div>
 
-      <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+      <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
         <h3 className="font-semibold text-base text-emerald-950">
           Branches, Currencies & Timezones
         </h3>
@@ -1343,14 +1398,14 @@ export function BranchesTab({
             const isEditingRow = String(activeEditId) === String(b.id);
             return (
               <div key={b.id} className="py-3.5 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-emerald-950">{b.name}</span>
                       <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
                         {bCurr}
                       </span>
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 break-all">
                         {bTz}
                       </span>
                       {b.is_main && (
@@ -1369,7 +1424,7 @@ export function BranchesTab({
                       </span>
                     </div>
                     {(b.address || b.phone) && (
-                      <div className="text-xs text-emerald-700 mt-1 space-x-2">
+                      <div className="text-xs text-emerald-700 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
                         {b.address && <span>{b.address}</span>}
                         {b.address && b.phone && <span>•</span>}
                         {b.phone && <span>{b.phone}</span>}
@@ -1381,7 +1436,7 @@ export function BranchesTab({
                     <button
                       type="button"
                       onClick={() => handleStartEdit(b)}
-                      className="px-3 py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                      className="w-full sm:w-auto px-3 py-1.5 sm:py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50 shrink-0"
                     >
                       Edit Branch
                     </button>
@@ -1477,7 +1532,7 @@ export function BranchesTab({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
                       <label className="inline-flex items-center gap-2 text-xs text-emerald-900">
                         <input
                           type="checkbox"
@@ -1491,13 +1546,13 @@ export function BranchesTab({
                         <button
                           type="button"
                           onClick={handleCancelEdit}
-                          className="px-3 py-1 rounded-lg border border-emerald-200 bg-white text-xs"
+                          className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-emerald-200 bg-white text-xs"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
-                          className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                          className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                         >
                           Save
                         </button>
@@ -1535,7 +1590,7 @@ export function ReportsTab({
 }) {
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Reports & Audits</h2>
           <p className="text-sm text-emerald-800/80">
@@ -1544,18 +1599,18 @@ export function ReportsTab({
           </p>
         </div>
         {hasExportsDownload && (
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => onDownloadCsv("/api/exports/contributions.csv", "contributions.csv")}
-              className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium hover:bg-emerald-50"
             >
               Export Contributions CSV
             </button>
             <button
               type="button"
               onClick={() => onDownloadCsv("/api/exports/audit-logs.csv", "audit-logs.csv")}
-              className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium hover:bg-emerald-50"
             >
               Export Audit Logs CSV
             </button>
@@ -1568,15 +1623,15 @@ export function ReportsTab({
       )}
 
       {hasReportsView && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h3 className="font-semibold text-base text-emerald-950">Contribution Report</h3>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
               {canSwitchDashboardBranches && (
                 <select
                   value={reportBranchFilter}
                   onChange={(e) => onChangeReportBranchFilter(e.target.value)}
-                  className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                  className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
                 >
                   <option value="">All Branches</option>
                   {(branches || []).map((b) => (
@@ -1589,7 +1644,7 @@ export function ReportsTab({
               <select
                 value={reportType}
                 onChange={(e) => onChangeReportType(e.target.value)}
-                className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
               >
                 <option value="daily">Daily</option>
                 <option value="weekly">Weekly (Sun–Sat)</option>
@@ -1608,21 +1663,21 @@ export function ReportsTab({
       )}
 
       {hasAuditView && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h3 className="font-semibold text-base text-emerald-950">Audit Logs</h3>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
               <input
                 type="text"
                 value={auditFilter}
                 onChange={(e) => onChangeAuditFilter(e.target.value)}
                 placeholder="Filter by action (e.g., member.updated)"
-                className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
               />
               <button
                 type="button"
                 onClick={onApplyAuditFilter}
-                className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
               >
                 Apply
               </button>
@@ -1634,14 +1689,17 @@ export function ReportsTab({
               <p className="py-4 text-emerald-800/70">No audit log entries found.</p>
             ) : (
               auditLogs.map((log) => (
-                <div key={log.id} className="py-2.5 flex items-center justify-between gap-3">
+                <div
+                  key={log.id}
+                  className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3"
+                >
                   <div>
                     <span className="font-semibold text-emerald-950">{log.action}</span>
-                    <span className="text-emerald-700 ml-2">
+                    <span className="text-emerald-700 block sm:inline sm:ml-2">
                       {log.table_name || "system"} • {log.created_at}
                     </span>
                   </div>
-                  <span className="text-emerald-800/80 truncate max-w-md">
+                  <span className="text-emerald-800/80 break-all sm:truncate sm:max-w-md">
                     {log.new_value ? JSON.stringify(log.new_value) : ""}
                   </span>
                 </div>
@@ -1697,7 +1755,7 @@ export function AnnouncementsTab({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Newsletter & Announcements</h2>
           <p className="text-sm text-emerald-800/80">
@@ -1705,11 +1763,11 @@ export function AnnouncementsTab({
             comment.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
           <select
             value={categoryFilter}
             onChange={(e) => onChangeCategoryFilter(e.target.value)}
-            className="border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+            className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
           >
             <option value="all">All Posts</option>
             <option value="newsletter">Newsletter</option>
@@ -1721,7 +1779,7 @@ export function AnnouncementsTab({
             <button
               type="button"
               onClick={onOpenNewPostModal}
-              className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+              className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
             >
               New Post
             </button>
@@ -1736,10 +1794,10 @@ export function AnnouncementsTab({
       )}
 
       {postModalOpen && canEditAnnouncements && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onSaveAnnouncement}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">
@@ -1832,7 +1890,7 @@ export function AnnouncementsTab({
                 <label className="block text-xs font-medium text-emerald-800">
                   Flier Image URL or Upload
                 </label>
-                <div className="mt-1 flex gap-2">
+                <div className="mt-1 flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={flierUrl}
@@ -1844,7 +1902,7 @@ export function AnnouncementsTab({
                     type="file"
                     accept="image/*"
                     onChange={onFlierFileChange}
-                    className="text-xs w-40"
+                    className="text-xs w-full sm:w-40"
                   />
                 </div>
               </div>
@@ -1877,17 +1935,17 @@ export function AnnouncementsTab({
               />
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={onClosePostModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 {editingPostId ? "Save Changes" : "Publish Post"}
               </button>
@@ -1905,9 +1963,9 @@ export function AnnouncementsTab({
           announcements.map((post) => (
             <article
               key={post.id}
-              className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4"
+              className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div>
                   <span className="inline-block text-xs uppercase font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
                     {post.category}
@@ -1916,18 +1974,18 @@ export function AnnouncementsTab({
                   <p className="text-xs text-emerald-700">Posted by {post.author_name}</p>
                 </div>
                 {canEditAnnouncements && (
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => onStartEditingPost(post)}
-                      className="px-3 py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                      className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
                     >
                       Edit
                     </button>
                     <button
                       type="button"
                       onClick={() => onDeleteAnnouncement(post)}
-                      className="px-3 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium hover:bg-rose-100"
+                      className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium hover:bg-rose-100"
                     >
                       Delete
                     </button>
@@ -1985,17 +2043,20 @@ export function AnnouncementsTab({
                   </div>
                 ))}
 
-                <form onSubmit={(e) => onAddComment(e, post.id)} className="flex gap-2 pt-1">
+                <form
+                  onSubmit={(e) => onAddComment(e, post.id)}
+                  className="flex flex-col sm:flex-row gap-2 pt-1"
+                >
                   <input
                     type="text"
                     value={commentDrafts?.[post.id] || ""}
                     onChange={(e) => onChangeCommentDraft(post.id, e.target.value)}
                     placeholder="Write a comment..."
-                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs"
                   />
                   <button
                     type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+                    className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
                   >
                     Comment
                   </button>
@@ -2051,7 +2112,7 @@ export function RolesTab({
 
       <form
         onSubmit={onAssignUserRole}
-        className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4"
+        className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
       >
         <h3 className="font-semibold text-base text-emerald-950">Assign System Role to User</h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
@@ -2109,7 +2170,7 @@ export function RolesTab({
 
       <form
         onSubmit={onCreateCustomRole}
-        className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4"
+        className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
       >
         <h3 className="font-semibold text-base text-emerald-950">Create Custom Role</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2136,11 +2197,11 @@ export function RolesTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-2">
           {(allPermissions || []).map((perm) => (
             <label
               key={perm}
-              className="flex items-center gap-2 text-xs bg-emerald-50/50 p-2 rounded border border-emerald-100"
+              className="flex items-center gap-2 text-xs bg-emerald-50/50 p-2 rounded border border-emerald-100 break-all"
             >
               <input
                 type="checkbox"
@@ -2154,7 +2215,7 @@ export function RolesTab({
 
         <button
           type="submit"
-          className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
         >
           Create Role
         </button>
@@ -2162,7 +2223,7 @@ export function RolesTab({
 
       <form
         onSubmit={onSaveRolePermissions}
-        className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4"
+        className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
       >
         <h3 className="font-semibold text-base text-emerald-950">Configure Role Permissions</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2191,11 +2252,11 @@ export function RolesTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-2">
           {(allPermissions || []).map((perm) => (
             <label
               key={perm}
-              className="flex items-center gap-2 text-xs bg-emerald-50/50 p-2 rounded border border-emerald-100"
+              className="flex items-center gap-2 text-xs bg-emerald-50/50 p-2 rounded border border-emerald-100 break-all"
             >
               <input
                 type="checkbox"
@@ -2209,7 +2270,7 @@ export function RolesTab({
 
         <button
           type="submit"
-          className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
+          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
         >
           Save Role Permissions
         </button>

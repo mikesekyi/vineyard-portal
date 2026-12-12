@@ -83,7 +83,7 @@ export default function ExpensesTab({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
           <button
             type="button"
@@ -98,13 +98,13 @@ export default function ExpensesTab({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
           {canSwitchBranches && (
             <select
               aria-label="Filter expenses by branch"
               value={financeBranchFilter}
               onChange={(e) => onChangeFinanceBranchFilter(e.target.value)}
-              className="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
+              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
             >
               <option value="">All Branches</option>
               {(branches || []).map((b) => (
@@ -119,7 +119,7 @@ export default function ExpensesTab({
             <button
               type="button"
               onClick={onOpenExpenseModal}
-              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
             >
               Record Expense
             </button>
@@ -147,7 +147,7 @@ export default function ExpensesTab({
                 key={tab.key}
                 type="button"
                 onClick={() => onChangeFinanceStatusFilter(tab.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
+                className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-medium ${
                   active
                     ? "bg-emerald-700 text-white"
                     : "bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
@@ -164,12 +164,101 @@ export default function ExpensesTab({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search expense title, payee, method, or ref..."
-          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white text-emerald-950"
+          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-emerald-950"
         />
       </div>
 
-      {/* Expenses Table */}
-      <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+      {/* Mobile Expense Cards */}
+      <div className="md:hidden space-y-2.5">
+        {filteredExpenses.length === 0 ? (
+          <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+            No expenses recorded yet.
+          </div>
+        ) : (
+          filteredExpenses.map((exp) => {
+            const rowCurr =
+              typeof getBranchCurrency === "function"
+                ? getBranchCurrency(exp.branch_id, currency)
+                : currency;
+            const isVoided = exp.status === "voided";
+            return (
+              <div
+                key={exp.id}
+                className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2.5 shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-emerald-950">{exp.title}</div>
+                    <div className="text-xs text-emerald-700 mt-0.5">
+                      {exp.expense_date} •{" "}
+                      <span className="capitalize">
+                        {(exp.payment_method || "cash").replace(/_/g, " ")}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-bold text-sm text-rose-900">
+                      {formatMoney(exp.amount, rowCurr)}
+                    </div>
+                    <span
+                      className={`inline-block mt-1 text-[11px] font-medium px-2 py-0.5 rounded ${
+                        isVoided
+                          ? "bg-rose-50 text-rose-700 border border-rose-200"
+                          : "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      }`}
+                    >
+                      {exp.status}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-xs text-emerald-900/90 space-y-0.5 pt-1 border-t border-emerald-50">
+                  <div>
+                    <span className="text-emerald-700">Scope: </span>
+                    <span>
+                      {exp.branch_name || "—"}
+                      {exp.department_name ? ` • ${exp.department_name}` : ""}
+                    </span>
+                  </div>
+                  {exp.payee_name && (
+                    <div>
+                      <span className="text-emerald-700">Payee: </span>
+                      <span>{exp.payee_name}</span>
+                    </div>
+                  )}
+                  {exp.reference_number && (
+                    <div>
+                      <span className="text-emerald-700">Ref: </span>
+                      <span>{exp.reference_number}</span>
+                    </div>
+                  )}
+                  {exp.notes && <div className="text-emerald-800/80">{exp.notes}</div>}
+                  {isVoided && exp.void_reason && (
+                    <div className="text-rose-700 font-medium pt-0.5">
+                      Void reason: {exp.void_reason}
+                    </div>
+                  )}
+                </div>
+
+                {canVoidFinance && !isVoided && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onVoidExpense(exp)}
+                      className="w-full py-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium hover:bg-rose-100"
+                    >
+                      Void Expense
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Expenses Table */}
+      <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
             <tr>
@@ -263,10 +352,10 @@ export default function ExpensesTab({
 
       {/* Record Expense Modal */}
       {expenseModalOpen && canWriteFinance && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onCreateExpense}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">Record Expense</h3>
@@ -421,17 +510,17 @@ export default function ExpensesTab({
               />
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={onCloseExpenseModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 Save Expense
               </button>

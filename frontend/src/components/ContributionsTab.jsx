@@ -126,19 +126,19 @@ export default function ContributionsTab({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Contributions & Categories</h2>
           <p className="text-sm text-emerald-800/80">
             Filter by member or category, manage giving categories, and record entries in a modal.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
           {canManageCategories && (
             <button
               type="button"
               onClick={triggerOpenCategoryModal}
-              className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
             >
               Add Category
             </button>
@@ -151,7 +151,7 @@ export default function ContributionsTab({
                 setMemberDropdownOpen(false);
                 onOpenRecordContributionModal?.();
               }}
-              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
             >
               Record Contribution
             </button>
@@ -159,11 +159,11 @@ export default function ContributionsTab({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 bg-white rounded-xl border border-emerald-100 p-3">
+      <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 bg-white rounded-xl border border-emerald-100 p-3">
         <select
           value={contribMemberFilter}
           onChange={(e) => onChangeContribMemberFilter(e.target.value)}
-          className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+          className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
         >
           <option value="">All Members</option>
           {(members || []).map((m) => (
@@ -176,7 +176,7 @@ export default function ContributionsTab({
         <select
           value={contribCategoryFilter}
           onChange={(e) => onChangeContribCategoryFilter(e.target.value)}
-          className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white"
+          className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
         >
           <option value="">All Categories</option>
           {(categories || []).map((cat) => (
@@ -193,7 +193,7 @@ export default function ContributionsTab({
               onChangeContribMemberFilter("");
               onChangeContribCategoryFilter("");
             }}
-            className="px-2.5 py-1.5 rounded-lg border border-emerald-200 text-xs text-emerald-800 hover:bg-emerald-50"
+            className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs text-emerald-800 hover:bg-emerald-50"
           >
             Clear Filters
           </button>
@@ -219,7 +219,86 @@ export default function ContributionsTab({
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+      {/* Mobile Contribution Cards */}
+      <div className="md:hidden space-y-2.5">
+        {(contributions || []).length === 0 ? (
+          <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+            No contributions match the current filter.
+          </div>
+        ) : (
+          contributions.map((c) => {
+            const currCode = getBranchCurrency(c.branch_id, c.currency);
+            const contributorLabel = c.contributor_name || c.member_name || "Whole Church";
+            const branchLabel = branchNameById[String(c.branch_id)] || "—";
+            const categoryLabel =
+              c.category_name || categoryNameById[String(c.category_id)] || "—";
+            const isVoided = c.status === "voided";
+
+            return (
+              <div
+                key={c.id}
+                className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2.5 shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-emerald-950">
+                      {contributorLabel}
+                    </div>
+                    <div className="text-xs text-emerald-700 mt-0.5">
+                      {c.transaction_date} • {categoryLabel}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-bold text-sm text-emerald-950">
+                      {formatMoney(c.amount, currCode)}
+                    </div>
+                    <span
+                      className={`inline-block mt-1 text-[11px] font-medium px-2 py-0.5 rounded capitalize ${
+                        isVoided
+                          ? "bg-rose-50 text-rose-700 border border-rose-200"
+                          : "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-xs text-emerald-800/90 pt-1 border-t border-emerald-50 flex flex-wrap items-center justify-between gap-1.5">
+                  <span>Branch: {branchLabel}</span>
+                  <span className="capitalize">Method: {c.payment_method}</span>
+                </div>
+
+                {(canViewReceipts || (canVoidContributions && !isVoided)) && (
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                    {canViewReceipts && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPrintableReceipt(c, c.receipt || null)}
+                        className="flex-1 py-2 px-3 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs font-medium hover:bg-emerald-50"
+                      >
+                        View Receipt
+                      </button>
+                    )}
+                    {canVoidContributions && !isVoided && (
+                      <button
+                        type="button"
+                        onClick={() => onVoidContribution(c)}
+                        className="flex-1 py-2 px-3 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-medium hover:bg-rose-100"
+                      >
+                        Void Entry
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Contributions Table */}
+      <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
             <tr>
@@ -289,10 +368,10 @@ export default function ContributionsTab({
       </div>
 
       {contribModalMode === "record" && canWriteContributions && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onCreateContribution}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">Record Contribution</h3>
@@ -500,17 +579,17 @@ export default function ContributionsTab({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={triggerCloseModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 Save Contribution
               </button>
@@ -520,10 +599,10 @@ export default function ContributionsTab({
       )}
 
       {contribModalMode === "category" && canManageCategories && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onCreateCategory}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-base text-emerald-950">
@@ -559,17 +638,17 @@ export default function ContributionsTab({
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={triggerCloseModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 Add Category
               </button>
