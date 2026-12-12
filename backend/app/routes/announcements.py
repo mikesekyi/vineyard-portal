@@ -10,7 +10,7 @@ from app.database.connection import get_db
 from app.models.announcement import Announcement, AnnouncementComment, AnnouncementLike
 from app.models.audit import AuditLog
 from app.models.church import Branch, Role
-from app.models.directory import Department, Member, MemberDepartment
+from app.models.member import Department, Member, MemberDepartment
 from app.models.user import User
 from app.security.dependencies import (
     get_current_user,
