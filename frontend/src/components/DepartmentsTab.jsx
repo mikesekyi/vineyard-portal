@@ -4,6 +4,7 @@ import { formatMoney } from "./FinanceTab";
 export default function DepartmentsTab({
   departments = [],
   deptCauses = [],
+  announcements = [],
   deptWorkspace = null,
   workspaceDeptId = "",
   activeWorkspaceDept = null,
@@ -22,6 +23,7 @@ export default function DepartmentsTab({
   onEnterWorkspace,
   onExitWorkspace,
   onOpenCreateEventModal,
+  onOpenCreateAnnouncementModal,
   onOpenEventInAttendance,
   onCopyUsherCheckInLink,
   onRecordDeptContribution,
@@ -90,6 +92,20 @@ export default function DepartmentsTab({
         : [],
     [deptWorkspace]
   );
+
+  const wsAnnouncements = useMemo(() => {
+    if (!wsDept?.id) return [];
+    const targetId = String(wsDept.id);
+    if (
+      Array.isArray(deptWorkspace?.announcements) &&
+      deptWorkspace.announcements.length > 0
+    ) {
+      return deptWorkspace.announcements;
+    }
+    return (announcements || []).filter(
+      (a) => String(a.department_id || "") === targetId
+    );
+  }, [wsDept, deptWorkspace, announcements]);
 
   const wsCauses = useMemo(() => {
     if (!wsDept?.id) return [];
@@ -164,7 +180,7 @@ export default function DepartmentsTab({
             <h2 className="text-xl font-bold text-emerald-950">{wsDept.name}</h2>
             <p className="text-sm text-emerald-800/80">
               {wsDept.description ||
-                "Manage department members, events, welfare care, and projects."}
+                "Manage department members, events, announcements, welfare care, and projects."}
               {branchLabel ? ` • Branch: ${branchLabel}` : ""}
               {wsHods.length > 0
                 ? ` • Lead: ${wsHods.map((h) => h.full_name).join(", ")}`
@@ -173,6 +189,21 @@ export default function DepartmentsTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canManageActiveWs && typeof onOpenCreateAnnouncementModal === "function" && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenCreateAnnouncementModal(
+                    String(wsDept.id),
+                    wsDept.branch_id || ""
+                  )
+                }
+                className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
+              >
+                Post Announcement
+              </button>
+            )}
+
             {canManageActiveWs && (
               <button
                 type="button"
@@ -231,7 +262,7 @@ export default function DepartmentsTab({
         )}
 
         {/* Workspace Summary Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
             <div className="text-xs text-emerald-700">Members</div>
             <div className="text-lg font-bold text-emerald-950">{wsMembers.length}</div>
@@ -239,6 +270,12 @@ export default function DepartmentsTab({
           <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
             <div className="text-xs text-emerald-700">Department Events</div>
             <div className="text-lg font-bold text-emerald-950">{wsEvents.length}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
+            <div className="text-xs text-emerald-700">Announcements</div>
+            <div className="text-lg font-bold text-emerald-950">
+              {wsAnnouncements.length}
+            </div>
           </div>
           <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
             <div className="text-xs text-emerald-700">Projects / Causes</div>
@@ -357,6 +394,69 @@ export default function DepartmentsTab({
               </div>
             )}
           </div>
+        </div>
+
+        {/* Department Announcements Card */}
+        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold text-base text-emerald-950">
+              Department Announcements ({wsAnnouncements.length})
+            </h3>
+            {canManageActiveWs && typeof onOpenCreateAnnouncementModal === "function" && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenCreateAnnouncementModal(
+                    String(wsDept.id),
+                    wsDept.branch_id || ""
+                  )
+                }
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                + Post Announcement
+              </button>
+            )}
+          </div>
+
+          {wsAnnouncements.length === 0 ? (
+            <p className="text-sm text-emerald-800/70">
+              No announcements posted for this department yet.
+            </p>
+          ) : (
+            <div className="divide-y divide-emerald-50 text-sm">
+              {wsAnnouncements.map((post) => (
+                <div key={post.id} className="py-3 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-semibold text-emerald-950">
+                      {post.title}
+                    </div>
+                    <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 capitalize">
+                      {post.category || "announcement"}
+                    </span>
+                  </div>
+                  {(post.scripture_reference || post.scripture_text) && (
+                    <div className="text-xs italic text-emerald-800 bg-emerald-50/50 border-l-2 border-emerald-500 pl-2.5 py-1 rounded-r">
+                      {post.scripture_reference && (
+                        <span className="font-semibold not-italic mr-1.5">
+                          {post.scripture_reference}:
+                        </span>
+                      )}
+                      {post.scripture_text}
+                    </div>
+                  )}
+                  <p className="text-xs text-emerald-900/90 whitespace-pre-line">
+                    {post.body}
+                  </p>
+                  <div className="text-[11px] text-emerald-700/80">
+                    {post.author_name ? `By ${post.author_name}` : ""}
+                    {post.created_at
+                      ? ` • ${String(post.created_at).slice(0, 10)}`
+                      : ""}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Projects / Causes Card */}
@@ -820,7 +920,7 @@ export default function DepartmentsTab({
           </h2>
           <p className="text-sm text-emerald-800/80">
             {isGlobalAdmin || isAnyDeptLeader
-              ? "Open a department workspace to manage members, events, welfare care, and projects."
+              ? "Open a department workspace to manage members, events, announcements, welfare care, and projects."
               : "Your assigned ministry departments."}
           </p>
         </div>

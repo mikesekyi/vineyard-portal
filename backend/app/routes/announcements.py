@@ -10,10 +10,10 @@ from app.database.connection import get_db
 from app.models.announcement import Announcement, AnnouncementComment, AnnouncementLike
 from app.models.audit import AuditLog
 from app.models.church import Branch, Role
+from app.models.directory import Department, Member, MemberDepartment
 from app.models.user import User
 from app.security.dependencies import (
     get_current_user,
-    require_roles,
     require_writable_church_subscription,
 )
 
@@ -24,11 +24,16 @@ router = APIRouter(
 )
 
 EDITOR_ROLES = ("super_admin", "church_admin", "branch_admin")
+DEPT_LEADER_ROLES = ("hod", "assistant_hod")
 
 
 class AnnouncementCreate(BaseModel):
     branch_id: Optional[uuid.UUID] = None
-    category: str = Field(default="announcement", pattern="^(announcement|scripture|flier|newsletter)$")
+    department_id: Optional[uuid.UUID] = None
+    category: str = Field(
+        default="announcement",
+        pattern="^(announcement|scripture|flier|newsletter)$",
+    )
     title: str = Field(..., min_length=2, max_length=200)
     scripture_reference: Optional[str] = Field(default=None, max_length=120)
     scripture_text: Optional[str] = None
@@ -38,7 +43,11 @@ class AnnouncementCreate(BaseModel):
 
 class AnnouncementUpdate(BaseModel):
     branch_id: Optional[uuid.UUID] = None
-    category: Optional[str] = Field(default=None, pattern="^(announcement|scripture|flier|newsletter)$")
+    department_id: Optional[uuid.UUID] = None
+    category: Optional[str] = Field(
+        default=None,
+        pattern="^(announcement|scripture|flier|newsletter)$",
+    )
     title: Optional[str] = Field(default=None, min_length=2, max_length=200)
     scripture_reference: Optional[str] = Field(default=None, max_length=120)
     scripture_text: Optional[str] = None
@@ -50,23 +59,85 @@ class CommentCreate(BaseModel):
     content: str = Field(..., min_length=1, max_length=2000)
 
 
+def _get_user_role_name(db: Session, user: User) -> str:
+    if getattr(user, "role", None) and getattr(user.role, "name", None):
+        return str(user.role.name).strip().lower()
+    if getattr(user, "role_id", None):
+        role = db.scalar(select(Role).where(Role.id == user.role_id))
+        if role and role.name:
+            return str(role.name).strip().lower()
+    return ""
+
+
+def _can_manage_announcement(
+    db: Session,
+    current_user: User,
+    department_id: Optional[uuid.UUID],
+) -> bool:
+    role_name = _get_user_role_name(db, current_user)
+    if role_name in EDITOR_ROLES:
+        return True
+
+    if department_id is None:
+        return False
+
+    member = db.scalar(
+        select(Member).where(
+            Member.user_id == current_user.id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        return False
+
+    dept_link = db.scalar(
+        select(MemberDepartment).where(
+            MemberDepartment.member_id == member.id,
+            MemberDepartment.department_id == department_id,
+            MemberDepartment.church_id == current_user.church_id,
+        )
+    )
+    if dept_link is None:
+        return False
+
+    return str(dept_link.role or "").strip().lower() in DEPT_LEADER_ROLES
+
+
 def _author_name_map(db: Session, church_id: uuid.UUID) -> dict[uuid.UUID, str]:
     users = list(db.scalars(select(User).where(User.church_id == church_id)).all())
-    return {u.id: (u.full_name or u.email or u.phone or "Church Member") for u in users}
+    return {
+        u.id: (u.full_name or u.email or u.phone or "Church Member") for u in users
+    }
+
+
+def _department_name_map(db: Session, church_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    depts = list(
+        db.scalars(select(Department).where(Department.church_id == church_id)).all()
+    )
+    return {d.id: d.name for d in depts}
 
 
 def _serialize_announcement(
     post: Announcement,
     current_user_id: uuid.UUID,
     user_names: dict[uuid.UUID, str],
+    dept_names: dict[uuid.UUID, str],
 ) -> dict:
     liked_by_me = any(lk.user_id == current_user_id for lk in post.likes)
     return {
         "id": str(post.id),
         "church_id": str(post.church_id),
         "branch_id": str(post.branch_id) if post.branch_id else None,
+        "department_id": str(post.department_id) if post.department_id else None,
+        "department_name": (
+            dept_names.get(post.department_id) if post.department_id else None
+        ),
         "author_id": str(post.author_id) if post.author_id else None,
-        "author_name": user_names.get(post.author_id, "Church Admin") if post.author_id else "Church Admin",
+        "author_name": (
+            user_names.get(post.author_id, "Church Admin")
+            if post.author_id
+            else "Church Admin"
+        ),
         "category": post.category,
         "title": post.title,
         "scripture_reference": post.scripture_reference,
@@ -93,6 +164,7 @@ def _serialize_announcement(
 @router.get("")
 def list_announcements(
     branch_id: Optional[uuid.UUID] = Query(default=None),
+    department_id: Optional[uuid.UUID] = Query(default=None),
     category: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -100,20 +172,31 @@ def list_announcements(
     stmt = select(Announcement).where(Announcement.church_id == current_user.church_id)
     if branch_id is not None:
         stmt = stmt.where(Announcement.branch_id == branch_id)
+    if department_id is not None:
+        stmt = stmt.where(Announcement.department_id == department_id)
     if category and category != "all":
         stmt = stmt.where(Announcement.category == category.strip().lower())
 
     posts = list(db.scalars(stmt.order_by(Announcement.created_at.desc())).all())
     names = _author_name_map(db, current_user.church_id)
-    return [_serialize_announcement(p, current_user.id, names) for p in posts]
+    dept_names = _department_name_map(db, current_user.church_id)
+    return [
+        _serialize_announcement(p, current_user.id, names, dept_names) for p in posts
+    ]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_announcement(
     payload: AnnouncementCreate,
-    current_user: User = Depends(require_roles(*EDITOR_ROLES)),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    if not _can_manage_announcement(db, current_user, payload.department_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions to publish this announcement",
+        )
+
     if payload.branch_id is not None:
         branch = db.scalar(
             select(Branch).where(
@@ -127,14 +210,32 @@ def create_announcement(
                 detail="Branch does not belong to this church",
             )
 
+    if payload.department_id is not None:
+        dept = db.scalar(
+            select(Department).where(
+                Department.id == payload.department_id,
+                Department.church_id == current_user.church_id,
+            )
+        )
+        if dept is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Department does not belong to this church",
+            )
+
     post = Announcement(
         church_id=current_user.church_id,
         branch_id=payload.branch_id,
+        department_id=payload.department_id,
         author_id=current_user.id,
         category=payload.category.strip().lower(),
         title=payload.title.strip(),
-        scripture_reference=payload.scripture_reference.strip() if payload.scripture_reference else None,
-        scripture_text=payload.scripture_text.strip() if payload.scripture_text else None,
+        scripture_reference=(
+            payload.scripture_reference.strip() if payload.scripture_reference else None
+        ),
+        scripture_text=(
+            payload.scripture_text.strip() if payload.scripture_text else None
+        ),
         flier_url=payload.flier_url.strip() if payload.flier_url else None,
         body=payload.body.strip(),
     )
@@ -149,20 +250,25 @@ def create_announcement(
             action="announcement.created",
             table_name="announcements",
             record_id=post.id,
-            new_value={"title": post.title, "category": post.category},
+            new_value={
+                "title": post.title,
+                "category": post.category,
+                "department_id": str(post.department_id) if post.department_id else None,
+            },
         )
     )
     db.commit()
     db.refresh(post)
     names = _author_name_map(db, current_user.church_id)
-    return _serialize_announcement(post, current_user.id, names)
+    dept_names = _department_name_map(db, current_user.church_id)
+    return _serialize_announcement(post, current_user.id, names, dept_names)
 
 
 @router.patch("/{announcement_id}")
 def update_announcement(
     announcement_id: uuid.UUID,
     payload: AnnouncementUpdate,
-    current_user: User = Depends(require_roles(*EDITOR_ROLES)),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
     post = db.scalar(
@@ -172,7 +278,18 @@ def update_announcement(
         )
     )
     if post is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found"
+        )
+
+    target_dept_id = (
+        payload.department_id if payload.department_id is not None else post.department_id
+    )
+    if not _can_manage_announcement(db, current_user, target_dept_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions to update this announcement",
+        )
 
     if payload.branch_id is not None:
         branch = db.scalar(
@@ -187,6 +304,20 @@ def update_announcement(
                 detail="Branch does not belong to this church",
             )
         post.branch_id = payload.branch_id
+
+    if payload.department_id is not None:
+        dept = db.scalar(
+            select(Department).where(
+                Department.id == payload.department_id,
+                Department.church_id == current_user.church_id,
+            )
+        )
+        if dept is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Department does not belong to this church",
+            )
+        post.department_id = payload.department_id
 
     if payload.category is not None:
         post.category = payload.category.strip().lower()
@@ -209,19 +340,24 @@ def update_announcement(
             action="announcement.updated",
             table_name="announcements",
             record_id=post.id,
-            new_value={"title": post.title, "category": post.category},
+            new_value={
+                "title": post.title,
+                "category": post.category,
+                "department_id": str(post.department_id) if post.department_id else None,
+            },
         )
     )
     db.commit()
     db.refresh(post)
     names = _author_name_map(db, current_user.church_id)
-    return _serialize_announcement(post, current_user.id, names)
+    dept_names = _department_name_map(db, current_user.church_id)
+    return _serialize_announcement(post, current_user.id, names, dept_names)
 
 
 @router.delete("/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_announcement(
     announcement_id: uuid.UUID,
-    current_user: User = Depends(require_roles(*EDITOR_ROLES)),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> None:
     post = db.scalar(
@@ -231,7 +367,15 @@ def delete_announcement(
         )
     )
     if post is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found"
+        )
+
+    if not _can_manage_announcement(db, current_user, post.department_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions to delete this announcement",
+        )
 
     db.delete(post)
     db.add(
@@ -260,7 +404,9 @@ def toggle_like(
         )
     )
     if post is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found"
+        )
 
     existing = db.scalar(
         select(AnnouncementLike).where(
@@ -282,7 +428,8 @@ def toggle_like(
     db.commit()
     db.refresh(post)
     names = _author_name_map(db, current_user.church_id)
-    return _serialize_announcement(post, current_user.id, names)
+    dept_names = _department_name_map(db, current_user.church_id)
+    return _serialize_announcement(post, current_user.id, names, dept_names)
 
 
 @router.post("/{announcement_id}/comments", status_code=status.HTTP_201_CREATED)
@@ -299,7 +446,9 @@ def add_comment(
         )
     )
     if post is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found"
+        )
 
     display_name = (
         current_user.full_name
@@ -318,4 +467,5 @@ def add_comment(
     db.commit()
     db.refresh(post)
     names = _author_name_map(db, current_user.church_id)
-    return _serialize_announcement(post, current_user.id, names)
+    dept_names = _department_name_map(db, current_user.church_id)
+    return _serialize_announcement(post, current_user.id, names, dept_names)

@@ -460,6 +460,7 @@ export default function App() {
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [postModalOpen, setPostModalOpen] = useState(false);
   const [postBranchId, setPostBranchId] = useState("");
+  const [postDeptId, setPostDeptId] = useState("");
   const [postCategory, setPostCategory] = useState("announcement");
   const [postTitle, setPostTitle] = useState("");
   const [scriptureRef, setScriptureRef] = useState("");
@@ -2662,9 +2663,10 @@ export default function App() {
     reader.readAsDataURL(file);
   }
 
-  function openNewPostModal() {
+  function openNewPostModal(lockedDeptId = "", lockedBranchId = "") {
     setEditingPostId(null);
-    setPostBranchId("");
+    setPostBranchId(lockedBranchId ? String(lockedBranchId) : "");
+    setPostDeptId(lockedDeptId ? String(lockedDeptId) : "");
     setPostCategory("announcement");
     setPostTitle("");
     setScriptureRef("");
@@ -2677,6 +2679,7 @@ export default function App() {
   function startEditingPost(post) {
     setEditingPostId(post.id);
     setPostBranchId(post.branch_id || "");
+    setPostDeptId(post.department_id || "");
     setPostCategory(post.category || "announcement");
     setPostTitle(post.title || "");
     setScriptureRef(post.scripture_reference || "");
@@ -2689,13 +2692,17 @@ export default function App() {
   function closePostModal() {
     setPostModalOpen(false);
     setEditingPostId(null);
+    setPostDeptId("");
   }
 
   async function handleSaveAnnouncement(e) {
     e.preventDefault();
     setFeedMsg("");
+    setDeptMsg("");
+    const effectiveDeptId = postDeptId || null;
     const payload = {
       branch_id: postBranchId || null,
+      department_id: effectiveDeptId,
       category: postCategory,
       title: postTitle,
       scripture_reference: scriptureRef || null,
@@ -2719,8 +2726,13 @@ export default function App() {
       }
       closePostModal();
       await loadSessionAndData();
+      if (effectiveDeptId && workspaceDeptId) {
+        setDeptMsg("Department announcement published.");
+        await loadDepartmentsAndWorkspace(String(effectiveDeptId), true);
+      }
     } catch (err) {
-      setFeedMsg(err.message);
+      if (effectiveDeptId && workspaceDeptId) setDeptMsg(err.message);
+      else setFeedMsg(err.message);
     }
   }
 
@@ -3839,6 +3851,7 @@ export default function App() {
             <DepartmentsTab
               departments={departments}
               deptCauses={deptCauses}
+              announcements={announcements}
               deptWorkspace={deptWorkspace}
               workspaceDeptId={workspaceDeptId}
               activeWorkspaceDept={activeWorkspaceDept}
@@ -3857,6 +3870,7 @@ export default function App() {
               onEnterWorkspace={handleEnterDepartmentWorkspace}
               onExitWorkspace={handleExitDepartmentWorkspace}
               onOpenCreateEventModal={openCreateEventModal}
+              onOpenCreateAnnouncementModal={openNewPostModal}
               onOpenEventInAttendance={(ev) => {
                 if (!ev?.id) return;
                 setActiveTab("events");
