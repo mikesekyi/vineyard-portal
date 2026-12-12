@@ -10,6 +10,8 @@ export default function ContributionsTab({
   branchNameById,
   categoryNameById,
   getBranchCurrency,
+  isBranchScopedUser = false,
+  scopedBranchId = "",
   canManageCategories,
   canWriteContributions,
   canVoidContributions,
@@ -56,6 +58,19 @@ export default function ContributionsTab({
   const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
   const [memberDropdownSearch, setMemberDropdownSearch] = useState("");
   const memberDropdownRef = useRef(null);
+
+  const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
+  const lockedBranchObj = useMemo(
+    () => (branches || []).find((b) => String(b.id) === lockedBranchId) || null,
+    [branches, lockedBranchId]
+  );
+  const lockedBranchDisplayName = lockedBranchId
+    ? `${
+        branchNameById?.[lockedBranchId] ||
+        lockedBranchObj?.name ||
+        lockedBranchId
+      } (${lockedBranchObj?.currency || church?.currency || "GHS"})`
+    : "";
 
   const canViewReceipts =
     typeof hasReceiptsView === "boolean"
@@ -291,21 +306,34 @@ export default function ContributionsTab({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-emerald-800">Branch</label>
-                <select
-                  required
-                  value={contribBranchId}
-                  onChange={(e) => onChangeContribBranchId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                >
-                  {(branches || []).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.currency || church?.currency || "GHS"})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {lockedBranchId ? (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={lockedBranchDisplayName}
+                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <select
+                    required
+                    value={contribBranchId}
+                    onChange={(e) => onChangeContribBranchId(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  >
+                    {(branches || []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({b.currency || church?.currency || "GHS"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-emerald-800">Category</label>
                 <select
@@ -411,7 +439,7 @@ export default function ContributionsTab({
               </div>
               <div>
                 <label className="block text-xs font-medium text-emerald-800">
-                  Amount ({getBranchCurrency(contribBranchId)})
+                  Amount ({getBranchCurrency(lockedBranchId || contribBranchId)})
                 </label>
                 <input
                   type="number"

@@ -7,6 +7,8 @@ export default function ExpensesTab({
   branches,
   departments,
   canSwitchBranches,
+  isBranchScopedUser = false,
+  scopedBranchId = "",
   canWriteFinance,
   canVoidFinance,
   financeBranchFilter,
@@ -42,13 +44,19 @@ export default function ExpensesTab({
 }) {
   const [searchQuery, setSearchQuery] = useState("");
 
+  const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
+  const lockedBranchDisplayName = lockedBranchId
+    ? (branches || []).find((b) => String(b.id) === lockedBranchId)?.name || lockedBranchId
+    : "";
+
   const currency = useMemo(() => {
     if (financeSummary?.currency) return String(financeSummary.currency).toUpperCase();
-    if (financeBranchFilter && typeof getBranchCurrency === "function") {
-      return getBranchCurrency(financeBranchFilter);
+    const effectiveBranch = lockedBranchId || financeBranchFilter;
+    if (effectiveBranch && typeof getBranchCurrency === "function") {
+      return getBranchCurrency(effectiveBranch);
     }
     return "GHS";
-  }, [financeSummary, financeBranchFilter, getBranchCurrency]);
+  }, [financeSummary, lockedBranchId, financeBranchFilter, getBranchCurrency]);
 
   const filteredExpenses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -326,21 +334,34 @@ export default function ExpensesTab({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-emerald-800">Branch</label>
-                <select
-                  required
-                  value={expenseBranchId}
-                  onChange={(e) => onChangeExpenseBranchId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-                >
-                  {(branches || []).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {lockedBranchId ? (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={lockedBranchDisplayName}
+                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <select
+                    required
+                    value={expenseBranchId}
+                    onChange={(e) => onChangeExpenseBranchId(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    {(branches || []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

@@ -213,6 +213,8 @@ export function WelfareTab({
   onCloseWelfareModal,
   onCreateWelfareReport,
   branches,
+  isBranchScopedUser = false,
+  scopedBranchId = "",
   welfareBranchId,
   onChangeWelfareBranchId,
   members,
@@ -271,6 +273,13 @@ export function WelfareTab({
     });
     return map;
   }, [branches]);
+
+  const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
+  const lockedBranchDisplayName = lockedBranchId
+    ? branchNameById[lockedBranchId] ||
+      (branches || []).find((b) => String(b.id) === lockedBranchId)?.name ||
+      lockedBranchId
+    : "";
 
   const memberById = useMemo(() => {
     const map = {};
@@ -810,21 +819,34 @@ export function WelfareTab({
               </button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-emerald-800">Branch</label>
-                <select
-                  required
-                  value={welfareBranchId}
-                  onChange={(e) => onChangeWelfareBranchId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                >
-                  {(branches || []).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {lockedBranchId ? (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={lockedBranchDisplayName}
+                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <select
+                    required
+                    value={welfareBranchId}
+                    onChange={(e) => onChangeWelfareBranchId(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  >
+                    {(branches || []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-emerald-800">
                   Member (Optional)
@@ -1636,6 +1658,8 @@ export function AnnouncementsTab({
   announcements,
   categoryFilter,
   onChangeCategoryFilter,
+  isBranchScopedUser = false,
+  scopedBranchId = "",
   canEditAnnouncements,
   feedMsg,
   postModalOpen,
@@ -1666,6 +1690,11 @@ export function AnnouncementsTab({
   onChangeCommentDraft,
   onAddComment,
 }) {
+  const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
+  const lockedBranchDisplayName = lockedBranchId
+    ? (branches || []).find((b) => String(b.id) === lockedBranchId)?.name || lockedBranchId
+    : "";
+
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1741,23 +1770,38 @@ export function AnnouncementsTab({
                   <option value="flier">Event Flier</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-emerald-800">
-                  Branch Scope (Optional)
-                </label>
-                <select
-                  value={postBranchId}
-                  onChange={(e) => onChangePostBranchId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="">All Branches (Church-Wide)</option>
-                  {(branches || []).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {lockedBranchId ? (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Branch Scope
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={lockedBranchDisplayName}
+                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Branch Scope (Optional)
+                  </label>
+                  <select
+                    value={postBranchId}
+                    onChange={(e) => onChangePostBranchId(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  >
+                    <option value="">All Branches (Church-Wide)</option>
+                    {(branches || []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-emerald-800">Title</label>
                 <input

@@ -150,6 +150,7 @@ const EMPTY_MEMBER_SIGNUP_FORM = {
 };
 
 const DEPT_LEADER_ROLES = new Set(["hod", "assistant_hod"]);
+const CHURCH_WIDE_ROLES = new Set(["super_admin", "church_admin"]);
 
 function decodeJwtPayload(token) {
   try {
@@ -160,6 +161,22 @@ function decodeJwtPayload(token) {
   } catch {
     return {};
   }
+}
+
+function getInviteTokenFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = (params.get("token") || params.get("invite_token") || "").trim();
+    if (raw) return raw;
+    if (window.location.pathname.includes("set-password")) {
+      const segments = window.location.pathname.split("/").filter(Boolean);
+      const last = segments[segments.length - 1] || "";
+      if (last && last !== "set-password") return decodeURIComponent(last).trim();
+    }
+  } catch {
+    // ignore URL parse errors
+  }
+  return "";
 }
 
 function getUsherParamsFromUrl() {
@@ -242,6 +259,13 @@ function sortMembersAlphabetically(list) {
 export default function App() {
   const usherParams = useMemo(() => getUsherParamsFromUrl(), []);
   const memberJoinParams = useMemo(() => getMemberJoinParamsFromUrl(), []);
+  const initialInviteToken = useMemo(() => getInviteTokenFromUrl(), []);
+
+  const [inviteToken, setInviteToken] = useState(() => initialInviteToken);
+  const [invitePassword, setInvitePassword] = useState("");
+  const [inviteConfirmPassword, setInviteConfirmPassword] = useState("");
+  const [inviteError, setInviteError] = useState("");
+  const [inviteSubmitting, setInviteSubmitting] = useState(false);
 
   const [token, setToken] = useState(() => localStorage.getItem("vy_access_token") || "");
   const [refreshToken, setRefreshToken] = useState(
@@ -501,8 +525,14 @@ export default function App() {
     return (matched?.name || "").toString().trim().toLowerCase();
   }, [me, roles, jwtClaims]);
 
-  const canSwitchDashboardBranches =
-    roleName === "super_admin" || roleName === "church_admin";
+  const canSwitchDashboardBranches = CHURCH_WIDE_ROLES.has(roleName);
+
+  const scopedBranchId = useMemo(() => {
+    if (!roleName || CHURCH_WIDE_ROLES.has(roleName)) return "";
+    return String(me?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || "").trim();
+  }, [roleName, me, myProfile, jwtClaims]);
+
+  const isBranchScopedUser = Boolean(roleName && !CHURCH_WIDE_ROLES.has(roleName) && scopedBranchId);
 
   const permissions = useMemo(() => {
     if (Array.isArray(me?.permissions) && me.permissions.length > 0) {
@@ -646,6 +676,42 @@ export default function App() {
     }
     return map;
   }, [categories]);
+
+  // Keep branch-scoped create/write form defaults pinned to the user's scoped branch
+  useEffect(() => {
+    if (!isBranchScopedUser || !scopedBranchId) return;
+    setMemberForm((prev) =>
+      prev.branch_id === scopedBranchId ? prev : { ...prev, branch_id: scopedBranchId }
+    );
+    setNewDeptBranchId((prev) => (prev === scopedBranchId ? prev : scopedBranchId));
+    setProjectBranchId((prev) => (prev === scopedBranchId ? prev : scopedBranchId));
+    setEventBranchId((prev) => (prev === scopedBranchId ? prev : scopedBranchId));
+    setWelfareBranchId((prev) => (prev === scopedBranchId ? prev : scopedBranchId));
+    setContribBranchId((prev) => (prev === scopedBranchId ? prev : scopedBranchId));
+    setExpenseBranchId((prev) => (prev === scopedBranchId ? prev : scopedBranchId));
+    setPostBranchId((prev) => (prev === scopedBranchId ? prev : scopedBranchId));
+  }, [isBranchScopedUser, scopedBranchId]);
+
+  function getDefaultBranchForCreate() {
+    if (isBranchScopedUser && scopedBranchId) return scopedBranchId;
+    return branches[0] ? String(branches[0].id) : "";
+  }
+
+  function renderLockedBranchField(branchId, label = "Branch") {
+    const bName = branchNameById[String(branchId)] || branchId || "Assigned Branch";
+    return (
+      <div>
+        <label className="block text-xs font-medium text-emerald-800">{label}</label>
+        <input
+          type="text"
+          readOnly
+          aria-readonly="true"
+          value={bName}
+          className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+        />
+      </div>
+    );
+  }
 
   async function clearSessionState({ notice = "" } = {}) {
     try {
@@ -894,6 +960,10 @@ export default function App() {
 
   function applySessionTokens(data) {
     setSessionNotice("");
+    setInviteToken("");
+    setInvitePassword("");
+    setInviteConfirmPassword("");
+    setInviteError("");
     setTwoFactorChallengeToken("");
     setLoginTwoFactorCode("");
     setPassword("");
@@ -905,6 +975,62 @@ export default function App() {
     if (data.user) setMe(data.user);
     const savedTab = localStorage.getItem("vy_active_tab");
     setActiveTab(savedTab || "overview");
+    try {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } catch {
+      // ignore history errors
+    }
+  }
+
+  async function handleAcceptInvite(e) {
+    e.preventDefault();
+    setInviteError("");
+    const cleanToken = inviteToken.trim();
+    if (!cleanToken) {
+      setInviteError("Invite token is missing. Please reopen the invite link.");
+      return;
+    }
+    if (invitePassword.length < 8) {
+      setInviteError("Password must be at least 8 characters long.");
+      return;
+    }
+    if (invitePassword !== inviteConfirmPassword) {
+      setInviteError("Passwords do not match.");
+      return;
+    }
+    setInviteSubmitting(true);
+    try {
+      const data = await fetch(`${API_BASE}/api/auth/accept-invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: cleanToken,
+          new_password: invitePassword,
+        }),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          throw new Error(d.detail || "Could not accept invite or set password.");
+        }
+        return d;
+      });
+
+      if (data?.access_token) {
+        applySessionTokens(data);
+      } else {
+        setInviteToken("");
+        setInvitePassword("");
+        setInviteConfirmPassword("");
+        setAuthMode("login");
+        setMemberMsg(
+          data?.message || "Password set successfully. You can now sign in with your credentials."
+        );
+      }
+    } catch (err) {
+      setInviteError(err.message);
+    } finally {
+      setInviteSubmitting(false);
+    }
   }
 
   async function detectDepartmentAccess(deptList, currentUserId, currentRoleName) {
@@ -964,7 +1090,8 @@ export default function App() {
 
   async function loadFamilyGroups(branchId = "") {
     if (!token) return [];
-    const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : "";
+    const targetBranch = branchId || (isBranchScopedUser ? scopedBranchId : "");
+    const qs = targetBranch ? `?branch_id=${encodeURIComponent(targetBranch)}` : "";
     const rows = await apiFetch(`/api/family-groups${qs}`).catch(() => []);
     const list = Array.isArray(rows) ? rows : [];
     setFamilyGroups(list);
@@ -974,6 +1101,7 @@ export default function App() {
   async function handleCreateFamilyGroup(payload) {
     setMemberMsg("");
     const branchTarget =
+      (isBranchScopedUser && scopedBranchId) ||
       payload?.branch_id ||
       memberForm.branch_id ||
       memberBranchFilter ||
@@ -994,13 +1122,14 @@ export default function App() {
   async function loadMembers() {
     if (!token) return;
     const params = new URLSearchParams();
-    if (memberBranchFilter) params.set("branch_id", memberBranchFilter);
+    const effectiveBranchFilter = isBranchScopedUser ? scopedBranchId : memberBranchFilter;
+    if (effectiveBranchFilter) params.set("branch_id", effectiveBranchFilter);
     if (memberStatusFilter) params.set("membership_status", memberStatusFilter);
     if (memberSearch.trim()) params.set("q", memberSearch.trim());
     const qs = params.toString() ? `?${params.toString()}` : "";
     const [rows] = await Promise.all([
       apiFetch(`/api/members${qs}`).catch(() => []),
-      loadFamilyGroups(),
+      loadFamilyGroups(effectiveBranchFilter),
     ]);
     const list = sortMembersAlphabetically(rows);
     setMembers(list);
@@ -1078,7 +1207,7 @@ export default function App() {
     setSelectedDeptId(idStr);
     setAssignDeptId(idStr);
     setProjectDeptId(idStr);
-    if (dept.branch_id) setProjectBranchId(String(dept.branch_id));
+    if (!isBranchScopedUser && dept.branch_id) setProjectBranchId(String(dept.branch_id));
     try {
       const ws = await apiFetch(`/api/departments/${dept.id}/workspace`);
       setDeptWorkspace(ws);
@@ -1189,8 +1318,9 @@ export default function App() {
   async function handleCopyMemberSignupLink(branchId = "") {
     const churchId = church?.id || me?.church_id;
     if (!churchId) return;
+    const targetBranch = isBranchScopedUser ? scopedBranchId : branchId;
     const base = `${window.location.origin}${window.location.pathname}`;
-    const branchParam = branchId ? `&branch=${encodeURIComponent(branchId)}` : "";
+    const branchParam = targetBranch ? `&branch=${encodeURIComponent(targetBranch)}` : "";
     const nameParam = organizationName
       ? `&church_name=${encodeURIComponent(organizationName)}`
       : "";
@@ -1437,11 +1567,15 @@ export default function App() {
   async function handleCreateExpense(e) {
     e.preventDefault();
     setFinanceMsg("");
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) ||
+      expenseBranchId ||
+      (branches[0] ? String(branches[0].id) : null);
     try {
       await apiFetch("/api/expenses", {
         method: "POST",
         body: JSON.stringify({
-          branch_id: expenseBranchId || (branches[0] ? String(branches[0].id) : null),
+          branch_id: targetBranch,
           department_id: expenseDepartmentId || null,
           title: expenseTitle.trim(),
           payee_name: expensePayeeName.trim() || null,
@@ -1623,6 +1757,10 @@ export default function App() {
         .trim()
         .toLowerCase();
 
+      const resolvedScopedBranch = !CHURCH_WIDE_ROLES.has(resolvedRole)
+        ? String(profile?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || "").trim()
+        : "";
+
       const [rolesData, branchesData, churchData, deptData, postsData, memberSelf] =
         await Promise.all([
           apiFetch("/api/roles").catch(() => []),
@@ -1665,18 +1803,23 @@ export default function App() {
         );
       }
 
-      if (branchList.length > 0) {
-        const firstBranchId = String(branchList[0].id);
+      const defaultBranch =
+        resolvedScopedBranch || (branchList.length > 0 ? String(branchList[0].id) : "");
+
+      if (defaultBranch) {
         setMemberForm((prev) => ({
           ...prev,
-          branch_id: prev.branch_id || firstBranchId,
+          branch_id: resolvedScopedBranch || prev.branch_id || defaultBranch,
         }));
-        setNewDeptBranchId((prev) => prev || firstBranchId);
-        setProjectBranchId((prev) => prev || firstBranchId);
-        setEventBranchId((prev) => prev || firstBranchId);
-        setWelfareBranchId((prev) => prev || firstBranchId);
-        setContribBranchId((prev) => prev || firstBranchId);
-        setExpenseBranchId((prev) => prev || firstBranchId);
+        setNewDeptBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setProjectBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setEventBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setWelfareBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setContribBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setExpenseBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        if (resolvedScopedBranch) {
+          setPostBranchId(resolvedScopedBranch);
+        }
       }
 
       if (roleList.length > 0) {
@@ -2009,7 +2152,7 @@ export default function App() {
     setEditingMemberId(null);
     setMemberForm({
       ...EMPTY_MEMBER_FORM,
-      branch_id: branches[0] ? String(branches[0].id) : "",
+      branch_id: getDefaultBranchForCreate(),
     });
   }
 
@@ -2018,7 +2161,7 @@ export default function App() {
     setEditingMemberId(null);
     setMemberForm({
       ...EMPTY_MEMBER_FORM,
-      branch_id: branches[0] ? String(branches[0].id) : "",
+      branch_id: getDefaultBranchForCreate(),
     });
     setMemberModalMode("create");
   }
@@ -2028,7 +2171,9 @@ export default function App() {
     setViewedMember(null);
     setEditingMemberId(member.id);
     setMemberForm({
-      branch_id: member.branch_id ? String(member.branch_id) : "",
+      branch_id:
+        (isBranchScopedUser && scopedBranchId) ||
+        (member.branch_id ? String(member.branch_id) : ""),
       user_id: member.user_id ? String(member.user_id) : "",
       family_id: member.family_id ? String(member.family_id) : "",
       family_role: member.family_role || "",
@@ -2143,8 +2288,14 @@ export default function App() {
       ["child", "dependent"].includes(normalizedFamilyRole || "") &&
       !memberForm.user_id;
 
+    const targetBranchId =
+      (isBranchScopedUser && scopedBranchId) ||
+      memberForm.branch_id ||
+      getDefaultBranchForCreate() ||
+      null;
+
     const payload = {
-      branch_id: memberForm.branch_id || null,
+      branch_id: targetBranchId,
       user_id: isDependentChild ? null : memberForm.user_id || null,
       family_id: memberForm.family_id || null,
       family_role: normalizedFamilyRole,
@@ -2207,11 +2358,13 @@ export default function App() {
   async function handleCreateDepartment(e) {
     e.preventDefault();
     setDeptMsg("");
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || newDeptBranchId || getDefaultBranchForCreate();
     try {
       const created = await apiFetch("/api/departments", {
         method: "POST",
         body: JSON.stringify({
-          branch_id: newDeptBranchId,
+          branch_id: targetBranch,
           name: newDeptName.trim(),
           description: newDeptDesc.trim() || null,
         }),
@@ -2254,10 +2407,11 @@ export default function App() {
     if (!targetDeptId) return;
     const activeDept = departments.find((d) => String(d.id) === String(targetDeptId));
     const targetBranchId =
+      (isBranchScopedUser && scopedBranchId) ||
       projectBranchId ||
       activeDept?.branch_id ||
       deptWorkspace?.department?.branch_id ||
-      (branches[0] ? String(branches[0].id) : "");
+      getDefaultBranchForCreate();
     setDeptMsg("");
     try {
       await apiFetch("/api/department-finance/causes", {
@@ -2302,7 +2456,9 @@ export default function App() {
   function openCreateEventModal(lockedDeptId = "", lockedBranchId = "") {
     setEventLockedDeptId(lockedDeptId ? String(lockedDeptId) : "");
     setEventDeptId(lockedDeptId ? String(lockedDeptId) : "");
-    if (lockedBranchId) {
+    if (isBranchScopedUser && scopedBranchId) {
+      setEventBranchId(scopedBranchId);
+    } else if (lockedBranchId) {
       setEventBranchId(String(lockedBranchId));
     } else if (branches[0] && !eventBranchId) {
       setEventBranchId(String(branches[0].id));
@@ -2315,11 +2471,13 @@ export default function App() {
     setAttendanceMsg("");
     setDeptMsg("");
     const effectiveDeptId = eventLockedDeptId || eventDeptId || null;
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || eventBranchId || getDefaultBranchForCreate();
     try {
       const created = await apiFetch("/api/events", {
         method: "POST",
         body: JSON.stringify({
-          branch_id: eventBranchId,
+          branch_id: targetBranch,
           title: eventTitle.trim(),
           event_type: eventType.trim() || "service",
           department_id: effectiveDeptId,
@@ -2415,11 +2573,13 @@ export default function App() {
   async function handleCreateWelfareReport(e) {
     e.preventDefault();
     setWelfareMsg("");
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || welfareBranchId || getDefaultBranchForCreate();
     try {
       await apiFetch("/api/welfare/reports", {
         method: "POST",
         body: JSON.stringify({
-          branch_id: welfareBranchId,
+          branch_id: targetBranch,
           department_id: welfareDeptId || null,
           member_id: welfareMemberId || null,
           summary: welfareSummary.trim(),
@@ -2537,6 +2697,11 @@ export default function App() {
     setContribMsg("");
     setContribMemberId("");
     setContributorName("");
+    if (isBranchScopedUser && scopedBranchId) {
+      setContribBranchId(scopedBranchId);
+    } else if (!contribBranchId && branches[0]) {
+      setContribBranchId(String(branches[0].id));
+    }
     setContribModalMode("record");
   }
 
@@ -2551,12 +2716,14 @@ export default function App() {
           ? `${matchedMember.first_name} ${matchedMember.last_name}`.trim()
           : null)
       : contributorName.trim() || "Whole Church";
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || contribBranchId || getDefaultBranchForCreate();
 
     try {
       await apiFetch("/api/contributions", {
         method: "POST",
         body: JSON.stringify({
-          branch_id: contribBranchId,
+          branch_id: targetBranch,
           category_id: contribCategoryId,
           contributor_type: contributorType,
           member_id: contribMemberId || null,
@@ -2726,7 +2893,10 @@ export default function App() {
 
   function openNewPostModal(lockedDeptId = "", lockedBranchId = "") {
     setEditingPostId(null);
-    setPostBranchId(lockedBranchId ? String(lockedBranchId) : "");
+    setPostBranchId(
+      (isBranchScopedUser && scopedBranchId) ||
+        (lockedBranchId ? String(lockedBranchId) : "")
+    );
     setPostDeptId(lockedDeptId ? String(lockedDeptId) : "");
     setPostCategory("announcement");
     setPostTitle("");
@@ -2739,7 +2909,9 @@ export default function App() {
 
   function startEditingPost(post) {
     setEditingPostId(post.id);
-    setPostBranchId(post.branch_id || "");
+    setPostBranchId(
+      (isBranchScopedUser && scopedBranchId) || post.branch_id || ""
+    );
     setPostDeptId(post.department_id || "");
     setPostCategory(post.category || "announcement");
     setPostTitle(post.title || "");
@@ -2761,8 +2933,10 @@ export default function App() {
     setFeedMsg("");
     setDeptMsg("");
     const effectiveDeptId = postDeptId || null;
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || postBranchId || null;
     const payload = {
-      branch_id: postBranchId || null,
+      branch_id: targetBranch,
       department_id: effectiveDeptId,
       category: postCategory,
       title: postTitle,
@@ -3177,6 +3351,89 @@ export default function App() {
               </form>
             </>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  // Member Invite Set-Password View (?token=... or /set-password?token=...)
+  if (!token && inviteToken) {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
+        <div
+          className="absolute inset-0 bg-cover bg-center"
+          style={{ backgroundImage: `url(${VINEYARD_BG_URL})` }}
+        />
+        <div className="absolute inset-0 bg-emerald-950/45" />
+
+        <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-emerald-100 shadow-xl p-6 space-y-5">
+          <div className="border-b border-emerald-100 pb-4 text-center">
+            <h1 className="text-3xl font-extrabold tracking-tight text-emerald-950">
+              The VineYard
+            </h1>
+            <p className="text-sm font-medium text-emerald-700 mt-1">
+              Set Your Member Password
+            </p>
+          </div>
+
+          {inviteError && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {inviteError}
+            </div>
+          )}
+
+          <form onSubmit={handleAcceptInvite} className="space-y-4">
+            <p className="text-xs text-emerald-800">
+              Create a password to activate your member account and access your profile, QR pass, and contributions.
+            </p>
+            <div>
+              <label className="block text-sm font-medium text-emerald-950">New Password</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={invitePassword}
+                onChange={(e) => setInvitePassword(e.target.value)}
+                placeholder="At least 8 characters"
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-emerald-950">
+                Confirm New Password
+              </label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={inviteConfirmPassword}
+                onChange={(e) => setInviteConfirmPassword(e.target.value)}
+                placeholder="Re-enter your password"
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={inviteSubmitting}
+              className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {inviteSubmitting ? "Setting Password..." : "Set Password & Continue"}
+            </button>
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setInviteToken("");
+                  setInvitePassword("");
+                  setInviteConfirmPassword("");
+                  setInviteError("");
+                }}
+                className="text-xs font-medium text-emerald-700 underline"
+              >
+                Go to Sign In instead
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     );
@@ -3675,21 +3932,25 @@ export default function App() {
                 </button>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
-                  <select
-                    required
-                    value={eventBranchId}
-                    onChange={(e) => setEventBranchId(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                  >
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {isBranchScopedUser ? (
+                  renderLockedBranchField(eventBranchId || scopedBranchId, "Branch")
+                ) : (
+                  <div>
+                    <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                    <select
+                      required
+                      value={eventBranchId}
+                      onChange={(e) => setEventBranchId(e.target.value)}
+                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    >
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-medium text-emerald-800">Title</label>
                   <input
@@ -3865,6 +4126,8 @@ export default function App() {
               users={users}
               familyGroups={familyGroups}
               branchNameById={branchNameById}
+              isBranchScopedUser={isBranchScopedUser}
+              scopedBranchId={scopedBranchId}
               canWriteMembers={canWriteMembers}
               canViewAllContributions={canViewAllContributions}
               memberSearch={memberSearch}
@@ -3922,6 +4185,8 @@ export default function App() {
               assignedDeptIds={assignedDeptIds}
               isGlobalAdmin={isGlobalAdmin}
               isAnyDeptLeader={isAnyDeptLeader}
+              isBranchScopedUser={isBranchScopedUser}
+              scopedBranchId={scopedBranchId}
               canWriteDepartments={canWriteDepartments}
               canAssignDeptRoles={canAssignDeptRoles}
               canManageDeptWorkspace={canManageDeptWorkspace}
@@ -3981,6 +4246,8 @@ export default function App() {
               branchNameById={branchNameById}
               isStaffCheckInOperator={isStaffCheckInOperator}
               isGlobalAdmin={isGlobalAdmin}
+              isBranchScopedUser={isBranchScopedUser}
+              scopedBranchId={scopedBranchId}
               canWriteEvents={canWriteEvents}
               memberAttendanceByEventId={memberAttendanceByEventId}
               attendanceMsg={attendanceMsg}
@@ -4035,7 +4302,11 @@ export default function App() {
               onNavigateTab={(targetTab) => setActiveTab(targetTab)}
               onOpenExpenseModal={() => {
                 setFinanceMsg("");
-                if (!expenseBranchId && branches[0]) setExpenseBranchId(String(branches[0].id));
+                if (isBranchScopedUser && scopedBranchId) {
+                  setExpenseBranchId(scopedBranchId);
+                } else if (!expenseBranchId && branches[0]) {
+                  setExpenseBranchId(String(branches[0].id));
+                }
                 setExpenseModalOpen(true);
                 setActiveTab("expenses");
               }}
@@ -4063,6 +4334,8 @@ export default function App() {
                 branchNameById={branchNameById}
                 categoryNameById={categoryNameById}
                 getBranchCurrency={getBranchCurrency}
+                isBranchScopedUser={isBranchScopedUser}
+                scopedBranchId={scopedBranchId}
                 canManageCategories={canManageCategories}
                 canWriteContributions={canWriteContributions}
                 canVoidContributions={canVoidContributions}
@@ -4127,6 +4400,8 @@ export default function App() {
               branches={branches}
               departments={departments}
               canSwitchBranches={canSwitchDashboardBranches}
+              isBranchScopedUser={isBranchScopedUser}
+              scopedBranchId={scopedBranchId}
               canWriteFinance={canWriteFinance}
               canVoidFinance={canVoidFinance}
               financeBranchFilter={financeBranchFilter}
@@ -4144,7 +4419,11 @@ export default function App() {
               expenseModalOpen={expenseModalOpen}
               onOpenExpenseModal={() => {
                 setFinanceMsg("");
-                if (!expenseBranchId && branches[0]) setExpenseBranchId(String(branches[0].id));
+                if (isBranchScopedUser && scopedBranchId) {
+                  setExpenseBranchId(scopedBranchId);
+                } else if (!expenseBranchId && branches[0]) {
+                  setExpenseBranchId(String(branches[0].id));
+                }
                 setExpenseModalOpen(true);
               }}
               onCloseExpenseModal={() => setExpenseModalOpen(false)}
@@ -4200,6 +4479,8 @@ export default function App() {
               onCloseWelfareModal={() => setWelfareModalOpen(false)}
               onCreateWelfareReport={handleCreateWelfareReport}
               branches={branches}
+              isBranchScopedUser={isBranchScopedUser}
+              scopedBranchId={scopedBranchId}
               welfareBranchId={welfareBranchId}
               onChangeWelfareBranchId={setWelfareBranchId}
               members={members}
@@ -4321,6 +4602,8 @@ export default function App() {
               announcements={announcements}
               categoryFilter={categoryFilter}
               onChangeCategoryFilter={setCategoryFilter}
+              isBranchScopedUser={isBranchScopedUser}
+              scopedBranchId={scopedBranchId}
               canEditAnnouncements={canEditAnnouncements}
               feedMsg={feedMsg}
               postModalOpen={postModalOpen}

@@ -39,6 +39,8 @@ export default function DepartmentsTab({
   assignedDeptIds = new Set(),
   isGlobalAdmin = false,
   isAnyDeptLeader = false,
+  isBranchScopedUser = false,
+  scopedBranchId = "",
   canWriteDepartments = false,
   canAssignDeptRoles = false,
   canManageDeptWorkspace = () => false,
@@ -96,6 +98,13 @@ export default function DepartmentsTab({
   const [contribRef, setContribRef] = useState("");
   const [contribNotes, setContribNotes] = useState("");
   const [submittingContrib, setSubmittingContrib] = useState(false);
+
+  const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
+  const lockedBranchDisplayName = lockedBranchId
+    ? branchNameById?.[lockedBranchId] ||
+      (branches || []).find((b) => String(b.id) === lockedBranchId)?.name ||
+      lockedBranchId
+    : "";
 
   const wsDept = activeWorkspaceDept || deptWorkspace?.department || null;
   const isCurrentDeptLeader = wsDept
@@ -246,7 +255,7 @@ export default function DepartmentsTab({
                 onClick={() =>
                   onOpenCreateAnnouncementModal(
                     String(wsDept.id),
-                    wsDept.branch_id || ""
+                    lockedBranchId || wsDept.branch_id || ""
                   )
                 }
                 className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
@@ -259,7 +268,10 @@ export default function DepartmentsTab({
               <button
                 type="button"
                 onClick={() =>
-                  onOpenCreateEventModal?.(String(wsDept.id), wsDept.branch_id || "")
+                  onOpenCreateEventModal?.(
+                    String(wsDept.id),
+                    lockedBranchId || wsDept.branch_id || ""
+                  )
                 }
                 className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
@@ -285,8 +297,9 @@ export default function DepartmentsTab({
                 type="button"
                 onClick={() => {
                   onChangeProjectDeptId?.(String(wsDept.id));
-                  if (wsDept.branch_id) {
-                    onChangeProjectBranchId?.(String(wsDept.branch_id));
+                  const targetBr = lockedBranchId || (wsDept.branch_id ? String(wsDept.branch_id) : "");
+                  if (targetBr) {
+                    onChangeProjectBranchId?.(targetBr);
                   }
                   onOpenDeptModal?.("project");
                 }}
@@ -477,7 +490,7 @@ export default function DepartmentsTab({
                 onClick={() =>
                   onOpenCreateAnnouncementModal(
                     String(wsDept.id),
-                    wsDept.branch_id || ""
+                    lockedBranchId || wsDept.branch_id || ""
                   )
                 }
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
@@ -539,8 +552,9 @@ export default function DepartmentsTab({
                 type="button"
                 onClick={() => {
                   onChangeProjectDeptId?.(String(wsDept.id));
-                  if (wsDept.branch_id) {
-                    onChangeProjectBranchId?.(String(wsDept.branch_id));
+                  const targetBr = lockedBranchId || (wsDept.branch_id ? String(wsDept.branch_id) : "");
+                  if (targetBr) {
+                    onChangeProjectBranchId?.(targetBr);
                   }
                   onOpenDeptModal?.("project");
                 }}
@@ -787,6 +801,20 @@ export default function DepartmentsTab({
                   Cancel
                 </button>
               </div>
+              {lockedBranchId && (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Branch
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={lockedBranchDisplayName}
+                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-emerald-800">
                   Title
@@ -1015,7 +1043,9 @@ export default function DepartmentsTab({
             <button
               type="button"
               onClick={() => {
-                if (!newDeptBranchId && branches[0]) {
+                if (lockedBranchId) {
+                  onChangeNewDeptBranchId?.(lockedBranchId);
+                } else if (!newDeptBranchId && branches[0]) {
                   onChangeNewDeptBranchId?.(String(branches[0].id));
                 }
                 onOpenDeptModal?.("create");
@@ -1107,23 +1137,38 @@ export default function DepartmentsTab({
                 Cancel
               </button>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">
-                Branch
-              </label>
-              <select
-                required
-                value={newDeptBranchId}
-                onChange={(e) => onChangeNewDeptBranchId?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-              >
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {lockedBranchId ? (
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Branch
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  aria-readonly="true"
+                  value={lockedBranchDisplayName}
+                  className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Branch
+                </label>
+                <select
+                  required
+                  value={newDeptBranchId}
+                  onChange={(e) => onChangeNewDeptBranchId?.(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-medium text-emerald-800">
                 Department Name

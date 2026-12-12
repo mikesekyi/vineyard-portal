@@ -6,6 +6,8 @@ export default function MembersTab({
   users,
   familyGroups = [],
   branchNameById,
+  isBranchScopedUser = false,
+  scopedBranchId = "",
   canWriteMembers,
   canViewAllContributions,
   memberSearch,
@@ -65,6 +67,13 @@ export default function MembersTab({
     );
   })();
 
+  const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
+  const lockedBranchDisplayName = lockedBranchId
+    ? branchNameById?.[lockedBranchId] ||
+      (branches || []).find((b) => String(b.id) === lockedBranchId)?.name ||
+      lockedBranchId
+    : "";
+
   function handleFamilyRoleChange(nextRole) {
     const normalized = nextRole;
     const isDependent = ["child", "dependent"].includes(
@@ -84,7 +93,7 @@ export default function MembersTab({
     setCreatingFamily(true);
     try {
       const created = await onCreateFamilyGroup({
-        branch_id: memberForm.branch_id || branches?.[0]?.id || null,
+        branch_id: lockedBranchId || memberForm.branch_id || branches?.[0]?.id || null,
         family_name: newFamilyName.trim(),
       });
       if (created?.id) {
@@ -111,7 +120,7 @@ export default function MembersTab({
             <>
               <button
                 type="button"
-                onClick={() => onCopyMemberSignupLink(memberBranchFilter)}
+                onClick={() => onCopyMemberSignupLink(lockedBranchId || memberBranchFilter)}
                 className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-sm font-medium hover:bg-emerald-50"
               >
                 Copy Member Signup Link
@@ -137,18 +146,28 @@ export default function MembersTab({
           className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
         />
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-          <select
-            value={memberBranchFilter}
-            onChange={(e) => onChangeMemberBranchFilter(e.target.value)}
-            className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
-          >
-            <option value="">All Branches</option>
-            {(branches || []).map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
+          {lockedBranchId ? (
+            <input
+              type="text"
+              readOnly
+              aria-readonly="true"
+              value={lockedBranchDisplayName}
+              className="w-full sm:w-auto border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-1.5 text-sm cursor-not-allowed"
+            />
+          ) : (
+            <select
+              value={memberBranchFilter}
+              onChange={(e) => onChangeMemberBranchFilter(e.target.value)}
+              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+            >
+              <option value="">All Branches</option>
+              {(branches || []).map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             value={memberStatusFilter}
             onChange={(e) => onChangeMemberStatusFilter(e.target.value)}
@@ -636,23 +655,36 @@ export default function MembersTab({
                   className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium text-emerald-800">Branch</label>
-                <select
-                  required
-                  value={memberForm.branch_id}
-                  onChange={(e) =>
-                    onChangeMemberForm((p) => ({ ...p, branch_id: e.target.value }))
-                  }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                >
-                  {(branches || []).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {lockedBranchId ? (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={lockedBranchDisplayName}
+                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <select
+                    required
+                    value={memberForm.branch_id}
+                    onChange={(e) =>
+                      onChangeMemberForm((p) => ({ ...p, branch_id: e.target.value }))
+                    }
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  >
+                    {(branches || []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

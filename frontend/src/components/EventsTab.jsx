@@ -40,6 +40,9 @@ export default function EventsTab({
   isStaffCheckInOperator,
   canWriteEvents,
   isGlobalAdmin,
+  isBranchScopedUser = false,
+  scopedBranchId = "",
+  branches = [],
   branchNameById,
   attendanceMsg,
   onOpenCreateEventModal,
@@ -86,6 +89,13 @@ export default function EventsTab({
   const [manualCheckInMode, setManualCheckInMode] = useState("member"); // "member" | "guest"
   const [guestName, setGuestName] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
+
+  const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
+  const lockedBranchDisplayName = lockedBranchId
+    ? branchNameById?.[lockedBranchId] ||
+      (branches || []).find((b) => String(b.id) === lockedBranchId)?.name ||
+      lockedBranchId
+    : "";
 
   const showQrInputBar =
     qrCameraOpen || scannerInputOpen || Boolean((memberQrPayloadInput || "").trim());
@@ -643,13 +653,26 @@ export default function EventsTab({
         {canWriteEvents && (
           <button
             type="button"
-            onClick={() => onOpenCreateEventModal("", "")}
+            onClick={() => onOpenCreateEventModal("", lockedBranchId || "")}
             className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
           >
             Create Event
           </button>
         )}
       </div>
+
+      {lockedBranchId && (
+        <div className="bg-white rounded-xl border border-emerald-100 px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+          <span className="text-emerald-800 font-medium">Scoped Branch</span>
+          <input
+            type="text"
+            readOnly
+            aria-readonly="true"
+            value={lockedBranchDisplayName}
+            className="border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-2.5 py-1 text-xs font-medium cursor-not-allowed"
+          />
+        </div>
+      )}
 
       {attendanceMsg && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-all">
