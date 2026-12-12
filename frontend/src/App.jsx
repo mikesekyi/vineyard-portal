@@ -152,6 +152,31 @@ const EMPTY_MEMBER_SIGNUP_FORM = {
 const DEPT_LEADER_ROLES = new Set(["hod", "assistant_hod"]);
 const CHURCH_WIDE_ROLES = new Set(["super_admin", "church_admin"]);
 
+function SpinnerIcon({ className = "w-4 h-4" }) {
+  return (
+    <svg
+      className={`animate-spin ${className}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+      />
+    </svg>
+  );
+}
+
 function decodeJwtPayload(token) {
   try {
     const part = token.split(".")[1];
@@ -272,6 +297,8 @@ export default function App() {
     () => localStorage.getItem("vy_refresh_token") || ""
   );
   const [sessionNotice, setSessionNotice] = useState("");
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isTabLoading, setIsTabLoading] = useState(false);
 
   const lastActivityRef = useRef(
     Number(localStorage.getItem("vy_last_activity")) || Date.now()
@@ -677,7 +704,6 @@ export default function App() {
     return map;
   }, [categories]);
 
-  // Keep branch-scoped create/write form defaults pinned to the user's scoped branch
   useEffect(() => {
     if (!isBranchScopedUser || !scopedBranchId) return;
     setMemberForm((prev) =>
@@ -1208,11 +1234,14 @@ export default function App() {
     setAssignDeptId(idStr);
     setProjectDeptId(idStr);
     if (!isBranchScopedUser && dept.branch_id) setProjectBranchId(String(dept.branch_id));
+    setIsTabLoading(true);
     try {
       const ws = await apiFetch(`/api/departments/${dept.id}/workspace`);
       setDeptWorkspace(ws);
     } catch (err) {
       setDeptMsg(err.message);
+    } finally {
+      setIsTabLoading(false);
     }
   }
 
@@ -1843,32 +1872,44 @@ export default function App() {
 
   useEffect(() => {
     if (!token) return;
-    if (activeTab === "my_profile") loadMyProfile();
-    else if (activeTab === "members") {
-      loadMembers();
-      if (canManageRoles || isGlobalAdmin) loadUsers();
-    } else if (activeTab === "departments") {
-      if (hasPermission("members.view")) loadMembers();
-      loadDepartmentsAndWorkspace();
-    } else if (activeTab === "events") {
-      if (hasPermission("members.view")) loadMembers();
-      loadDepartmentsAndWorkspace();
-      loadEventsAndAttendance();
-    } else if (activeTab === "welfare") {
-      if (hasPermission("members.view")) loadMembers();
-      loadDepartmentsAndWorkspace();
-      loadWelfare();
-    } else if (activeTab === "branches") {
-      loadBranchesAndChurch();
-    } else if (activeTab === "contributions" || activeTab === "my_contributions") {
-      if (hasPermission("members.view")) loadMembers();
-      loadContributionsData();
-    } else if (activeTab === "finance" || activeTab === "expenses") {
-      loadDepartmentsAndWorkspace();
-      loadFinanceData();
-    } else if (activeTab === "overview") loadOverviewData();
-    else if (activeTab === "reports") loadReportsAndAudits();
-    else if (activeTab === "roles") loadUsers();
+    let cancelled = false;
+    async function runTabLoad() {
+      setIsTabLoading(true);
+      try {
+        if (activeTab === "my_profile") await loadMyProfile();
+        else if (activeTab === "members") {
+          await loadMembers();
+          if (canManageRoles || isGlobalAdmin) await loadUsers();
+        } else if (activeTab === "departments") {
+          if (hasPermission("members.view")) await loadMembers();
+          await loadDepartmentsAndWorkspace();
+        } else if (activeTab === "events") {
+          if (hasPermission("members.view")) await loadMembers();
+          await loadDepartmentsAndWorkspace();
+          await loadEventsAndAttendance();
+        } else if (activeTab === "welfare") {
+          if (hasPermission("members.view")) await loadMembers();
+          await loadDepartmentsAndWorkspace();
+          await loadWelfare();
+        } else if (activeTab === "branches") {
+          await loadBranchesAndChurch();
+        } else if (activeTab === "contributions" || activeTab === "my_contributions") {
+          if (hasPermission("members.view")) await loadMembers();
+          await loadContributionsData();
+        } else if (activeTab === "finance" || activeTab === "expenses") {
+          await loadDepartmentsAndWorkspace();
+          await loadFinanceData();
+        } else if (activeTab === "overview") await loadOverviewData();
+        else if (activeTab === "reports") await loadReportsAndAudits();
+        else if (activeTab === "roles") await loadUsers();
+      } finally {
+        if (!cancelled) setIsTabLoading(false);
+      }
+    }
+    runTabLoad();
+    return () => {
+      cancelled = true;
+    };
   }, [token, activeTab, me, memberBranchFilter, memberStatusFilter, reportType]);
 
   async function handleLogin(e) {
@@ -1877,6 +1918,7 @@ export default function App() {
     setSessionNotice("");
     setTwoFactorChallengeToken("");
     setLoginTwoFactorCode("");
+    setIsLoggingIn(true);
     try {
       const data = await fetch(`${API_BASE}/api/auth/login`, {
         method: "POST",
@@ -1894,6 +1936,8 @@ export default function App() {
       applySessionTokens(data);
     } catch (err) {
       setAuthError(err.message);
+    } finally {
+      setIsLoggingIn(false);
     }
   }
 
@@ -1901,6 +1945,7 @@ export default function App() {
     e.preventDefault();
     if (!twoFactorChallengeToken) return;
     setAuthError("");
+    setIsLoggingIn(true);
     try {
       const data = await fetch(`${API_BASE}/api/auth/2fa/login-verify`, {
         method: "POST",
@@ -1917,6 +1962,8 @@ export default function App() {
       applySessionTokens(data);
     } catch (err) {
       setAuthError(err.message);
+    } finally {
+      setIsLoggingIn(false);
     }
   }
 
@@ -3498,9 +3545,11 @@ export default function App() {
               </div>
               <button
                 type="submit"
-                className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700"
+                disabled={isLoggingIn}
+                className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
               >
-                Verify & Sign In
+                {isLoggingIn && <SpinnerIcon />}
+                <span>{isLoggingIn ? "Verifying..." : "Verify & Sign In"}</span>
               </button>
               <div className="text-center pt-1">
                 <button
@@ -3526,9 +3575,10 @@ export default function App() {
                   <input
                     type="text"
                     required
+                    disabled={isLoggingIn}
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-emerald-50/50"
                   />
                 </div>
                 <div>
@@ -3551,16 +3601,19 @@ export default function App() {
                   <input
                     type="password"
                     required
+                    disabled={isLoggingIn}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-emerald-50/50"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700"
+                  disabled={isLoggingIn}
+                  className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
                 >
-                  Sign In
+                  {isLoggingIn && <SpinnerIcon />}
+                  <span>{isLoggingIn ? "Signing in..." : "Sign In"}</span>
                 </button>
 
                 <p className="text-center text-xs text-emerald-900 pt-1">
@@ -3792,31 +3845,44 @@ export default function App() {
       `}</style>
 
       {/* Top Bar */}
-      <header className="no-print bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center gap-3">
-        <button
-          type="button"
-          aria-label="Toggle navigation menu"
-          onClick={() => setDrawerOpen((v) => !v)}
-          className="p-2 rounded-lg border border-emerald-200 text-emerald-800 hover:bg-emerald-50 shrink-0"
-        >
-          <svg
-            className="w-5 h-5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+      <header className="no-print bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            aria-label="Toggle navigation menu"
+            onClick={() => setDrawerOpen((v) => !v)}
+            className="p-2 rounded-lg border border-emerald-200 text-emerald-800 hover:bg-emerald-50 shrink-0"
           >
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <line x1="3" y1="12" x2="21" y2="12" />
-            <line x1="3" y1="18" x2="21" y2="18" />
-          </svg>
-        </button>
-        <span className="font-semibold text-sm sm:text-base text-emerald-950 truncate">
-          {appBarTitle}
-        </span>
+            <svg
+              className="w-5 h-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+          <span className="font-semibold text-sm sm:text-base text-emerald-950 truncate">
+            {appBarTitle}
+          </span>
+        </div>
+
+        {isTabLoading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full shrink-0"
+          >
+            <SpinnerIcon className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Loading...</span>
+          </div>
+        )}
       </header>
 
       {/* Printable Receipt Modal */}
@@ -4093,6 +4159,13 @@ export default function App() {
 
         {/* Main Content */}
         <main className="flex-1 max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
+          {isTabLoading && (
+            <div className="bg-white rounded-xl border border-emerald-100 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-emerald-800">
+              <SpinnerIcon className="w-4 h-4 text-emerald-600" />
+              <span>Loading tab data...</span>
+            </div>
+          )}
+
           {activeTab === "overview" && (
             <OverviewTab
               canSwitchDashboardBranches={canSwitchDashboardBranches}
