@@ -261,6 +261,8 @@ function BranchGrowthGraph({ branchesData }) {
 
 export default function OverviewTab({
   canSwitchDashboardBranches,
+  isGlobalAdmin = false,
+  roleName = "",
   overviewBranchFilter,
   onChangeOverviewBranch,
   branches = [],
@@ -277,6 +279,13 @@ export default function OverviewTab({
   categoryNameById = {},
   getBranchCurrency,
 }) {
+  const normalizedRole = String(roleName || "").trim().toLowerCase();
+  const isBranchAdmin = normalizedRole === "branch_admin";
+  const showMembersKpi = Boolean(
+    canSwitchDashboardBranches ||
+      isGlobalAdmin ||
+      ["super_admin", "church_admin", "branch_admin"].includes(normalizedRole)
+  );
   const isConsolidatedAdminView =
     Boolean(canSwitchDashboardBranches) && !overviewBranchFilter;
 
@@ -437,12 +446,13 @@ export default function OverviewTab({
 
   return (
     <section className="space-y-6">
-      {/* Header + Branch View Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Dashboard Overview</h2>
           <p className="text-sm text-emerald-800/80">
-            Live church directory, department, and contribution totals.
+            {isBranchAdmin
+              ? "Live branch directory, department, and contribution totals."
+              : "Live church directory, department, and contribution totals."}
           </p>
         </div>
 
@@ -466,7 +476,11 @@ export default function OverviewTab({
       </div>
 
       {/* Top KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          showMembersKpi ? "lg:grid-cols-4" : "lg:grid-cols-3"
+        } gap-4`}
+      >
         <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
           <div className="text-xs font-medium text-emerald-700">Posted Contributions</div>
           <div className="text-xl font-bold text-emerald-950">
@@ -480,21 +494,25 @@ export default function OverviewTab({
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
-          <div className="text-xs font-medium text-emerald-700">Members</div>
-          <div className="text-xl font-bold text-emerald-950">
-            {(members || []).length}
+        {showMembersKpi && (
+          <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
+            <div className="text-xs font-medium text-emerald-700">
+              {isBranchAdmin ? "Branch Members" : "Members"}
+            </div>
+            <div className="text-xl font-bold text-emerald-950">
+              {(members || []).length}
+            </div>
+            <div className="text-[11px] text-emerald-800/75">
+              {activeMembersCount} active ({activeMemberPct}%)
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden mt-1">
+              <div
+                className="h-full bg-teal-600 rounded-full"
+                style={{ width: `${activeMemberPct}%` }}
+              />
+            </div>
           </div>
-          <div className="text-[11px] text-emerald-800/75">
-            {activeMembersCount} active ({activeMemberPct}%)
-          </div>
-          <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden mt-1">
-            <div
-              className="h-full bg-teal-600 rounded-full"
-              style={{ width: `${activeMemberPct}%` }}
-            />
-          </div>
-        </div>
+        )}
 
         <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
           <div className="text-xs font-medium text-emerald-700">Departments</div>

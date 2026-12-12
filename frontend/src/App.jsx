@@ -2220,6 +2220,23 @@ export default function App() {
     }
   }
 
+  async function handleRecordDeptContribution(payload) {
+    setDeptMsg("");
+    try {
+      await apiFetch("/api/department-finance/contributions", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setDeptMsg("Department project contribution recorded.");
+      await loadDepartmentsAndWorkspace(
+        payload.department_id || workspaceDeptId,
+        Boolean(workspaceDeptId)
+      );
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
   function openCreateEventModal(lockedDeptId = "", lockedBranchId = "") {
     setEventLockedDeptId(lockedDeptId ? String(lockedDeptId) : "");
     setEventDeptId(lockedDeptId ? String(lockedDeptId) : "");
@@ -3745,6 +3762,8 @@ export default function App() {
           {activeTab === "overview" && (
             <OverviewTab
               canSwitchDashboardBranches={canSwitchDashboardBranches}
+              isGlobalAdmin={isGlobalAdmin}
+              roleName={roleName}
               overviewBranchFilter={overviewBranchFilter}
               onChangeOverviewBranch={(nextBranchId) => {
                 setOverviewBranchFilter(nextBranchId);
@@ -3838,6 +3857,13 @@ export default function App() {
               onEnterWorkspace={handleEnterDepartmentWorkspace}
               onExitWorkspace={handleExitDepartmentWorkspace}
               onOpenCreateEventModal={openCreateEventModal}
+              onOpenEventInAttendance={(ev) => {
+                if (!ev?.id) return;
+                setActiveTab("events");
+                loadEventsAndAttendance(String(ev.id));
+              }}
+              onCopyUsherCheckInLink={handleCopyUsherCheckInLink}
+              onRecordDeptContribution={handleRecordDeptContribution}
               deptModalMode={deptModalMode}
               onOpenDeptModal={setDeptModalMode}
               onCloseDeptModal={() => setDeptModalMode(null)}

@@ -1,427 +1,918 @@
-import React, { useMemo } from "react";
-import { sortEventsNewestFirst, sortMembersAlphabetically } from "../utils/formatters";
+import React, { useMemo, useState } from "react";
+import { formatMoney } from "./FinanceTab";
 
 export default function DepartmentsTab({
-  departments,
-  deptCauses,
-  deptWorkspace,
-  workspaceDeptId,
-  activeWorkspaceDept,
-  leaderDeptIds,
-  assignedDeptIds,
-  isGlobalAdmin,
-  isAnyDeptLeader,
-  canWriteDepartments,
-  canAssignDeptRoles,
-  canManageDeptWorkspace,
-  branches,
-  members,
-  branchNameById,
+  departments = [],
+  deptCauses = [],
+  deptWorkspace = null,
+  workspaceDeptId = "",
+  activeWorkspaceDept = null,
+  leaderDeptIds = new Set(),
+  assignedDeptIds = new Set(),
+  isGlobalAdmin = false,
+  isAnyDeptLeader = false,
+  canWriteDepartments = false,
+  canAssignDeptRoles = false,
+  canManageDeptWorkspace = () => false,
+  branches = [],
+  members = [],
+  branchNameById = {},
   getBranchCurrency,
-  deptMsg,
+  deptMsg = "",
   onEnterWorkspace,
   onExitWorkspace,
   onOpenCreateEventModal,
-  deptModalMode,
+  onOpenEventInAttendance,
+  onCopyUsherCheckInLink,
+  onRecordDeptContribution,
+  deptModalMode = null,
   onOpenDeptModal,
   onCloseDeptModal,
-  newDeptBranchId,
+  newDeptBranchId = "",
   onChangeNewDeptBranchId,
-  newDeptName,
+  newDeptName = "",
   onChangeNewDeptName,
-  newDeptDesc,
+  newDeptDesc = "",
   onChangeNewDeptDesc,
   onCreateDepartment,
-  assignMemberId,
+  assignMemberId = "",
   onChangeAssignMemberId,
-  assignDeptId,
+  assignDeptId = "",
   onChangeAssignDeptId,
-  assignDeptRole,
+  assignDeptRole = "hod",
   onChangeAssignDeptRole,
-  assignPrimary,
+  assignPrimary = true,
   onChangeAssignPrimary,
   onAssignDeptRole,
-  projectBranchId,
+  projectBranchId = "",
   onChangeProjectBranchId,
-  projectDeptId,
+  projectDeptId = "",
   onChangeProjectDeptId,
-  projectTitle,
+  projectTitle = "",
   onChangeProjectTitle,
-  projectTarget,
+  projectTarget = "0.00",
   onChangeProjectTarget,
-  projectDesc,
+  projectDesc = "",
   onChangeProjectDesc,
   onCreateDepartmentProject,
 }) {
-  const sortedWorkspaceMembers = useMemo(
-    () => sortMembersAlphabetically(deptWorkspace?.members || []),
-    [deptWorkspace]
+  const [contribModalCause, setContribModalCause] = useState(null);
+  const [contribMemberId, setContribMemberId] = useState("");
+  const [contribName, setContribName] = useState("");
+  const [contribAmount, setContribAmount] = useState("");
+  const [contribMethod, setContribMethod] = useState("cash");
+  const [contribDate, setContribDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
   );
+  const [contribRef, setContribRef] = useState("");
+  const [contribNotes, setContribNotes] = useState("");
+  const [submittingContrib, setSubmittingContrib] = useState(false);
 
-  const sortedWorkspaceEvents = useMemo(
-    () => sortEventsNewestFirst(deptWorkspace?.events || []),
-    [deptWorkspace]
-  );
-
-  const manageableDepts = useMemo(
-    () => (departments || []).filter((d) => isGlobalAdmin || leaderDeptIds?.has(String(d.id))),
-    [departments, isGlobalAdmin, leaderDeptIds]
-  );
-
-  const canManageDept = (deptId) => {
-    if (typeof canManageDeptWorkspace === "function") {
-      return Boolean(canManageDeptWorkspace(deptId));
-    }
-    return Boolean(isGlobalAdmin || leaderDeptIds?.has(String(deptId)));
-  };
-
-  const formatCurrency = (branchId, fallbackCurrency) => {
-    if (typeof getBranchCurrency === "function") {
-      return getBranchCurrency(branchId, fallbackCurrency);
-    }
-    return fallbackCurrency || "GHS";
-  };
-
-  const handleOpenWorkspaceClick = (dept) => {
-    if (typeof onEnterWorkspace === "function") {
-      onEnterWorkspace(dept);
-    }
-  };
-
-  const handleExitWorkspaceClick = () => {
-    if (typeof onExitWorkspace === "function") {
-      onExitWorkspace();
-    }
-  };
-
-  const handleCloseModalClick = () => {
-    if (typeof onCloseDeptModal === "function") {
-      onCloseDeptModal();
-    }
-  };
-
-  const workspaceCanManage = activeWorkspaceDept
-    ? canManageDept(activeWorkspaceDept.id)
+  const wsDept = activeWorkspaceDept || deptWorkspace?.department || null;
+  const canManageActiveWs = wsDept
+    ? Boolean(canManageDeptWorkspace(wsDept.id))
     : false;
 
-  return (
-    <section className="space-y-6">
-      {workspaceDeptId && activeWorkspaceDept ? (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <span className="text-xs font-semibold uppercase text-emerald-700">
-                {workspaceCanManage
-                  ? "Department Workspace"
-                  : "Department Workspace (View Only)"}
-              </span>
-              <h2 className="text-xl font-bold text-emerald-950">{activeWorkspaceDept.name}</h2>
-              <p className="text-sm text-emerald-800/80">
-                {activeWorkspaceDept.description ||
-                  (workspaceCanManage
-                    ? "Manage department members, events, and projects."
-                    : "View department members, events, and projects.")}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {workspaceCanManage && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      typeof onOpenCreateEventModal === "function" &&
-                      onOpenCreateEventModal(
-                        String(activeWorkspaceDept.id),
-                        String(activeWorkspaceDept.branch_id || "")
-                      )
-                    }
-                    className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                  >
-                    Create Department Event
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (typeof onChangeAssignDeptId === "function") {
-                        onChangeAssignDeptId(String(activeWorkspaceDept.id));
-                      }
-                      if (typeof onOpenDeptModal === "function") {
-                        onOpenDeptModal("assign");
-                      }
-                    }}
-                    className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
-                  >
-                    Assign Member / Role
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (typeof onChangeProjectDeptId === "function") {
-                        onChangeProjectDeptId(String(activeWorkspaceDept.id));
-                      }
-                      if (
-                        activeWorkspaceDept.branch_id &&
-                        typeof onChangeProjectBranchId === "function"
-                      ) {
-                        onChangeProjectBranchId(String(activeWorkspaceDept.branch_id));
-                      }
-                      if (typeof onOpenDeptModal === "function") {
-                        onOpenDeptModal("project");
-                      }
-                    }}
-                    className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-                  >
-                    New Project / Cause
-                  </button>
-                </>
-              )}
+  const wsMembers = useMemo(
+    () => (Array.isArray(deptWorkspace?.members) ? deptWorkspace.members : []),
+    [deptWorkspace]
+  );
+
+  const wsEvents = useMemo(
+    () => (Array.isArray(deptWorkspace?.events) ? deptWorkspace.events : []),
+    [deptWorkspace]
+  );
+
+  const wsWelfare = useMemo(
+    () =>
+      Array.isArray(deptWorkspace?.welfare_reports)
+        ? deptWorkspace.welfare_reports
+        : [],
+    [deptWorkspace]
+  );
+
+  const wsCauses = useMemo(() => {
+    if (!wsDept?.id) return [];
+    const targetId = String(wsDept.id);
+    if (Array.isArray(deptWorkspace?.causes) && deptWorkspace.causes.length > 0) {
+      return deptWorkspace.causes;
+    }
+    return (deptCauses || []).filter(
+      (c) => String(c.department_id) === targetId
+    );
+  }, [wsDept, deptWorkspace, deptCauses]);
+
+  const wsHods = useMemo(() => {
+    if (Array.isArray(deptWorkspace?.hods) && deptWorkspace.hods.length > 0) {
+      return deptWorkspace.hods;
+    }
+    return wsMembers.filter((m) =>
+      ["hod", "assistant_hod"].includes(String(m.role || "").toLowerCase())
+    );
+  }, [deptWorkspace, wsMembers]);
+
+  function openContributeModal(cause) {
+    setContribModalCause(cause);
+    setContribMemberId("");
+    setContribName("");
+    setContribAmount("");
+    setContribMethod("cash");
+    setContribDate(new Date().toISOString().slice(0, 10));
+    setContribRef("");
+    setContribNotes("");
+  }
+
+  async function handleSubmitCauseContribution(e) {
+    e.preventDefault();
+    if (!contribModalCause || typeof onRecordDeptContribution !== "function") return;
+    setSubmittingContrib(true);
+    try {
+      await onRecordDeptContribution({
+        cause_id: contribModalCause.id,
+        department_id: contribModalCause.department_id || wsDept?.id,
+        member_id: contribMemberId || null,
+        contributor_name: contribName.trim() || null,
+        amount: Number(contribAmount),
+        payment_method: contribMethod,
+        transaction_date: contribDate,
+        reference_number: contribRef.trim() || null,
+        notes: contribNotes.trim() || null,
+      });
+      setContribModalCause(null);
+    } finally {
+      setSubmittingContrib(false);
+    }
+  }
+
+  // Dedicated Department Workspace View
+  if (workspaceDeptId && wsDept) {
+    const branchLabel = wsDept.branch_id
+      ? branchNameById?.[String(wsDept.branch_id)] || ""
+      : "";
+    const wsCurrency =
+      typeof getBranchCurrency === "function"
+        ? getBranchCurrency(wsDept.branch_id)
+        : "GHS";
+
+    return (
+      <section className="space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <span className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+              Department Workspace
+            </span>
+            <h2 className="text-xl font-bold text-emerald-950">{wsDept.name}</h2>
+            <p className="text-sm text-emerald-800/80">
+              {wsDept.description ||
+                "Manage department members, events, welfare care, and projects."}
+              {branchLabel ? ` • Branch: ${branchLabel}` : ""}
+              {wsHods.length > 0
+                ? ` • Lead: ${wsHods.map((h) => h.full_name).join(", ")}`
+                : ""}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canManageActiveWs && (
               <button
                 type="button"
-                onClick={handleExitWorkspaceClick}
-                className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                onClick={() =>
+                  onOpenCreateEventModal?.(String(wsDept.id), wsDept.branch_id || "")
+                }
+                className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
-                ← All Departments
+                Create Department Event
               </button>
-            </div>
+            )}
+
+            {canAssignDeptRoles && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeAssignDeptId?.(String(wsDept.id));
+                  onOpenDeptModal?.("assign");
+                }}
+                className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs font-medium hover:bg-emerald-50"
+              >
+                Assign Member / Role
+              </button>
+            )}
+
+            {canManageActiveWs && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeProjectDeptId?.(String(wsDept.id));
+                  if (wsDept.branch_id) {
+                    onChangeProjectBranchId?.(String(wsDept.branch_id));
+                  }
+                  onOpenDeptModal?.("project");
+                }}
+                className="px-3.5 py-2 rounded-lg bg-emerald-800 text-white text-xs font-medium hover:bg-emerald-900"
+              >
+                New Project / Cause
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onExitWorkspace?.()}
+              className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+            >
+              ← All Departments
+            </button>
           </div>
+        </div>
 
-          {deptMsg && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
-              {deptMsg}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-              <h3 className="font-semibold text-base text-emerald-950">
-                Department Members ({sortedWorkspaceMembers.length})
-              </h3>
-              {sortedWorkspaceMembers.length === 0 ? (
-                <p className="text-sm text-emerald-800/70">No members assigned yet.</p>
-              ) : (
-                <div className="divide-y divide-emerald-50 text-sm">
-                  {sortedWorkspaceMembers.map((dm) => (
-                    <div
-                      key={dm.member_id}
-                      className="py-2 flex items-center justify-between gap-2"
-                    >
-                      <div>
-                        <div className="font-medium text-emerald-950">{dm.full_name}</div>
-                        <div className="text-xs text-emerald-700">{dm.phone || "—"}</div>
-                      </div>
-                      <span className="px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-xs font-medium">
-                        {dm.role}
-                        {dm.is_primary ? " • Primary" : ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-              <h3 className="font-semibold text-base text-emerald-950">
-                Department Events ({sortedWorkspaceEvents.length})
-              </h3>
-              {sortedWorkspaceEvents.length === 0 ? (
-                <p className="text-sm text-emerald-800/70">No events for this department yet.</p>
-              ) : (
-                <div className="divide-y divide-emerald-50 text-sm">
-                  {sortedWorkspaceEvents.map((ev) => (
-                    <div key={ev.id} className="py-2 flex items-center justify-between gap-2">
-                      <div>
-                        <div className="font-medium text-emerald-950">{ev.title}</div>
-                        <div className="text-xs text-emerald-700">
-                          {ev.event_date}
-                          {ev.start_time ? ` • ${ev.start_time}` : ""} • {ev.event_type}
-                        </div>
-                      </div>
-                      {workspaceCanManage && (
-                        <span className="text-xs font-semibold text-emerald-900">
-                          {ev.attendance_count ?? 0} checked in
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+        {deptMsg && (
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+            {deptMsg}
           </div>
+        )}
 
+        {/* Workspace Summary Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
+            <div className="text-xs text-emerald-700">Members</div>
+            <div className="text-lg font-bold text-emerald-950">{wsMembers.length}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
+            <div className="text-xs text-emerald-700">Department Events</div>
+            <div className="text-lg font-bold text-emerald-950">{wsEvents.length}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
+            <div className="text-xs text-emerald-700">Projects / Causes</div>
+            <div className="text-lg font-bold text-emerald-950">{wsCauses.length}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-emerald-100 p-3.5">
+            <div className="text-xs text-emerald-700">Welfare Reports</div>
+            <div className="text-lg font-bold text-emerald-950">{wsWelfare.length}</div>
+          </div>
+        </div>
+
+        {/* Members + Events Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-            <h3 className="font-semibold text-base text-emerald-950">Department Projects / Causes</h3>
-            {(deptCauses || []).filter(
-              (c) => String(c.department_id) === String(activeWorkspaceDept.id)
-            ).length === 0 ? (
-              <p className="text-sm text-emerald-800/70">No projects for this department yet.</p>
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-base text-emerald-950">
+                Department Members ({wsMembers.length})
+              </h3>
+            </div>
+
+            {wsMembers.length === 0 ? (
+              <p className="text-sm text-emerald-800/70">
+                No members assigned to this department yet.
+              </p>
             ) : (
               <div className="divide-y divide-emerald-50 text-sm">
-                {(deptCauses || [])
-                  .filter((c) => String(c.department_id) === String(activeWorkspaceDept.id))
-                  .map((c) => {
-                    const projCurr = formatCurrency(c.branch_id, c.currency);
-                    return (
-                      <div key={c.id} className="py-2 flex items-center justify-between gap-2">
-                        <div>
-                          <div className="font-medium text-emerald-950">{c.title}</div>
-                          {c.description && (
-                            <div className="text-xs text-emerald-700">{c.description}</div>
-                          )}
+                {wsMembers.map((m, i) => {
+                  const roleTag = m.role || "member";
+                  const isLeader = ["hod", "assistant_hod"].includes(
+                    String(roleTag).toLowerCase()
+                  );
+                  return (
+                    <div
+                      key={m.member_id || m.id || i}
+                      className="py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-emerald-950 truncate">
+                          {m.full_name}
                         </div>
-                        <span className="text-xs font-semibold text-emerald-900">
-                          {projCurr} {c.collected_amount ?? "0.00"} / {c.target_amount ?? "0.00"}
-                        </span>
+                        <div className="text-xs text-emerald-700">
+                          {m.phone || "No phone"}
+                        </div>
                       </div>
-                    );
-                  })}
+                      <span
+                        className={`text-xs font-semibold px-2.5 py-0.5 rounded-full shrink-0 ${
+                          isLeader
+                            ? "bg-emerald-100 text-emerald-950 border border-emerald-200"
+                            : "bg-emerald-50 text-emerald-800"
+                        }`}
+                      >
+                        {roleTag}
+                        {m.is_primary ? " • Primary" : ""}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
-        </>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-xl font-bold text-emerald-950">Departments & Projects</h2>
-              <p className="text-sm text-emerald-800/80">
-                {isAnyDeptLeader || canWriteDepartments
-                  ? "View existing departments, open department workspaces, assign roles, and track departmental projects."
-                  : "View your assigned department workspace, members, events, and projects."}
+
+          <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-base text-emerald-950">
+                Department Events ({wsEvents.length})
+              </h3>
+            </div>
+
+            {wsEvents.length === 0 ? (
+              <p className="text-sm text-emerald-800/70">
+                No events scheduled for this department yet.
               </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {canWriteDepartments && (
-                <button
-                  type="button"
-                  onClick={() => typeof onOpenDeptModal === "function" && onOpenDeptModal("create")}
-                  className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                >
-                  Create Department
-                </button>
-              )}
-              {canAssignDeptRoles && (
-                <button
-                  type="button"
-                  onClick={() => typeof onOpenDeptModal === "function" && onOpenDeptModal("assign")}
-                  className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
-                >
-                  Assign Role
-                </button>
-              )}
-              {(canWriteDepartments || isAnyDeptLeader) && (
-                <button
-                  type="button"
-                  onClick={() => typeof onOpenDeptModal === "function" && onOpenDeptModal("project")}
-                  className="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-                >
-                  New Project / Cause
-                </button>
-              )}
-            </div>
-          </div>
+            ) : (
+              <div className="divide-y divide-emerald-50 text-sm">
+                {wsEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-emerald-950 truncate">
+                        {ev.title}
+                      </div>
+                      <div className="text-xs text-emerald-700">
+                        {ev.event_date}
+                        {ev.start_time ? ` • ${ev.start_time}` : ""}
+                        {ev.event_type ? ` • ${ev.event_type}` : ""}
+                      </div>
+                    </div>
 
-          {deptMsg && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
-              {deptMsg}
-            </div>
-          )}
-
-          <div className="bg-white rounded-xl border border-emerald-100 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
-                <tr>
-                  <th className="py-3 px-4 whitespace-nowrap">Department</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Branch</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Description</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-emerald-50">
-                {(departments || []).length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="py-6 px-4 text-center text-emerald-800/70">
-                      No departments available yet.
-                    </td>
-                  </tr>
-                ) : (
-                  departments.map((d) => (
-                    <tr key={d.id} className="hover:bg-emerald-50/40">
-                      <td className="py-3 px-4 font-medium whitespace-nowrap">
-                        <span>{d.name}</span>
-                        {leaderDeptIds?.has(String(d.id)) ? (
-                          <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                            Department Leader
-                          </span>
-                        ) : (
-                          !isGlobalAdmin && (
-                            <span className="ml-2 text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-                              View Only
-                            </span>
-                          )
-                        )}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        {branchNameById?.[String(d.branch_id)] || "—"}
-                      </td>
-                      <td className="py-3 px-4">{d.description || "—"}</td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-semibold text-emerald-900">
+                        {ev.attendance_count ?? 0} checked in
+                      </span>
+                      {typeof onCopyUsherCheckInLink === "function" && ev.qr_token && (
                         <button
                           type="button"
-                          onClick={() => handleOpenWorkspaceClick(d)}
-                          className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                          onClick={() => onCopyUsherCheckInLink(ev)}
+                          className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
                         >
-                          Open Workspace
+                          Copy Link
                         </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                      )}
+                      {typeof onOpenEventInAttendance === "function" && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenEventInAttendance(ev)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                        >
+                          Attendance
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Projects / Causes Card */}
+        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold text-base text-emerald-950">
+              Department Projects / Causes ({wsCauses.length})
+            </h3>
+            {canManageActiveWs && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeProjectDeptId?.(String(wsDept.id));
+                  if (wsDept.branch_id) {
+                    onChangeProjectBranchId?.(String(wsDept.branch_id));
+                  }
+                  onOpenDeptModal?.("project");
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                + New Project / Cause
+              </button>
+            )}
           </div>
 
-          {(deptCauses || []).length > 0 && (
-            <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-              <h3 className="font-semibold text-base text-emerald-950">
-                Department Projects & Causes
-              </h3>
-              <div className="divide-y divide-emerald-50 text-sm">
-                {deptCauses
-                  .filter(
-                    (c) => isGlobalAdmin || assignedDeptIds?.has(String(c.department_id))
-                  )
-                  .map((c) => {
-                    const projCurr = formatCurrency(c.branch_id, c.currency);
-                    return (
-                      <div
-                        key={c.id}
-                        className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <div>
-                          <span className="font-medium text-emerald-950">{c.title}</span>
-                          <span className="text-xs text-emerald-700 ml-2">
-                            {c.department_name ||
-                              branchNameById?.[String(c.department_id)] ||
-                              "Department"}
-                          </span>
-                          {c.description && (
-                            <p className="text-xs text-emerald-800/75 mt-0.5">{c.description}</p>
-                          )}
+          {wsCauses.length === 0 ? (
+            <p className="text-sm text-emerald-800/70">
+              No projects for this department yet.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {wsCauses.map((cause) => {
+                const collected = Number(cause.collected_amount || 0);
+                const target = Number(cause.target_amount || 0);
+                const pct =
+                  target > 0
+                    ? Math.min(100, Math.round((collected / target) * 100))
+                    : collected > 0
+                    ? 100
+                    : 0;
+                const curr = cause.currency || wsCurrency;
+
+                return (
+                  <div
+                    key={cause.id}
+                    className="rounded-xl border border-emerald-100 p-4 space-y-2.5 bg-emerald-50/15"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-sm text-emerald-950">
+                          {cause.title}
                         </div>
-                        <div className="text-right text-xs">
-                          <span className="font-semibold text-emerald-900">
-                            {projCurr} {c.collected_amount ?? "0.00"} / {c.target_amount ?? "0.00"}
-                          </span>
-                        </div>
+                        {cause.description && (
+                          <p className="text-xs text-emerald-800/80 mt-0.5">
+                            {cause.description}
+                          </p>
+                        )}
                       </div>
-                    );
-                  })}
-              </div>
+                      {canManageActiveWs &&
+                        typeof onRecordDeptContribution === "function" && (
+                          <button
+                            type="button"
+                            onClick={() => openContributeModal(cause)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
+                          >
+                            Record Gift
+                          </button>
+                        )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs font-medium text-emerald-900">
+                        <span>Collected: {formatMoney(collected, curr)}</span>
+                        <span>
+                          {target > 0
+                            ? `Target: ${formatMoney(target, curr)} (${pct}%)`
+                            : "Open target"}
+                        </span>
+                      </div>
+                      {target > 0 && (
+                        <div className="h-2 w-full rounded-full bg-emerald-100 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-600 rounded-full"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
-        </>
+        </div>
+
+        {/* Department Welfare Reports Card */}
+        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold text-base text-emerald-950">
+              Department Welfare & Care ({wsWelfare.length})
+            </h3>
+          </div>
+
+          {wsWelfare.length === 0 ? (
+            <p className="text-sm text-emerald-800/70">
+              No welfare reports logged for this department yet.
+            </p>
+          ) : (
+            <div className="divide-y divide-emerald-50 text-sm">
+              {wsWelfare.map((w) => (
+                <div
+                  key={w.id}
+                  className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-emerald-950">{w.summary}</div>
+                    {w.details && (
+                      <div className="text-xs text-emerald-800/80 mt-0.5">
+                        {w.details}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {w.wellbeing_status && (
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                        {String(w.wellbeing_status).replace(/_/g, " ")}
+                      </span>
+                    )}
+                    <span className="text-xs font-semibold uppercase px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900">
+                      {w.stage || w.status || "open"}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Assign Member / Role Modal */}
+        {deptModalMode === "assign" && canAssignDeptRoles && (
+          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+            <form
+              onSubmit={onAssignDeptRole}
+              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-base text-emerald-950">
+                  Assign Member to Department
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onCloseDeptModal?.()}
+                  className="text-xs text-emerald-700 underline"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Member
+                </label>
+                <select
+                  value={assignMemberId}
+                  onChange={(e) => onChangeAssignMemberId?.(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.first_name} {m.last_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Department
+                </label>
+                <select
+                  value={assignDeptId}
+                  onChange={(e) => onChangeAssignDeptId?.(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Role
+                  </label>
+                  <select
+                    value={assignDeptRole}
+                    onChange={(e) => onChangeAssignDeptRole?.(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="hod">HOD</option>
+                    <option value="assistant_hod">Assistant HOD</option>
+                    <option value="coordinator">Coordinator</option>
+                    <option value="member">Member</option>
+                  </select>
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-emerald-900">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(assignPrimary)}
+                      onChange={(e) => onChangeAssignPrimary?.(e.target.checked)}
+                    />
+                    Primary department
+                  </label>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => onCloseDeptModal?.()}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                >
+                  Save Assignment
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* New Project / Cause Modal */}
+        {deptModalMode === "project" && canManageActiveWs && (
+          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+            <form
+              onSubmit={onCreateDepartmentProject}
+              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-base text-emerald-950">
+                  New Department Project / Cause
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onCloseDeptModal?.()}
+                  className="text-xs text-emerald-700 underline"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={projectTitle}
+                  onChange={(e) => onChangeProjectTitle?.(e.target.value)}
+                  placeholder="e.g., Sound Equipment Fund"
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Target Amount ({wsCurrency})
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={projectTarget}
+                  onChange={(e) => onChangeProjectTarget?.(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Description (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={projectDesc}
+                  onChange={(e) => onChangeProjectDesc?.(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => onCloseDeptModal?.()}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                >
+                  Create Project
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Record Department Contribution Modal */}
+        {contribModalCause && (
+          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+            <form
+              onSubmit={handleSubmitCauseContribution}
+              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-base text-emerald-950">
+                  Record Gift • {contribModalCause.title}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setContribModalCause(null)}
+                  className="text-xs text-emerald-700 underline"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Member (Optional)
+                </label>
+                <select
+                  value={contribMemberId}
+                  onChange={(e) => setContribMemberId(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Anonymous / Custom Name</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.first_name} {m.last_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Contributor Name (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={contribName}
+                  onChange={(e) => setContribName(e.target.value)}
+                  placeholder="Leave blank to use selected member"
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Amount ({contribModalCause.currency || wsCurrency})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={contribAmount}
+                    onChange={(e) => setContribAmount(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={contribDate}
+                    onChange={(e) => setContribDate(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Payment Method
+                  </label>
+                  <select
+                    value={contribMethod}
+                    onChange={(e) => setContribMethod(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="mobile_money">Mobile Money</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Reference (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={contribRef}
+                    onChange={(e) => setContribRef(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={contribNotes}
+                  onChange={(e) => setContribNotes(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setContribModalCause(null)}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingContrib}
+                  className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {submittingContrib ? "Saving..." : "Save Contribution"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  // Departments List View
+  return (
+    <section className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-emerald-950">
+            Departments & Projects
+          </h2>
+          <p className="text-sm text-emerald-800/80">
+            {isGlobalAdmin || isAnyDeptLeader
+              ? "Open a department workspace to manage members, events, welfare care, and projects."
+              : "Your assigned ministry departments."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canAssignDeptRoles && departments.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenDeptModal?.("assign")}
+              className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs sm:text-sm font-medium hover:bg-emerald-50"
+            >
+              Assign Member / Role
+            </button>
+          )}
+          {canWriteDepartments && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!newDeptBranchId && branches[0]) {
+                  onChangeNewDeptBranchId?.(String(branches[0].id));
+                }
+                onOpenDeptModal?.("create");
+              }}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs sm:text-sm font-medium hover:bg-emerald-700"
+            >
+              Create Department
+            </button>
+          )}
+        </div>
+      </div>
+
+      {deptMsg && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
+          {deptMsg}
+        </div>
       )}
 
+      {departments.length === 0 ? (
+        <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/70">
+          No departments available yet.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {departments.map((dept) => {
+            const idStr = String(dept.id);
+            const isLeader = leaderDeptIds?.has?.(idStr);
+            const isAssigned = assignedDeptIds?.has?.(idStr);
+            const canOpen =
+              isGlobalAdmin || isLeader || isAssigned || canManageDeptWorkspace(dept.id);
+
+            return (
+              <div
+                key={dept.id}
+                className="bg-white rounded-xl border border-emerald-100 p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold text-base text-emerald-950">
+                      {dept.name}
+                    </h3>
+                    {isLeader && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                        HOD
+                      </span>
+                    )}
+                  </div>
+                  {dept.description && (
+                    <p className="text-xs text-emerald-800/80">{dept.description}</p>
+                  )}
+                  {dept.branch_id && branchNameById?.[String(dept.branch_id)] && (
+                    <p className="text-[11px] text-emerald-700">
+                      Branch: {branchNameById[String(dept.branch_id)]}
+                    </p>
+                  )}
+                </div>
+
+                {canOpen && (
+                  <button
+                    type="button"
+                    onClick={() => onEnterWorkspace?.(dept)}
+                    className="w-full py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    Open Workspace
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create Department Modal */}
       {deptModalMode === "create" && canWriteDepartments && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
           <form
@@ -429,24 +920,28 @@ export default function DepartmentsTab({
             className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">Create Department</h3>
+              <h3 className="font-semibold text-base text-emerald-950">
+                Create Department
+              </h3>
               <button
                 type="button"
-                onClick={handleCloseModalClick}
+                onClick={() => onCloseDeptModal?.()}
                 className="text-xs text-emerald-700 underline"
               >
                 Cancel
               </button>
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Branch</label>
+              <label className="block text-xs font-medium text-emerald-800">
+                Branch
+              </label>
               <select
                 required
                 value={newDeptBranchId}
                 onChange={(e) => onChangeNewDeptBranchId?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
               >
-                {(branches || []).map((b) => (
+                {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
                   </option>
@@ -454,7 +949,9 @@ export default function DepartmentsTab({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Department Name</label>
+              <label className="block text-xs font-medium text-emerald-800">
+                Department Name
+              </label>
               <input
                 type="text"
                 required
@@ -465,7 +962,9 @@ export default function DepartmentsTab({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Description</label>
+              <label className="block text-xs font-medium text-emerald-800">
+                Description (Optional)
+              </label>
               <input
                 type="text"
                 value={newDeptDesc}
@@ -476,7 +975,7 @@ export default function DepartmentsTab({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={handleCloseModalClick}
+                onClick={() => onCloseDeptModal?.()}
                 className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
@@ -492,6 +991,7 @@ export default function DepartmentsTab({
         </div>
       )}
 
+      {/* Assign Member / Role Modal */}
       {deptModalMode === "assign" && canAssignDeptRoles && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
           <form
@@ -499,50 +999,58 @@ export default function DepartmentsTab({
             className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">Assign Department Role</h3>
+              <h3 className="font-semibold text-base text-emerald-950">
+                Assign Member to Department
+              </h3>
               <button
                 type="button"
-                onClick={handleCloseModalClick}
+                onClick={() => onCloseDeptModal?.()}
                 className="text-xs text-emerald-700 underline"
               >
                 Cancel
               </button>
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Member</label>
+              <label className="block text-xs font-medium text-emerald-800">
+                Member
+              </label>
               <select
                 value={assignMemberId}
                 onChange={(e) => onChangeAssignMemberId?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
               >
-                {(members || []).map((m) => (
+                {members.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.first_name} {m.last_name}
                   </option>
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">
+                Department
+              </label>
+              <select
+                value={assignDeptId}
+                onChange={(e) => onChangeAssignDeptId?.(e.target.value)}
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+              >
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Department</label>
-                <select
-                  value={assignDeptId}
-                  onChange={(e) => onChangeAssignDeptId?.(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                >
-                  {manageableDepts.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-emerald-800">Role</label>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Role
+                </label>
                 <select
                   value={assignDeptRole}
                   onChange={(e) => onChangeAssignDeptRole?.(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="hod">HOD</option>
                   <option value="assistant_hod">Assistant HOD</option>
@@ -550,119 +1058,21 @@ export default function DepartmentsTab({
                   <option value="member">Member</option>
                 </select>
               </div>
-            </div>
-            <label className="flex items-center gap-2 text-xs text-emerald-900">
-              <input
-                type="checkbox"
-                checked={assignPrimary}
-                onChange={(e) => onChangeAssignPrimary?.(e.target.checked)}
-              />
-              <span>Set as primary department</span>
-            </label>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={handleCloseModalClick}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-              >
-                Save Assignment
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {deptModalMode === "project" && (canWriteDepartments || isAnyDeptLeader) && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={onCreateDepartmentProject}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">Create Department Project</h3>
-              <button
-                type="button"
-                onClick={handleCloseModalClick}
-                className="text-xs text-emerald-700 underline"
-              >
-                Cancel
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium text-emerald-800">Branch</label>
-                <select
-                  required
-                  value={projectBranchId}
-                  onChange={(e) => onChangeProjectBranchId?.(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                >
-                  {(branches || []).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="flex items-end pb-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-emerald-900">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(assignPrimary)}
+                    onChange={(e) => onChangeAssignPrimary?.(e.target.checked)}
+                  />
+                  Primary department
+                </label>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-emerald-800">Department</label>
-                <select
-                  required
-                  value={projectDeptId}
-                  onChange={(e) => onChangeProjectDeptId?.(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-                >
-                  {manageableDepts.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">Project Title</label>
-              <input
-                type="text"
-                required
-                value={projectTitle}
-                onChange={(e) => onChangeProjectTitle?.(e.target.value)}
-                placeholder="e.g., Sound System Upgrade"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">
-                Target Amount ({formatCurrency(projectBranchId)})
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={projectTarget}
-                onChange={(e) => onChangeProjectTarget?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">Description</label>
-              <textarea
-                rows={2}
-                value={projectDesc}
-                onChange={(e) => onChangeProjectDesc?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={handleCloseModalClick}
+                onClick={() => onCloseDeptModal?.()}
                 className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
               >
                 Cancel
@@ -671,7 +1081,7 @@ export default function DepartmentsTab({
                 type="submit"
                 className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
-                Save Project
+                Save Assignment
               </button>
             </div>
           </form>
