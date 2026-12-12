@@ -24,6 +24,9 @@ from app.security.permissions import get_effective_branch_id
 router = APIRouter(
     prefix="/api",
     tags=["Events, Attendance & Department Roles"],
+)
+
+protected_router = APIRouter(
     dependencies=[Depends(require_writable_church_subscription)],
 )
 
@@ -457,7 +460,7 @@ def usher_qr_check_in(
     }
 
 
-@router.get("/attendance/truancy")
+@protected_router.get("/attendance/truancy")
 def list_truant_members(
     missed_streak: int = Query(default=2, ge=1, le=50),
     branch_id: UUID | None = Query(default=None),
@@ -550,7 +553,7 @@ def list_truant_members(
     return truant_list
 
 
-@router.post("/attendance/truancy/{member_id}/follow-up", status_code=status.HTTP_201_CREATED)
+@protected_router.post("/attendance/truancy/{member_id}/follow-up", status_code=status.HTTP_201_CREATED)
 def create_truancy_follow_up(
     member_id: UUID,
     payload: TruancyFollowUpRequest,
@@ -630,7 +633,7 @@ def create_truancy_follow_up(
     }
 
 
-@router.get("/departments/{department_id}/members")
+@protected_router.get("/departments/{department_id}/members")
 def list_department_members(
     department_id: UUID,
     db: Session = Depends(get_db),
@@ -678,7 +681,7 @@ def list_department_members(
     ]
 
 
-@router.post("/members/{member_id}/departments", status_code=status.HTTP_201_CREATED)
+@protected_router.post("/members/{member_id}/departments", status_code=status.HTTP_201_CREATED)
 def assign_member_department_role(
     member_id: UUID,
     payload: AssignDepartmentRoleRequest,
@@ -775,7 +778,7 @@ def assign_member_department_role(
     }
 
 
-@router.get("/departments/{department_id}/workspace")
+@protected_router.get("/departments/{department_id}/workspace")
 def get_department_workspace(
     department_id: UUID,
     db: Session = Depends(get_db),
@@ -879,7 +882,7 @@ def get_department_workspace(
     }
 
 
-@router.get("/events")
+@protected_router.get("/events")
 def list_events(
     branch_id: UUID | None = Query(default=None),
     department_id: UUID | None = Query(default=None),
@@ -940,7 +943,7 @@ def list_events(
     return results
 
 
-@router.post("/events", status_code=status.HTTP_201_CREATED)
+@protected_router.post("/events", status_code=status.HTTP_201_CREATED)
 def create_event(
     payload: EventCreate,
     db: Session = Depends(get_db),
@@ -986,7 +989,7 @@ def create_event(
     return _serialize_event(ev, 0)
 
 
-@router.get("/events/{event_id}/attendance")
+@protected_router.get("/events/{event_id}/attendance")
 def list_event_attendance(
     event_id: UUID,
     db: Session = Depends(get_db),
@@ -1010,7 +1013,7 @@ def list_event_attendance(
     return [_serialize_attendance_row(rec, mem) for rec, mem in rows]
 
 
-@router.post("/events/{event_id}/attendance", status_code=status.HTTP_201_CREATED)
+@protected_router.post("/events/{event_id}/attendance", status_code=status.HTTP_201_CREATED)
 def record_manual_attendance(
     event_id: UUID,
     payload: ManualAttendanceCreate,
@@ -1092,7 +1095,7 @@ def record_manual_attendance(
     return _serialize_attendance_row(rec, mem)
 
 
-@router.post("/attendance/scan-member", status_code=status.HTTP_201_CREATED)
+@protected_router.post("/attendance/scan-member", status_code=status.HTTP_201_CREATED)
 def scan_member_for_event(
     payload: ScanMemberRequest,
     db: Session = Depends(get_db),
@@ -1168,7 +1171,7 @@ def scan_member_for_event(
     }
 
 
-@router.post("/attendance/qr-check-in", status_code=status.HTTP_201_CREATED)
+@protected_router.post("/attendance/qr-check-in", status_code=status.HTTP_201_CREATED)
 def qr_check_in(
     payload: QrCheckInRequest,
     db: Session = Depends(get_db),
@@ -1244,3 +1247,6 @@ def qr_check_in(
         "status": rec.status,
         "checked_in_at": rec.checked_in_at.isoformat(),
     }
+
+
+router.include_router(protected_router)
