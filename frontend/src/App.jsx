@@ -24,6 +24,16 @@ const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour of inactivity
 const VINEYARD_BG_URL =
   "https://images.unsplash.com/photo-1506377247377-2a5b3b417ebb?auto=format&fit=crop&w=1800&q=80";
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeIdArg(val) {
+  if (typeof val === "string" || typeof val === "number") {
+    return String(val).trim();
+  }
+  return "";
+}
+
 const ALL_PERMISSIONS = [
   "dashboard.view",
   "reports.view",
@@ -2940,12 +2950,13 @@ export default function App() {
   }
 
   function openNewPostModal(lockedDeptId = "", lockedBranchId = "") {
+    const cleanDeptId = normalizeIdArg(lockedDeptId);
+    const cleanBranchId = normalizeIdArg(lockedBranchId);
     setEditingPostId(null);
     setPostBranchId(
-      (isBranchScopedUser && scopedBranchId) ||
-        (lockedBranchId ? String(lockedBranchId) : "")
+      (isBranchScopedUser && scopedBranchId) || cleanBranchId || ""
     );
-    setPostDeptId(lockedDeptId ? String(lockedDeptId) : "");
+    setPostDeptId(cleanDeptId);
     setPostCategory("announcement");
     setPostTitle("");
     setScriptureRef("");
@@ -2958,9 +2969,9 @@ export default function App() {
   function startEditingPost(post) {
     setEditingPostId(post.id);
     setPostBranchId(
-      (isBranchScopedUser && scopedBranchId) || post.branch_id || ""
+      (isBranchScopedUser && scopedBranchId) || normalizeIdArg(post.branch_id) || ""
     );
-    setPostDeptId(post.department_id || "");
+    setPostDeptId(normalizeIdArg(post.department_id) || "");
     setPostCategory(post.category || "announcement");
     setPostTitle(post.title || "");
     setScriptureRef(post.scripture_reference || "");
@@ -2980,9 +2991,11 @@ export default function App() {
     e.preventDefault();
     setFeedMsg("");
     setDeptMsg("");
-    const effectiveDeptId = postDeptId || null;
-    const targetBranch =
-      (isBranchScopedUser && scopedBranchId) || postBranchId || null;
+    const rawDept = normalizeIdArg(postDeptId);
+    const effectiveDeptId = UUID_REGEX.test(rawDept) ? rawDept : null;
+    const rawBranch =
+      (isBranchScopedUser && scopedBranchId) || normalizeIdArg(postBranchId);
+    const targetBranch = UUID_REGEX.test(rawBranch) ? rawBranch : null;
     const payload = {
       branch_id: targetBranch,
       department_id: effectiveDeptId,
