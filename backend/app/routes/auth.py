@@ -3,11 +3,13 @@ import hashlib
 import os
 import re
 import secrets
-from typing import Optional
+from typing import Any, Optional
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from jose import JWTError, jwt
 from pydantic import BaseModel, EmailStr, Field
+import pyotp
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -34,6 +36,8 @@ from app.services.brevo_invites import send_member_invite_via_brevo
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+TOTP_ISSUER_NAME = getattr(settings, "APP_NAME", "The Vineyard")
+TOTP_CHALLENGE_EXPIRE_MINUTES = 5
 
 
 def _hash_invite_token(raw_token: str) -> str:
@@ -66,6 +70,65 @@ def create_member_invite_link(
     return f"{FRONTEND_URL}/set-password?token={raw_token}"
 
 
+def _create_2fa_challenge_token(user_id: str) -> str:
+    now = datetime.now(timezone.utc)
+    payload: dict[str, Any] = {
+        "sub": user_id,
+        "type": "2fa_challenge",
+        "iat": int(now.timestamp()),
+        "exp": now + timedelta(minutes=TOTP_CHALLENGE_EXPIRE_MINUTES),
+    }
+    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def _decode_2fa_challenge_token(token: str) -> str:
+    try:
+        payload = jwt.decode(
+            token,
+            settings.JWT_SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+        )
+        if payload.get("type") != "2fa_challenge" or not payload.get("sub"):
+            raise JWTError("Invalid challenge payload")
+        return str(payload["sub"])
+    except JWTError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired two-factor challenge token",
+        ) from exc
+
+
+def _generate_recovery_codes(count: int = 6) -> tuple[list[str], list[str]]:
+    plain_codes: list[str] = []
+    hashed_codes: list[str] = []
+    for _ in range(count):
+        code = f"{secrets.token_hex(2)}-{secrets.token_hex(2)}".upper()
+        plain_codes.append(code)
+        hashed_codes.append(hashlib.sha256(code.encode("utf-8")).hexdigest())
+    return plain_codes, hashed_codes
+
+
+def _verify_totp_or_recovery(user: User, code: str) -> bool:
+    cleaned = code.strip()
+    if not cleaned:
+        return False
+
+    if user.totp_secret:
+        totp = pyotp.TOTP(user.totp_secret)
+        if totp.verify(cleaned, valid_window=1):
+            return True
+
+    stored_hashes = list(getattr(user, "totp_recovery_codes", None) or [])
+    if stored_hashes:
+        candidate_hash = hashlib.sha256(cleaned.upper().encode("utf-8")).hexdigest()
+        if candidate_hash in stored_hashes:
+            stored_hashes.remove(candidate_hash)
+            user.totp_recovery_codes = stored_hashes
+            return True
+
+    return False
+
+
 class MemberSelfSignupRequest(BaseModel):
     church_id: uuid.UUID
     branch_id: Optional[uuid.UUID] = None
@@ -92,6 +155,15 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=128)
 
 
+class TotpCodeRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=16)
+
+
+class LoginTwoFactorRequest(BaseModel):
+    challenge_token: str = Field(..., min_length=10)
+    code: str = Field(..., min_length=6, max_length=16)
+
+
 class ChurchSignupRequest(BaseModel):
     church_name: str = Field(..., min_length=2, max_length=200)
     main_branch_name: str = Field(default="Main Branch", min_length=1, max_length=150)
@@ -110,6 +182,7 @@ def _build_profile_payload(db: Session, user: User) -> dict:
     base["role_name"] = role_name
     base["permissions"] = sorted(perms)
     base["church_name"] = church.name if church else None
+    base["totp_enabled"] = bool(getattr(user, "totp_enabled", False))
     return base
 
 
@@ -402,6 +475,14 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
             detail="Account is not active",
         )
 
+    if getattr(user, "totp_enabled", False) and getattr(user, "totp_secret", None):
+        challenge_token = _create_2fa_challenge_token(str(user.id))
+        return {
+            "requires_2fa": True,
+            "challenge_token": challenge_token,
+            "message": "Enter the 6-digit code from your authenticator app to complete sign-in.",
+        }
+
     response = _issue_session_tokens(db, user)
     db.add(
         AuditLog(
@@ -416,6 +497,152 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
     )
     db.commit()
     return response
+
+
+@router.post("/2fa/login-verify")
+def verify_login_2fa(payload: LoginTwoFactorRequest, db: Session = Depends(get_db)) -> dict:
+    user_id_str = _decode_2fa_challenge_token(payload.challenge_token)
+    try:
+        user_uuid = uuid.UUID(user_id_str)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid two-factor challenge token",
+        ) from exc
+
+    user = db.scalar(select(User).where(User.id == user_uuid))
+    if user is None or user.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account is inactive or not found",
+        )
+
+    if not getattr(user, "totp_enabled", False) or not getattr(user, "totp_secret", None):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Authenticator 2FA is not enabled for this account",
+        )
+
+    if not _verify_totp_or_recovery(user, payload.code):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authenticator or recovery code",
+        )
+
+    response = _issue_session_tokens(db, user)
+    db.add(
+        AuditLog(
+            church_id=user.church_id,
+            branch_id=user.branch_id,
+            user_id=user.id,
+            action="auth.2fa_login_verified",
+            table_name="users",
+            record_id=user.id,
+        )
+    )
+    db.commit()
+    return response
+
+
+@router.post("/2fa/setup")
+def setup_totp_2fa(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    secret = pyotp.random_base32()
+    account_label = current_user.email or current_user.phone or str(current_user.id)
+    otpauth_url = pyotp.totp.TOTP(secret).provisioning_uri(
+        name=account_label,
+        issuer_name=TOTP_ISSUER_NAME,
+    )
+
+    current_user.totp_secret = secret
+    current_user.totp_enabled = False
+    db.commit()
+
+    return {
+        "secret": secret,
+        "manualKey": secret,
+        "otpauthUrl": otpauth_url,
+    }
+
+
+@router.post("/2fa/verify")
+def verify_totp_2fa(
+    payload: TotpCodeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not current_user.totp_secret:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Start authenticator setup before verifying a code",
+        )
+
+    totp = pyotp.TOTP(current_user.totp_secret)
+    if not totp.verify(payload.code.strip(), valid_window=1):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid 6-digit authenticator code",
+        )
+
+    plain_codes, hashed_codes = _generate_recovery_codes()
+    current_user.totp_enabled = True
+    current_user.totp_recovery_codes = hashed_codes
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=current_user.branch_id,
+            user_id=current_user.id,
+            action="auth.2fa_enabled",
+            table_name="users",
+            record_id=current_user.id,
+        )
+    )
+    db.commit()
+
+    return {
+        "enabled": True,
+        "recoveryCodes": plain_codes,
+    }
+
+
+@router.post("/2fa/disable")
+def disable_totp_2fa(
+    payload: TotpCodeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not current_user.totp_enabled or not current_user.totp_secret:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Authenticator 2FA is not currently enabled",
+        )
+
+    if not _verify_totp_or_recovery(current_user, payload.code):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid authenticator or recovery code",
+        )
+
+    current_user.totp_enabled = False
+    current_user.totp_secret = None
+    current_user.totp_recovery_codes = None
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=current_user.branch_id,
+            user_id=current_user.id,
+            action="auth.2fa_disabled",
+            table_name="users",
+            record_id=current_user.id,
+        )
+    )
+    db.commit()
+
+    return {"enabled": False}
 
 
 @router.post("/forgot-password")
