@@ -571,6 +571,12 @@ export default function App() {
 
   const isBranchScopedUser = Boolean(roleName && !CHURCH_WIDE_ROLES.has(roleName) && scopedBranchId);
 
+  const effectiveSelectedBranchId = useMemo(() => {
+    if (isBranchScopedUser && scopedBranchId) return scopedBranchId;
+    if (canSwitchDashboardBranches) return String(overviewBranchFilter || "").trim();
+    return "";
+  }, [isBranchScopedUser, scopedBranchId, canSwitchDashboardBranches, overviewBranchFilter]);
+
   const permissions = useMemo(() => {
     if (Array.isArray(me?.permissions) && me.permissions.length > 0) {
       return new Set(me.permissions);
@@ -638,7 +644,13 @@ export default function App() {
   const canWriteFinance = canWriteContributions || hasPermission("expenses.write");
   const canVoidFinance = canVoidContributions || hasPermission("expenses.void");
 
-  const sortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
+  const visibleEvents = useMemo(() => {
+    const list = Array.isArray(events) ? events : [];
+    if (!canSwitchDashboardBranches || !overviewBranchFilter) return list;
+    return list.filter((ev) => String(ev?.branch_id || "") === String(overviewBranchFilter));
+  }, [events, canSwitchDashboardBranches, overviewBranchFilter]);
+
+  const sortedEvents = useMemo(() => sortEventsNewestFirst(visibleEvents), [visibleEvents]);
 
   const selectedEventObj = useMemo(
     () => sortedEvents.find((ev) => String(ev.id) === String(selectedEventId)) || null,
@@ -689,6 +701,14 @@ export default function App() {
   );
 
   const activeBranchName = useMemo(() => {
+    if (canSwitchDashboardBranches) {
+      if (overviewBranchFilter && branchNameById[String(overviewBranchFilter)]) {
+        return branchNameById[String(overviewBranchFilter)];
+      }
+      if (overviewBranchFilter === "") {
+        return "All Branches";
+      }
+    }
     const targetBranchId =
       me?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || "";
     if (targetBranchId && branchNameById[String(targetBranchId)]) {
@@ -696,7 +716,7 @@ export default function App() {
     }
     const mainBranch = branches.find((b) => b.is_main) || branches[0];
     return mainBranch?.name || "";
-  }, [me, myProfile, jwtClaims, branchNameById, branches]);
+  }, [canSwitchDashboardBranches, overviewBranchFilter, me, myProfile, jwtClaims, branchNameById, branches]);
 
   const appBarTitle = useMemo(() => {
     const cName = (church?.name || me?.church_name || "").trim();
@@ -730,6 +750,7 @@ export default function App() {
 
   function getDefaultBranchForCreate() {
     if (isBranchScopedUser && scopedBranchId) return scopedBranchId;
+    if (canSwitchDashboardBranches && overviewBranchFilter) return String(overviewBranchFilter);
     return branches[0] ? String(branches[0].id) : "";
   }
 
@@ -1155,10 +1176,14 @@ export default function App() {
     return created;
   }
 
-  async function loadMembers() {
+  async function loadMembers(branchOverride = undefined) {
     if (!token) return;
     const params = new URLSearchParams();
-    const effectiveBranchFilter = isBranchScopedUser ? scopedBranchId : memberBranchFilter;
+    const effectiveBranchFilter = isBranchScopedUser
+      ? scopedBranchId
+      : branchOverride !== undefined
+      ? branchOverride
+      : memberBranchFilter;
     if (effectiveBranchFilter) params.set("branch_id", effectiveBranchFilter);
     if (memberStatusFilter) params.set("membership_status", memberStatusFilter);
     if (memberSearch.trim()) params.set("q", memberSearch.trim());
@@ -1194,13 +1219,28 @@ export default function App() {
     });
   }
 
-  async function loadDepartmentsAndWorkspace(deptIdOverride = null, openWorkspace = false) {
+  async function loadDepartmentsAndWorkspace(
+    deptIdOverride = null,
+    openWorkspace = false,
+    branchOverride = undefined
+  ) {
     if (!token) return;
     const [deptRows, causeRows] = await Promise.all([
       apiFetch("/api/departments").catch(() => []),
       apiFetch("/api/department-finance/causes").catch(() => []),
     ]);
-    const list = Array.isArray(deptRows) ? deptRows : [];
+    const rawList = Array.isArray(deptRows) ? deptRows : [];
+    const activeBr =
+      branchOverride !== undefined
+        ? branchOverride
+        : isBranchScopedUser
+        ? scopedBranchId
+        : canSwitchDashboardBranches
+        ? overviewBranchFilter
+        : "";
+    const list = activeBr
+      ? rawList.filter((d) => !d.branch_id || String(d.branch_id) === String(activeBr))
+      : rawList;
     const causes = Array.isArray(causeRows) ? causeRows : [];
     setDepartments(list);
     setDeptCauses(causes);
@@ -1231,6 +1271,7 @@ export default function App() {
         setDeptWorkspace(ws);
       }
     } else {
+      setWorkspaceDeptId("");
       setDeptWorkspace(null);
     }
   }
@@ -1292,9 +1333,18 @@ export default function App() {
     }
   }
 
-  async function loadEventsAndAttendance(eventIdOverride = null) {
+  async function loadEventsAndAttendance(eventIdOverride = null, branchOverride = undefined) {
     if (!token) return;
-    const evRows = await apiFetch("/api/events").catch(() => []);
+    const activeBr =
+      branchOverride !== undefined
+        ? branchOverride
+        : isBranchScopedUser
+        ? scopedBranchId
+        : canSwitchDashboardBranches
+        ? overviewBranchFilter
+        : "";
+    const evQs = activeBr ? `?branch_id=${encodeURIComponent(activeBr)}` : "";
+    const evRows = await apiFetch(`/api/events${evQs}`).catch(() => []);
     const list = sortEventsNewestFirst(evRows);
     setEvents(list);
 
@@ -1328,12 +1378,19 @@ export default function App() {
       return;
     }
 
-    const activeEvId = eventIdOverride || selectedEventId || (list[0] ? String(list[0].id) : "");
+    const activeEvId =
+      eventIdOverride ||
+      (list.some((ev) => String(ev.id) === String(selectedEventId))
+        ? String(selectedEventId)
+        : list[0]
+        ? String(list[0].id)
+        : "");
     if (activeEvId) {
       setSelectedEventId(activeEvId);
       const attRows = await apiFetch(`/api/events/${activeEvId}/attendance`).catch(() => []);
       setEventAttendance(Array.isArray(attRows) ? attRows : []);
     } else {
+      setSelectedEventId("");
       setEventAttendance([]);
     }
     await loadTruancyMembers();
@@ -1694,7 +1751,13 @@ export default function App() {
         apiFetch("/api/announcements?category=all").catch(() => []),
         fetchCategoriesWithFallback(),
       ]);
-    const deptList = Array.isArray(deptRows) ? deptRows : [];
+    const rawDeptList = Array.isArray(deptRows) ? deptRows : [];
+    const deptList =
+      canSwitchDashboardBranches && effectiveOverviewBranch
+        ? rawDeptList.filter(
+            (d) => !d.branch_id || String(d.branch_id) === String(effectiveOverviewBranch)
+          )
+        : rawDeptList;
     setSummary(
       sumData ||
         (mySumData
@@ -1713,6 +1776,25 @@ export default function App() {
     if (Array.isArray(postsData)) setAnnouncements(postsData);
     const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
     await detectDepartmentAccess(deptList, userId, roleName);
+  }
+
+  async function applyDashboardBranchFilter(nextBranchId) {
+    const cleanBranch = normalizeIdArg(nextBranchId);
+    setOverviewBranchFilter(cleanBranch);
+    if (canSwitchDashboardBranches) {
+      setMemberBranchFilter(cleanBranch);
+      setFinanceBranchFilter(cleanBranch);
+      setReportBranchFilter(cleanBranch);
+      if (cleanBranch) {
+        setEventBranchId(cleanBranch);
+        setNewDeptBranchId(cleanBranch);
+        setProjectBranchId(cleanBranch);
+        setWelfareBranchId(cleanBranch);
+        setContribBranchId(cleanBranch);
+        setExpenseBranchId(cleanBranch);
+      }
+    }
+    await loadOverviewData(cleanBranch);
   }
 
   async function loadReportsAndAudits(branchIdOverride = undefined, typeOverride = undefined) {
@@ -1887,31 +1969,36 @@ export default function App() {
     async function runTabLoad() {
       setIsTabLoading(true);
       try {
+        const activeBr = isBranchScopedUser
+          ? scopedBranchId
+          : canSwitchDashboardBranches
+          ? overviewBranchFilter
+          : "";
         if (activeTab === "my_profile") await loadMyProfile();
         else if (activeTab === "members") {
-          await loadMembers();
+          await loadMembers(activeBr);
           if (canManageRoles || isGlobalAdmin) await loadUsers();
         } else if (activeTab === "departments") {
-          if (hasPermission("members.view")) await loadMembers();
-          await loadDepartmentsAndWorkspace();
+          if (hasPermission("members.view")) await loadMembers(activeBr);
+          await loadDepartmentsAndWorkspace(null, false, activeBr);
         } else if (activeTab === "events") {
-          if (hasPermission("members.view")) await loadMembers();
-          await loadDepartmentsAndWorkspace();
-          await loadEventsAndAttendance();
+          if (hasPermission("members.view")) await loadMembers(activeBr);
+          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          await loadEventsAndAttendance(null, activeBr);
         } else if (activeTab === "welfare") {
-          if (hasPermission("members.view")) await loadMembers();
-          await loadDepartmentsAndWorkspace();
+          if (hasPermission("members.view")) await loadMembers(activeBr);
+          await loadDepartmentsAndWorkspace(null, false, activeBr);
           await loadWelfare();
         } else if (activeTab === "branches") {
           await loadBranchesAndChurch();
         } else if (activeTab === "contributions" || activeTab === "my_contributions") {
-          if (hasPermission("members.view")) await loadMembers();
+          if (hasPermission("members.view")) await loadMembers(activeBr);
           await loadContributionsData();
         } else if (activeTab === "finance" || activeTab === "expenses") {
-          await loadDepartmentsAndWorkspace();
-          await loadFinanceData();
-        } else if (activeTab === "overview") await loadOverviewData();
-        else if (activeTab === "reports") await loadReportsAndAudits();
+          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          await loadFinanceData(activeBr, financeStatusFilter);
+        } else if (activeTab === "overview") await loadOverviewData(activeBr);
+        else if (activeTab === "reports") await loadReportsAndAudits(activeBr, reportType);
         else if (activeTab === "roles") await loadUsers();
       } finally {
         if (!cancelled) setIsTabLoading(false);
@@ -1921,7 +2008,15 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [token, activeTab, me, memberBranchFilter, memberStatusFilter, reportType]);
+  }, [
+    token,
+    activeTab,
+    me,
+    memberBranchFilter,
+    memberStatusFilter,
+    reportType,
+    overviewBranchFilter,
+  ]);
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -2518,6 +2613,8 @@ export default function App() {
       setEventBranchId(scopedBranchId);
     } else if (lockedBranchId) {
       setEventBranchId(String(lockedBranchId));
+    } else if (canSwitchDashboardBranches && overviewBranchFilter) {
+      setEventBranchId(String(overviewBranchFilter));
     } else if (branches[0] && !eventBranchId) {
       setEventBranchId(String(branches[0].id));
     }
@@ -4186,10 +4283,7 @@ export default function App() {
               isGlobalAdmin={isGlobalAdmin}
               roleName={roleName}
               overviewBranchFilter={overviewBranchFilter}
-              onChangeOverviewBranch={(nextBranchId) => {
-                setOverviewBranchFilter(nextBranchId);
-                loadOverviewData(nextBranchId);
-              }}
+              onChangeOverviewBranch={applyDashboardBranchFilter}
               branches={branches}
               church={church}
               summary={summary}
@@ -4220,10 +4314,13 @@ export default function App() {
               memberSearch={memberSearch}
               onChangeMemberSearch={setMemberSearch}
               memberBranchFilter={memberBranchFilter}
-              onChangeMemberBranchFilter={setMemberBranchFilter}
+              onChangeMemberBranchFilter={(nextBr) => {
+                setMemberBranchFilter(nextBr);
+                if (canSwitchDashboardBranches) setOverviewBranchFilter(nextBr);
+              }}
               memberStatusFilter={memberStatusFilter}
               onChangeMemberStatusFilter={setMemberStatusFilter}
-              onSearchMembers={loadMembers}
+              onSearchMembers={() => loadMembers(memberBranchFilter)}
               memberMsg={memberMsg}
               latestCreatedInvite={latestCreatedInvite}
               onDismissLatestInvite={() => setLatestCreatedInvite(null)}
@@ -4289,7 +4386,7 @@ export default function App() {
               onOpenEventInAttendance={(ev) => {
                 if (!ev?.id) return;
                 setActiveTab("events");
-                loadEventsAndAttendance(String(ev.id));
+                loadEventsAndAttendance(String(ev.id), effectiveSelectedBranchId);
               }}
               onCopyUsherCheckInLink={handleCopyUsherCheckInLink}
               onRecordDeptContribution={handleRecordDeptContribution}
@@ -4328,7 +4425,7 @@ export default function App() {
 
           {activeTab === "events" && (
             <EventsTab
-              events={events}
+              events={sortedEvents}
               members={members}
               branchNameById={branchNameById}
               isStaffCheckInOperator={isStaffCheckInOperator}
@@ -4364,7 +4461,7 @@ export default function App() {
               truancyStreakFilter={truancyStreakFilter}
               truantMembers={truantMembers}
               onOpenCreateEventModal={openCreateEventModal}
-              onSelectEvent={(evId) => loadEventsAndAttendance(evId)}
+              onSelectEvent={(evId) => loadEventsAndAttendance(evId, effectiveSelectedBranchId)}
               onCopyUsherCheckInLink={handleCopyUsherCheckInLink}
               onScanMemberQr={handleScanMemberQr}
               onSubmitScannedQrPayload={submitScannedQrPayload}
@@ -4386,16 +4483,20 @@ export default function App() {
               financeBranchFilter={financeBranchFilter}
               onChangeFinanceBranchFilter={(nextBr) => {
                 setFinanceBranchFilter(nextBr);
+                if (canSwitchDashboardBranches) setOverviewBranchFilter(nextBr);
                 loadFinanceData(nextBr, financeStatusFilter);
               }}
               financeMsg={financeMsg}
               onNavigateTab={(targetTab) => setActiveTab(targetTab)}
               onOpenExpenseModal={() => {
                 setFinanceMsg("");
-                if (isBranchScopedUser && scopedBranchId) {
-                  setExpenseBranchId(scopedBranchId);
-                } else if (!expenseBranchId && branches[0]) {
-                  setExpenseBranchId(String(branches[0].id));
+                const targetBr =
+                  (isBranchScopedUser && scopedBranchId) ||
+                  financeBranchFilter ||
+                  overviewBranchFilter ||
+                  (branches[0] ? String(branches[0].id) : "");
+                if (targetBr) {
+                  setExpenseBranchId(targetBr);
                 }
                 setExpenseModalOpen(true);
                 setActiveTab("expenses");
@@ -4497,6 +4598,7 @@ export default function App() {
               financeBranchFilter={financeBranchFilter}
               onChangeFinanceBranchFilter={(nextBr) => {
                 setFinanceBranchFilter(nextBr);
+                if (canSwitchDashboardBranches) setOverviewBranchFilter(nextBr);
                 loadFinanceData(nextBr, financeStatusFilter);
               }}
               financeStatusFilter={financeStatusFilter}
@@ -4509,10 +4611,13 @@ export default function App() {
               expenseModalOpen={expenseModalOpen}
               onOpenExpenseModal={() => {
                 setFinanceMsg("");
-                if (isBranchScopedUser && scopedBranchId) {
-                  setExpenseBranchId(scopedBranchId);
-                } else if (!expenseBranchId && branches[0]) {
-                  setExpenseBranchId(String(branches[0].id));
+                const targetBr =
+                  (isBranchScopedUser && scopedBranchId) ||
+                  financeBranchFilter ||
+                  overviewBranchFilter ||
+                  (branches[0] ? String(branches[0].id) : "");
+                if (targetBr) {
+                  setExpenseBranchId(targetBr);
                 }
                 setExpenseModalOpen(true);
               }}
@@ -4673,6 +4778,7 @@ export default function App() {
               reportBranchFilter={reportBranchFilter}
               onChangeReportBranchFilter={(nextBr) => {
                 setReportBranchFilter(nextBr);
+                if (canSwitchDashboardBranches) setOverviewBranchFilter(nextBr);
                 loadReportsAndAudits(nextBr, reportType);
               }}
               reportType={reportType}
