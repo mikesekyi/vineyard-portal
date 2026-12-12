@@ -1,6 +1,263 @@
 import React, { useMemo } from "react";
 import { formatMoney } from "./FinanceTab";
 
+const CATEGORY_BAR_COLORS = [
+  "#059669", // emerald-600
+  "#0d9488", // teal-600
+  "#0284c7", // sky-600
+  "#d97706", // amber-600
+  "#4f46e5", // indigo-600
+  "#65a30d", // lime-600
+];
+
+const BRANCH_BAR_COLORS = [
+  "#047857", // emerald-700
+  "#0f766e", // teal-700
+  "#0369a1", // sky-700
+  "#b45309", // amber-700
+  "#4338ca", // indigo-700
+];
+
+function CategoryBarGraph({ items, defaultCurrency }) {
+  if (!items || items.length === 0) {
+    return (
+      <p className="text-sm text-emerald-800/70 py-8 text-center">
+        No posted contribution data to chart yet.
+      </p>
+    );
+  }
+
+  const maxVal = Math.max(...items.map((d) => d.total), 1);
+  const svgWidth = Math.max(420, items.length * 96);
+  const svgHeight = 230;
+  const padLeft = 16;
+  const padRight = 16;
+  const padTop = 26;
+  const padBottom = 46;
+  const chartHeight = svgHeight - padTop - padBottom;
+  const plotWidth = svgWidth - padLeft - padRight;
+  const slotWidth = plotWidth / items.length;
+  const barWidth = Math.min(48, Math.max(20, slotWidth * 0.52));
+
+  return (
+    <div className="w-full overflow-x-auto">
+      <svg
+        viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+        className="w-full min-w-[360px] h-56 select-none"
+        role="img"
+        aria-label="Giving by Category bar graph"
+      >
+        {[0.25, 0.5, 0.75, 1].map((ratio) => {
+          const y = padTop + chartHeight * (1 - ratio);
+          return (
+            <line
+              key={ratio}
+              x1={padLeft}
+              y1={y}
+              x2={svgWidth - padRight}
+              y2={y}
+              stroke="#d1fae5"
+              strokeDasharray="4 4"
+              strokeWidth="1"
+            />
+          );
+        })}
+
+        <line
+          x1={padLeft}
+          y1={padTop + chartHeight}
+          x2={svgWidth - padRight}
+          y2={padTop + chartHeight}
+          stroke="#a7f3d0"
+          strokeWidth="1.5"
+        />
+
+        {items.map((item, idx) => {
+          const h = Math.max(4, (item.total / maxVal) * chartHeight);
+          const x = padLeft + idx * slotWidth + (slotWidth - barWidth) / 2;
+          const y = padTop + chartHeight - h;
+          const color = CATEGORY_BAR_COLORS[idx % CATEGORY_BAR_COLORS.length];
+          const shortLabel =
+            item.label.length > 13 ? `${item.label.slice(0, 12)}…` : item.label;
+
+          return (
+            <g key={item.key}>
+              <title>{`${item.label}: ${formatMoney(item.total, item.currency || defaultCurrency)} (${item.count} entries, ${item.sharePct}%)`}</title>
+              <text
+                x={x + barWidth / 2}
+                y={Math.max(12, y - 6)}
+                textAnchor="middle"
+                className="fill-emerald-950 text-[10px] font-semibold"
+              >
+                {item.sharePct}%
+              </text>
+              <rect
+                x={x}
+                y={y}
+                width={barWidth}
+                height={h}
+                rx="6"
+                fill={color}
+              />
+              <text
+                x={x + barWidth / 2}
+                y={padTop + chartHeight + 16}
+                textAnchor="middle"
+                className="fill-emerald-900 text-[11px] font-medium"
+              >
+                {shortLabel}
+              </text>
+              <text
+                x={x + barWidth / 2}
+                y={padTop + chartHeight + 30}
+                textAnchor="middle"
+                className="fill-emerald-700 text-[10px]"
+              >
+                {formatMoney(item.total, item.currency || defaultCurrency)}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function BranchGrowthGraph({ branchesData, fallbackCurrency }) {
+  if (!branchesData || branchesData.length === 0) {
+    return (
+      <p className="text-sm text-emerald-800/70 py-8 text-center">
+        No branch contribution data available yet.
+      </p>
+    );
+  }
+
+  const maxVal = Math.max(...branchesData.map((b) => b.total), 1);
+  const svgWidth = Math.max(440, branchesData.length * 115);
+  const svgHeight = 235;
+  const padLeft = 18;
+  const padRight = 18;
+  const padTop = 28;
+  const padBottom = 48;
+  const chartHeight = svgHeight - padTop - padBottom;
+  const plotWidth = svgWidth - padLeft - padRight;
+  const slotWidth = plotWidth / branchesData.length;
+  const barWidth = Math.min(54, Math.max(24, slotWidth * 0.5));
+
+  const points = branchesData.map((b, idx) => {
+    const h = Math.max(4, (b.total / maxVal) * chartHeight);
+    const cx = padLeft + idx * slotWidth + slotWidth / 2;
+    const cy = padTop + chartHeight - h;
+    return { ...b, cx, cy, h };
+  });
+
+  const linePath = points
+    .map((pt, i) => `${i === 0 ? "M" : "L"} ${pt.cx} ${pt.cy}`)
+    .join(" ");
+
+  return (
+    <div className="w-full overflow-x-auto">
+      <svg
+        viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+        className="w-full min-w-[380px] h-56 select-none"
+        role="img"
+        aria-label="Consolidated branch growth graph"
+      >
+        {[0.25, 0.5, 0.75, 1].map((ratio) => {
+          const y = padTop + chartHeight * (1 - ratio);
+          return (
+            <line
+              key={ratio}
+              x1={padLeft}
+              y1={y}
+              x2={svgWidth - padRight}
+              y2={y}
+              stroke="#d1fae5"
+              strokeDasharray="4 4"
+              strokeWidth="1"
+            />
+          );
+        })}
+
+        <line
+          x1={padLeft}
+          y1={padTop + chartHeight}
+          x2={svgWidth - padRight}
+          y2={padTop + chartHeight}
+          stroke="#a7f3d0"
+          strokeWidth="1.5"
+        />
+
+        {points.map((pt, idx) => {
+          const x = pt.cx - barWidth / 2;
+          const color = BRANCH_BAR_COLORS[idx % BRANCH_BAR_COLORS.length];
+          const shortName =
+            pt.name.length > 15 ? `${pt.name.slice(0, 14)}…` : pt.name;
+
+          return (
+            <g key={pt.id}>
+              <title>{`${pt.name}: ${formatMoney(pt.total, pt.currency || fallbackCurrency)} (${pt.count} contributions, ${pt.sharePct}% of consolidated total)`}</title>
+              <text
+                x={pt.cx}
+                y={Math.max(12, pt.cy - 8)}
+                textAnchor="middle"
+                className="fill-emerald-950 text-[10px] font-semibold"
+              >
+                {formatMoney(pt.total, pt.currency || fallbackCurrency)}
+              </text>
+              <rect
+                x={x}
+                y={pt.cy}
+                width={barWidth}
+                height={pt.h}
+                rx="6"
+                fill={color}
+                fillOpacity="0.88"
+              />
+              <text
+                x={pt.cx}
+                y={padTop + chartHeight + 16}
+                textAnchor="middle"
+                className="fill-emerald-900 text-[11px] font-medium"
+              >
+                {shortName}
+              </text>
+              <text
+                x={pt.cx}
+                y={padTop + chartHeight + 30}
+                textAnchor="middle"
+                className="fill-emerald-700 text-[10px]"
+              >
+                {pt.count} gifts ({pt.sharePct}%)
+              </text>
+            </g>
+          );
+        })}
+
+        {points.length > 1 && (
+          <path
+            d={linePath}
+            fill="none"
+            stroke="#059669"
+            strokeWidth="2"
+          />
+        )}
+        {points.map((pt) => (
+          <circle
+            key={`dot-${pt.id}`}
+            cx={pt.cx}
+            cy={pt.cy}
+            r="4"
+            fill="#ffffff"
+            stroke="#047857"
+            strokeWidth="2"
+          />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
 export default function OverviewTab({
   canSwitchDashboardBranches,
   overviewBranchFilter,
@@ -19,6 +276,9 @@ export default function OverviewTab({
   categoryNameById = {},
   getBranchCurrency,
 }) {
+  const isConsolidatedAdminView =
+    Boolean(canSwitchDashboardBranches) && !overviewBranchFilter;
+
   const defaultCurrency = useMemo(() => {
     if (overviewBranchFilter && typeof getBranchCurrency === "function") {
       return getBranchCurrency(overviewBranchFilter, summary?.currency);
@@ -69,15 +329,62 @@ export default function OverviewTab({
     }
 
     const rows = Array.from(map.values()).sort((a, b) => b.total - a.total);
-    const maxVal = rows.length > 0 ? Math.max(...rows.map((r) => r.total), 1) : 1;
     const sumAll = rows.reduce((acc, r) => acc + r.total, 0);
 
     return rows.map((r) => ({
       ...r,
-      barPct: Math.max(4, Math.round((r.total / maxVal) * 100)),
       sharePct: sumAll > 0 ? Math.round((r.total / sumAll) * 100) : 0,
     }));
   }, [recentContributions, categoryNameById, getBranchCurrency, defaultCurrency]);
+
+  const branchGrowthData = useMemo(() => {
+    const totalsByBranch = new Map();
+    for (const b of branches || []) {
+      const idStr = String(b.id);
+      totalsByBranch.set(idStr, {
+        id: idStr,
+        name: b.name || "Branch",
+        total: 0,
+        count: 0,
+        currency:
+          typeof getBranchCurrency === "function"
+            ? getBranchCurrency(b.id, b.currency)
+            : defaultCurrency,
+      });
+    }
+
+    for (const c of recentContributions || []) {
+      if (String(c.status || "").toLowerCase() === "voided") continue;
+      const bId = String(c.branch_id || "unassigned");
+      const bName =
+        branchNameById?.[bId] ||
+        c.branch_name ||
+        (bId === "unassigned" ? "Main / Unassigned" : `Branch ${bId.slice(0, 6)}`);
+      const amt = Number(c.amount) || 0;
+      const curr =
+        typeof getBranchCurrency === "function"
+          ? getBranchCurrency(c.branch_id, c.currency)
+          : defaultCurrency;
+
+      const entry = totalsByBranch.get(bId) || {
+        id: bId,
+        name: bName,
+        total: 0,
+        count: 0,
+        currency: curr,
+      };
+      entry.total += amt;
+      entry.count += 1;
+      totalsByBranch.set(bId, entry);
+    }
+
+    const list = Array.from(totalsByBranch.values());
+    const grandTotal = list.reduce((acc, item) => acc + item.total, 0);
+    return list.map((item) => ({
+      ...item,
+      sharePct: grandTotal > 0 ? Math.round((item.total / grandTotal) * 100) : 0,
+    }));
+  }, [branches, recentContributions, branchNameById, getBranchCurrency, defaultCurrency]);
 
   const methodBreakdown = useMemo(() => {
     const map = new Map();
@@ -206,49 +513,47 @@ export default function OverviewTab({
         </div>
       </div>
 
-      {/* Graphical Breakdown Row: Giving by Category + Payment Methods */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+      {/* Consolidated Branch Growth Graph (Admin Consolidated View) */}
+      {isConsolidatedAdminView && (
+        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-semibold text-base text-emerald-950">
-                Giving by Category
+                Branch Growth (All Branches Consolidated)
               </h3>
               <p className="text-xs text-emerald-800/75">
-                Posted contribution share across categories
+                Comparison of posted contribution totals and volume across branches
               </p>
             </div>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+              {branchGrowthData.length}{" "}
+              {branchGrowthData.length === 1 ? "Branch" : "Branches"}
+            </span>
           </div>
 
-          {categoryBreakdown.length === 0 ? (
-            <p className="text-sm text-emerald-800/70 py-4">
-              No posted contribution data to chart yet.
+          <BranchGrowthGraph
+            branchesData={branchGrowthData}
+            fallbackCurrency={defaultCurrency}
+          />
+        </div>
+      )}
+
+      {/* Graphical Breakdown Row: Giving by Category Graph + Payment Channels */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+          <div>
+            <h3 className="font-semibold text-base text-emerald-950">
+              Giving by Category
+            </h3>
+            <p className="text-xs text-emerald-800/75">
+              Graph of posted contribution amounts and share by category
             </p>
-          ) : (
-            <div className="space-y-3">
-              {categoryBreakdown.map((item) => (
-                <div key={item.key} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="font-medium text-emerald-950 truncate">
-                      {item.label}{" "}
-                      <span className="text-emerald-700/80">
-                        ({item.count} • {item.sharePct}%)
-                      </span>
-                    </span>
-                    <span className="font-semibold text-emerald-900 shrink-0">
-                      {formatMoney(item.total, item.currency)}
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full rounded-full bg-emerald-50 border border-emerald-100 overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-600 rounded-full transition-all"
-                      style={{ width: `${item.barPct}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          </div>
+
+          <CategoryBarGraph
+            items={categoryBreakdown}
+            defaultCurrency={defaultCurrency}
+          />
         </div>
 
         <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
