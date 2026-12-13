@@ -29,6 +29,7 @@ export default function ContributionsTab({
   onCloseContribModal,
   onOpenRecordContributionModal,
   onCreateCategory,
+  onToggleCategoryMemberVisibility,
   newCategoryName,
   onChangeNewCategoryName,
   newCategoryDesc,
@@ -224,17 +225,32 @@ export default function ContributionsTab({
           {categories.map((cat) => {
             const visibleOnMember = cat.show_on_member_dashboard !== false;
             return (
-              <span
+              <div
                 key={cat.id}
                 className="text-xs font-medium px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-900 inline-flex items-center gap-1.5"
               >
                 <span>{cat.name}</span>
-                {!visibleOnMember && (
-                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                    Hidden from members
-                  </span>
+                {canManageCategories && typeof onToggleCategoryMemberVisibility === "function" ? (
+                  <button
+                    type="button"
+                    onClick={() => onToggleCategoryMemberVisibility(cat)}
+                    title="Toggle visibility on member dashboard"
+                    className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold cursor-pointer ${
+                      visibleOnMember
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                        : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                    }`}
+                  >
+                    {visibleOnMember ? "Shown to members • Hide" : "Hidden from members • Show"}
+                  </button>
+                ) : (
+                  !visibleOnMember && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                      Hidden from members
+                    </span>
+                  )
                 )}
-              </span>
+              </div>
             );
           })}
         </div>

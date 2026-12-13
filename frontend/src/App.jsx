@@ -2986,6 +2986,13 @@ export default function App() {
     }
   }
 
+  async function fetchCategoriesWithFallback() {
+    const primary = await apiFetch("/api/contribution-categories").catch(() => null);
+    if (Array.isArray(primary)) return primary;
+    const fallback = await apiFetch("/api/categories").catch(() => []);
+    return Array.isArray(fallback) ? fallback : [];
+  }
+
   async function handleCreateCategory(e) {
     e.preventDefault();
     setContribMsg("");
@@ -3022,6 +3029,44 @@ export default function App() {
       setContribMsg(`Added category "${created?.name || "New Category"}".`);
       await loadContributionsData();
       if (created?.id) setContribCategoryId(String(created.id));
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  async function handleToggleCategoryMemberVisibility(cat) {
+    if (!cat?.id) return;
+    setContribMsg("");
+    const currentVisible = cat.show_on_member_dashboard !== false;
+    const nextVisible = !currentVisible;
+    const bodyPayload = JSON.stringify({
+      show_on_member_dashboard: nextVisible,
+    });
+
+    try {
+      try {
+        await apiFetch(`/api/contribution-categories/${cat.id}`, {
+          method: "PATCH",
+          body: bodyPayload,
+        });
+      } catch (primaryErr) {
+        if (
+          String(primaryErr.message).includes("404") ||
+          String(primaryErr.message).toLowerCase().includes("not found")
+        ) {
+          await apiFetch(`/api/categories/${cat.id}`, {
+            method: "PATCH",
+            body: bodyPayload,
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      setContribMsg(
+        `"${cat.name}" is now ${nextVisible ? "shown to" : "hidden from"} members.`
+      );
+      await loadContributionsData();
     } catch (err) {
       setContribMsg(err.message);
     }
@@ -4804,6 +4849,7 @@ export default function App() {
                 onCloseContribModal={() => setContribModalMode(null)}
                 onOpenRecordContributionModal={handleOpenRecordContributionModal}
                 onCreateCategory={handleCreateCategory}
+                onToggleCategoryMemberVisibility={handleToggleCategoryMemberVisibility}
                 newCategoryName={newCategoryName}
                 onChangeNewCategoryName={setNewCategoryName}
                 newCategoryDesc={newCategoryDesc}
