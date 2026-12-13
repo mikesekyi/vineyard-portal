@@ -1339,7 +1339,7 @@ export default function App() {
         `Created welfare follow-up for ${truant.full_name} (${truant.missed_streak} missed) and sent to welfare officer.`
       );
       await loadTruancyMembers();
-      await loadWelfare();
+      await loadWelfare(effectiveSelectedBranchId);
     } catch (err) {
       setAttendanceMsg(err.message);
     }
@@ -1496,11 +1496,20 @@ export default function App() {
     }
   }
 
-  async function loadWelfare() {
+  async function loadWelfare(branchOverride = undefined) {
     if (!token) return;
     setWelfareMsg("");
+    const activeBr =
+      branchOverride !== undefined
+        ? branchOverride
+        : isBranchScopedUser
+        ? scopedBranchId
+        : canSwitchDashboardBranches
+        ? overviewBranchFilter
+        : "";
+    const qs = activeBr ? `?branch_id=${encodeURIComponent(activeBr)}` : "";
     try {
-      const rows = await apiFetch("/api/welfare/reports");
+      const rows = await apiFetch(`/api/welfare/reports${qs}`);
       setWelfareReports(Array.isArray(rows) ? rows : []);
     } catch (err) {
       setWelfareMsg(err.message);
@@ -1521,7 +1530,7 @@ export default function App() {
         );
       }
       setWelfareMsg("Welfare case updated.");
-      await loadWelfare();
+      await loadWelfare(effectiveSelectedBranchId);
       await loadTruancyMembers();
     } catch (err) {
       setWelfareMsg(err.message);
@@ -2058,7 +2067,7 @@ export default function App() {
         } else if (activeTab === "welfare") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
           await loadDepartmentsAndWorkspace(null, false, activeBr);
-          await loadWelfare();
+          await loadWelfare(activeBr);
         } else if (activeTab === "branches") {
           await loadBranchesAndChurch();
         } else if (activeTab === "contributions" || activeTab === "my_contributions") {
@@ -2817,7 +2826,7 @@ export default function App() {
       setWelfareDetails("");
       setWelfareModalOpen(false);
       setWelfareMsg("Welfare report submitted.");
-      await loadWelfare();
+      await loadWelfare(effectiveSelectedBranchId);
     } catch (err) {
       setWelfareMsg(err.message);
     }
@@ -4759,6 +4768,8 @@ export default function App() {
               branches={branches}
               isBranchScopedUser={isBranchScopedUser}
               scopedBranchId={scopedBranchId}
+              canSwitchBranches={canSwitchDashboardBranches}
+              activeBranchId={effectiveSelectedBranchId}
               welfareBranchId={welfareBranchId}
               onChangeWelfareBranchId={setWelfareBranchId}
               members={members}
