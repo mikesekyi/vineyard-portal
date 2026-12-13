@@ -172,7 +172,6 @@ export default function MembersTab({
             const qrPayload =
               m.qr_payload || (m.qr_token ? `VY-MEM:${m.id}:${m.qr_token}` : "");
             const branchLabel = branchNameById?.[String(m.branch_id)] || "";
-            const phoneLabel = m.phone || "";
             const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=2&data=${encodeURIComponent(
               qrPayload
             )}`;
@@ -181,9 +180,7 @@ export default function MembersTab({
               <div class="qr-card">
                 <div class="card-org">${orgSafe}</div>
                 <div class="card-name">${escapeHtml(fullName)}</div>
-                <div class="card-meta">${escapeHtml(
-                  [branchLabel, phoneLabel].filter(Boolean).join(" • ") || "Member Pass"
-                )}</div>
+                <div class="card-meta">${escapeHtml(branchLabel || "Member Pass")}</div>
                 <img
                   class="card-qr"
                   src="${qrUrl}"
