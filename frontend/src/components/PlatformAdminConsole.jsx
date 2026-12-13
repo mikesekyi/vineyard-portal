@@ -2,31 +2,38 @@ import React, { useEffect, useMemo, useState } from "react";
 import { formatMoney } from "./FinanceTab";
 
 const STORAGE_KEY = "vy_platform_admin_key";
-const EXTRA_BRANCH_RATE = 50;
 
 const PLAN_PRICING = {
   pilot: {
     label: "Pilot",
     includedBranches: 1,
+    extraThreshold: null,
     prices: { monthly: 0, quarterly: 0, annually: 0 },
+    extraRates: { monthly: 0, quarterly: 0, annually: 0 },
     trialDays: 30,
   },
   trial: {
     label: "Trial",
     includedBranches: 1,
+    extraThreshold: null,
     prices: { monthly: 0, quarterly: 0, annually: 0 },
+    extraRates: { monthly: 0, quarterly: 0, annually: 0 },
     trialDays: 14,
   },
   growth: {
     label: "Growth (1-4 branches)",
     includedBranches: 4,
+    extraThreshold: null,
     prices: { monthly: 150, quarterly: 400, annually: 1500 },
+    extraRates: { monthly: 0, quarterly: 0, annually: 0 },
     trialDays: 14,
   },
   enterprise: {
     label: "Enterprise (5-10 branches)",
     includedBranches: 10,
+    extraThreshold: 10,
     prices: { monthly: 200, quarterly: 500, annually: 2000 },
+    extraRates: { monthly: 20, quarterly: 50, annually: 100 },
     trialDays: 14,
   },
 };
@@ -122,12 +129,39 @@ function computeCycleEnd(planKey, cycleKey, startIso) {
   return addMonthsIso(startIso, CYCLE_MONTHS[cycleKey] || 1);
 }
 
+function resolveEffectivePlan(planKey, activeBranches) {
+  const normalized = (planKey || "pilot").toLowerCase();
+  if (normalized === "growth" && Number(activeBranches || 0) >= 5) {
+    return "enterprise";
+  }
+  return normalized;
+}
+
+function getExtraBranchCount(planKey, activeBranches) {
+  const effectivePlan = resolveEffectivePlan(planKey, activeBranches);
+  const spec = PLAN_PRICING[effectivePlan] || PLAN_PRICING.pilot;
+  if (spec.extraThreshold === null || spec.extraThreshold === undefined) {
+    return 0;
+  }
+  return Math.max(0, Number(activeBranches || 0) - Number(spec.extraThreshold));
+}
+
+function getExtraBranchRate(planKey, cycleKey, activeBranches = 0) {
+  const effectivePlan = resolveEffectivePlan(planKey, activeBranches);
+  const spec = PLAN_PRICING[effectivePlan] || PLAN_PRICING.pilot;
+  if (spec.extraThreshold === null || spec.extraThreshold === undefined) {
+    return 0;
+  }
+  return Number(spec.extraRates?.[cycleKey] ?? 0);
+}
+
 function computeConfiguredPrice(planKey, cycleKey, activeBranches) {
-  const spec = PLAN_PRICING[planKey] || PLAN_PRICING.pilot;
+  const effectivePlan = resolveEffectivePlan(planKey, activeBranches);
+  const spec = PLAN_PRICING[effectivePlan] || PLAN_PRICING.pilot;
   const base = Number(spec.prices?.[cycleKey] ?? 0);
-  const extraCount = Math.max(0, Number(activeBranches || 0) - spec.includedBranches);
-  const extraFee = extraCount * EXTRA_BRANCH_RATE;
-  return (base + extraFee).toFixed(2);
+  const extraCount = getExtraBranchCount(effectivePlan, activeBranches);
+  const extraRate = getExtraBranchRate(effectivePlan, cycleKey, activeBranches);
+  return (base + extraCount * extraRate).toFixed(2);
 }
 
 export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
@@ -218,13 +252,13 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     setSelectedChurchId(String(idStr));
     const ch = list.find((c) => String(c.id) === String(idStr));
     if (!ch) return;
-    const pKey = ch.plan_name || "pilot";
+    const branchCount = ch.active_branch_count ?? 1;
+    const pKey = resolveEffectivePlan(ch.plan_name || "pilot", branchCount);
     const cKey = ch.billing_cycle || "monthly";
     const sDate = ch.billing_cycle_start ? String(ch.billing_cycle_start).slice(0, 10) : "";
     const eDate = ch.billing_cycle_end
       ? String(ch.billing_cycle_end).slice(0, 10)
       : computeCycleEnd(pKey, cKey, sDate);
-    const branchCount = ch.active_branch_count ?? 1;
 
     setPlanName(pKey);
     setBillingCycle(cKey);
@@ -266,11 +300,13 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     if (!selectedChurchId) return;
     setNotice("");
     setAuthError("");
+    const activeCount = selectedChurch?.active_branch_count ?? 1;
+    const effectivePlan = resolveEffectivePlan(planName, activeCount);
     try {
       await platformFetch(`/api/platform/churches/${selectedChurchId}/subscription`, {
         method: "PATCH",
         body: JSON.stringify({
-          plan_name: planName,
+          plan_name: effectivePlan,
           billing_cycle: billingCycle,
           billing_status: billingStatus,
           billing_cycle_start: cycleStart || null,
@@ -311,19 +347,22 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     if (!selectedChurchId) return;
     setNotice("");
     setAuthError("");
+    const activeCount = selectedChurch?.active_branch_count ?? 1;
+    const effectivePlan = resolveEffectivePlan(planName, activeCount);
     try {
       const created = await platformFetch("/api/platform/invoices", {
         method: "POST",
         body: JSON.stringify({
           church_id: selectedChurchId,
           invoice_number: invoiceNumber.trim() || undefined,
-          plan_name: planName,
+          plan_name: effectivePlan,
           billing_cycle: billingCycle,
           amount: Number(invoiceAmount),
           currency: invoiceCurrency.trim().toUpperCase() || "GHS",
           period_start: periodStart,
           period_end: periodEnd,
           due_date: dueDate,
+          status: "issued",
           notes: invoiceNotes.trim() || null,
         }),
       });
@@ -333,6 +372,27 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
       setRecipientContact("");
       setPreviewInvoice(created);
       await loadPlatformData(adminKey, selectedChurchId);
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleIssueDraftInvoice(inv) {
+    if (!inv?.id) return;
+    setNotice("");
+    setAuthError("");
+    try {
+      const updated = await platformFetch(`/api/platform/invoices/${inv.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: "issued",
+          advance_billing_cycle: false,
+        }),
+      });
+      setRecipientContact("");
+      setPreviewInvoice(updated);
+      setNotice(`Invoice ${updated.invoice_number} is now issued.`);
+      await loadPlatformData(adminKey, String(inv.church_id));
     } catch (err) {
       setAuthError(err.message);
     }
@@ -380,6 +440,11 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     if (!inv) return;
     const formattedAmt = escapeHtml(formatMoney(inv.amount, inv.currency || "GHS"));
     const logoUrl = escapeHtml(`${window.location.origin}/favicon.jpeg`);
+    const extraRate = getExtraBranchRate(
+      inv.plan_name,
+      inv.billing_cycle,
+      inv.active_branch_count ?? 1
+    );
     const printWin = window.open("", "_blank", "width=820,height=920");
     if (!printWin) {
       setNotice("Pop-up blocked. Allow pop-ups to preview or save the invoice as PDF.");
@@ -553,7 +618,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                       inv.active_branch_count ?? 1
                     )} branch(es)${
                       (inv.extra_branches ?? 0) > 0
-                        ? `, +${escapeHtml(inv.extra_branches)} extra @ ${EXTRA_BRANCH_RATE}`
+                        ? `, +${escapeHtml(inv.extra_branches)} extra (>10 branches) @ GHS ${escapeHtml(extraRate)}`
                         : ""
                     })
                     ${inv.notes ? `<div style="font-size:11px;color:#475569;margin-top:2px;">${escapeHtml(inv.notes)}</div>` : ""}
@@ -753,7 +818,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-300">
                       {ch.active_branch_count ?? 1}
-                      {(ch.extra_branches ?? 0) > 0 ? ` (+${ch.extra_branches} extra)` : ""}
+                      {(ch.extra_branches ?? 0) > 0 ? ` (+${ch.extra_branches} extra >10)` : ""}
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-300">
                       {ch.billing_cycle_start ? String(ch.billing_cycle_start).slice(0, 10) : "—"}
@@ -822,8 +887,8 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   Subscription &amp; Cycle — {selectedChurch.name}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Branches: <strong>{selectedChurch.active_branch_count ?? 1}</strong> • Configured
-                  price (+{EXTRA_BRANCH_RATE}/extra branch):{" "}
+                  Branches in DB: <strong>{selectedChurch.active_branch_count ?? 1}</strong> •
+                  Auto-calculated total:{" "}
                   <strong>
                     {formatMoney(
                       computeConfiguredPrice(
@@ -834,6 +899,21 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                       selectedChurch.currency || "GHS"
                     )}
                   </strong>
+                  {resolveEffectivePlan(planName, selectedChurch.active_branch_count ?? 1) ===
+                    "enterprise" &&
+                    getExtraBranchCount(planName, selectedChurch.active_branch_count ?? 1) > 0 && (
+                      <span>
+                        {" "}
+                        (+{getExtraBranchCount(planName, selectedChurch.active_branch_count ?? 1)}{" "}
+                        extra &gt;10 @{" "}
+                        {getExtraBranchRate(
+                          planName,
+                          billingCycle,
+                          selectedChurch.active_branch_count ?? 1
+                        )}{" "}
+                        GHS each)
+                      </span>
+                    )}
                 </p>
               </div>
 
@@ -844,13 +924,17 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                     value={planName}
                     onChange={(e) => {
                       const nextPlan = e.target.value;
-                      setPlanName(nextPlan);
+                      const effectivePlan = resolveEffectivePlan(
+                        nextPlan,
+                        selectedChurch.active_branch_count ?? 1
+                      );
+                      setPlanName(effectivePlan);
                       if (autoCalcCycle && cycleStart) {
-                        setCycleEnd(computeCycleEnd(nextPlan, billingCycle, cycleStart));
+                        setCycleEnd(computeCycleEnd(effectivePlan, billingCycle, cycleStart));
                       }
                       setInvoiceAmount(
                         computeConfiguredPrice(
-                          nextPlan,
+                          effectivePlan,
                           billingCycle,
                           selectedChurch.active_branch_count ?? 1
                         )
@@ -997,8 +1081,8 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   Issue Manual Invoice — {selectedChurch.name}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Auto-calculates period &amp; configured plan price; opens preview to print PDF or
-                  share.
+                  Drafts are also auto-generated 3 days before due dates for you to review and
+                  issue.
                 </p>
               </div>
 
@@ -1146,7 +1230,16 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                           >
                             Preview / Share
                           </button>
-                          {inv.status !== "paid" ? (
+                          {inv.status === "draft" && (
+                            <button
+                              type="button"
+                              onClick={() => handleIssueDraftInvoice(inv)}
+                              className="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-medium"
+                            >
+                              Issue Invoice
+                            </button>
+                          )}
+                          {inv.status !== "paid" && (
                             <button
                               type="button"
                               onClick={() => handleMarkInvoicePaid(inv)}
@@ -1154,7 +1247,8 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                             >
                               Mark Paid
                             </button>
-                          ) : (
+                          )}
+                          {inv.status === "paid" && (
                             <span className="text-emerald-400">Paid</span>
                           )}
                         </td>
@@ -1179,7 +1273,10 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   </div>
                   <div className="text-xs text-slate-600 mt-0.5">
                     Invoice #{previewInvoice.invoice_number} • Issued{" "}
-                    {String(previewInvoice.created_at || "").slice(0, 10) || todayIso}
+                    {String(previewInvoice.issued_at || previewInvoice.created_at || "").slice(
+                      0,
+                      10
+                    ) || todayIso}
                   </div>
                 </div>
 
@@ -1231,7 +1328,11 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                         <div className="text-xs text-slate-600 mt-0.5">
                           Branches: {previewInvoice.active_branch_count ?? 1}
                           {(previewInvoice.extra_branches ?? 0) > 0
-                            ? ` (+${previewInvoice.extra_branches} extra @ ${EXTRA_BRANCH_RATE} each)`
+                            ? ` (+${previewInvoice.extra_branches} extra >10 branches @ ${getExtraBranchRate(
+                                previewInvoice.plan_name,
+                                previewInvoice.billing_cycle,
+                                previewInvoice.active_branch_count ?? 1
+                              )} each)`
                             : ""}
                         </div>
                         {previewInvoice.notes && (
@@ -1297,13 +1398,24 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                 >
                   Close Preview
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handlePrintInvoicePdf(previewInvoice)}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
-                >
-                  Print / Save as PDF
-                </button>
+                <div className="flex items-center gap-2">
+                  {previewInvoice.status === "draft" && (
+                    <button
+                      type="button"
+                      onClick={() => handleIssueDraftInvoice(previewInvoice)}
+                      className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-medium"
+                    >
+                      Issue Invoice
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handlePrintInvoicePdf(previewInvoice)}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                  >
+                    Print / Save as PDF
+                  </button>
+                </div>
               </div>
             </div>
           </div>
