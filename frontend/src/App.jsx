@@ -7,6 +7,7 @@ import ContributionsTab from "./components/ContributionsTab";
 import FinanceTab, { formatMoney } from "./components/FinanceTab";
 import ExpensesTab from "./components/ExpensesTab";
 import SecurityTab from "./components/SecurityTab";
+import PlatformAdminConsole from "./components/PlatformAdminConsole";
 import {
   MyProfileTab,
   MyContributionsTab,
@@ -198,6 +199,17 @@ function decodeJwtPayload(token) {
   }
 }
 
+function isPlatformPortalUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("platform_admin") === "1") return true;
+    const cleanPath = (window.location.pathname || "").replace(/\/+$/, "").toLowerCase();
+    return cleanPath === "/platform" || cleanPath === "/platform-admin";
+  } catch {
+    return false;
+  }
+}
+
 function getInviteTokenFromUrl() {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -296,6 +308,7 @@ export default function App() {
   const memberJoinParams = useMemo(() => getMemberJoinParamsFromUrl(), []);
   const initialInviteToken = useMemo(() => getInviteTokenFromUrl(), []);
 
+  const [platformConsoleOpen, setPlatformConsoleOpen] = useState(() => isPlatformPortalUrl());
   const [inviteToken, setInviteToken] = useState(() => initialInviteToken);
   const [invitePassword, setInvitePassword] = useState("");
   const [inviteConfirmPassword, setInviteConfirmPassword] = useState("");
@@ -1593,10 +1606,9 @@ export default function App() {
         method: "PATCH",
         body: JSON.stringify({
           plan_name: planNameInput,
-          billing_status: billingStatusInput,
         }),
       });
-      setBranchSettingsMsg("Subscription settings saved.");
+      setBranchSettingsMsg("Subscription plan saved.");
       await loadBranchesAndChurch();
     } catch (err) {
       setBranchSettingsMsg(err.message);
@@ -3405,6 +3417,28 @@ export default function App() {
     }
   }, [token, me, navItems, activeTab, canViewFinance, canViewAllContributions]);
 
+  if (platformConsoleOpen) {
+    return (
+      <PlatformAdminConsole
+        apiBaseUrl={API_BASE}
+        onExitConsole={() => {
+          setPlatformConsoleOpen(false);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("platform_admin");
+            const lowerPath = url.pathname.toLowerCase();
+            if (lowerPath === "/platform" || lowerPath === "/platform-admin") {
+              url.pathname = "/";
+            }
+            window.history.replaceState({}, document.title, url.toString());
+          } catch {
+            // ignore history errors
+          }
+        }}
+      />
+    );
+  }
+
   // Member Self-Signup View via Membership Link (?join_church=...)
   if (memberJoinParams && !token) {
     const joinHeaderTitle = memberJoinParams.churchName || "The VineYard";
@@ -3911,6 +3945,23 @@ export default function App() {
                     Sign up instead
                   </button>
                 </p>
+
+                <div className="text-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlatformConsoleOpen(true);
+                      try {
+                        window.history.pushState({}, document.title, "/platform");
+                      } catch {
+                        // ignore history errors
+                      }
+                    }}
+                    className="text-[11px] text-emerald-700/80 underline hover:text-emerald-900"
+                  >
+                    Platform Owner Console
+                  </button>
+                </div>
               </form>
             )
           )}

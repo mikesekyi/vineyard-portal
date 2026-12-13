@@ -16,6 +16,7 @@ from app.routes import (
     expenses as expenses_routes,
     exports,
     members,
+    platform as platform_routes,
     portal,
     reports,
     welfare as welfare_routes,
@@ -60,6 +61,7 @@ app.include_router(attendance_routes.router)
 app.include_router(welfare_routes.router)
 app.include_router(dept_finance_routes.router)
 app.include_router(announcements_routes.router)
+app.include_router(platform_routes.router)
 
 
 @app.get("/api/health")

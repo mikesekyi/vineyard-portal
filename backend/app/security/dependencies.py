@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Callable
 import uuid
 
@@ -15,6 +16,16 @@ from app.security.permissions import get_user_permissions
 bearer_scheme = HTTPBearer(auto_error=False)
 
 READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _parse_iso_date(raw: str | None) -> date | None:
+    if not raw:
+        return None
+    cleaned = str(raw).strip()[:10]
+    try:
+        return date.fromisoformat(cleaned)
+    except ValueError:
+        return None
 
 
 def get_current_user(
@@ -71,7 +82,14 @@ def require_writable_church_subscription(
     if billing_status == "suspended":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Write operations are blocked while the church subscription is suspended",
+            detail="Church subscription is suspended. Please settle outstanding invoices with VineYard billing.",
+        )
+
+    cycle_end = _parse_iso_date(getattr(church, "billing_cycle_end", None))
+    if cycle_end is not None and date.today() > cycle_end and billing_status in {"trialing", "past_due"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Trial or billing cycle has ended without payment. Subscription requires renewal.",
         )
 
     return church

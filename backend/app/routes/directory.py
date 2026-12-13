@@ -58,10 +58,6 @@ class ChurchUpdate(BaseModel):
     address: Optional[str] = None
     phone: Optional[str] = None
     plan_name: Optional[str] = Field(default=None, min_length=2, max_length=50)
-    billing_status: Optional[str] = Field(
-        default=None, pattern="^(active|trialing|past_due|suspended|exempt)$"
-    )
-    billing_cycle_end: Optional[str] = Field(default=None, max_length=30)
 
 
 class BillingExemptionUpdate(BaseModel):
@@ -70,6 +66,8 @@ class BillingExemptionUpdate(BaseModel):
     billing_status: Optional[str] = Field(
         default=None, pattern="^(active|trialing|past_due|suspended|exempt)$"
     )
+    billing_cycle_start: Optional[str] = Field(default=None, max_length=30)
+    billing_cycle_end: Optional[str] = Field(default=None, max_length=30)
 
 
 class RoleCreateRequest(BaseModel):
@@ -138,6 +136,7 @@ def _serialize_church(church: Church) -> dict:
         "billing_status": effective_billing_status,
         "is_exempt": church.is_exempt,
         "exemption_reason": church.exemption_reason,
+        "billing_cycle_start": getattr(church, "billing_cycle_start", None),
         "billing_cycle_end": church.billing_cycle_end,
     }
 
@@ -273,10 +272,6 @@ def update_church(
         church.phone = payload.phone.strip() or None
     if payload.plan_name is not None:
         church.plan_name = payload.plan_name.strip().lower()
-    if payload.billing_status is not None and not church.is_exempt:
-        church.billing_status = payload.billing_status.strip().lower()
-    if payload.billing_cycle_end is not None:
-        church.billing_cycle_end = payload.billing_cycle_end.strip() or None
 
     db.add(
         AuditLog(
@@ -340,6 +335,10 @@ def set_church_billing_exemption(
         if payload.is_exempt and payload.exemption_reason
         else (None if not payload.is_exempt else church.exemption_reason)
     )
+    if payload.billing_cycle_start is not None and hasattr(church, "billing_cycle_start"):
+        setattr(church, "billing_cycle_start", payload.billing_cycle_start.strip() or None)
+    if payload.billing_cycle_end is not None:
+        church.billing_cycle_end = payload.billing_cycle_end.strip() or None
     if payload.billing_status is not None:
         church.billing_status = payload.billing_status.strip().lower()
     elif payload.is_exempt:
