@@ -1,3 +1,4 @@
+from calendar import monthrange
 from datetime import date, datetime, timezone
 from decimal import Decimal
 import os
@@ -7,21 +8,62 @@ import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.models.audit import AuditLog
-from app.models.church import Church
+from app.models.church import Branch, Church
 
 router = APIRouter(
     prefix="/api/platform",
     tags=["VineYard Platform Owner"],
 )
 
-# In-memory invoice store fallback if you haven't created a dedicated subscription_invoices table yet;
-# replace/back with a SQLAlchemy model once you add the subscription_invoices table.
 _INVOICES: list[dict] = []
+
+PLAN_CONFIG = {
+    "pilot": {
+        "label": "Pilot",
+        "included_branches": 1,
+        "base_monthly": Decimal("0.00"),
+        "extra_branch_monthly": Decimal("0.00"),
+        "default_trial_days": 30,
+    },
+    "trial": {
+        "label": "Trial",
+        "included_branches": 1,
+        "base_monthly": Decimal("0.00"),
+        "extra_branch_monthly": Decimal("0.00"),
+        "default_trial_days": 14,
+    },
+    "growth": {
+        "label": "Growth (1-4 branches)",
+        "included_branches": 4,
+        "base_monthly": Decimal("150.00"),
+        "extra_branch_monthly": Decimal("25.00"),
+        "default_trial_days": 14,
+    },
+    "enterprise": {
+        "label": "Enterprise (5-10 branches)",
+        "included_branches": 10,
+        "base_monthly": Decimal("350.00"),
+        "extra_branch_monthly": Decimal("20.00"),
+        "default_trial_days": 14,
+    },
+}
+
+CYCLE_MONTHS = {
+    "monthly": 1,
+    "quarterly": 3,
+    "annually": 12,
+}
+
+CYCLE_DISCOUNT = {
+    "monthly": Decimal("1.00"),
+    "quarterly": Decimal("0.95"),  # 5% multi-month discount
+    "annually": Decimal("0.85"),   # 15% annual discount
+}
 
 
 def _require_platform_admin(
@@ -35,13 +77,97 @@ def _require_platform_admin(
         )
 
 
+def _add_months_safe(start_d: date, months: int) -> date:
+    month_idx = (start_d.month - 1) + months
+    year = start_d.year + (month_idx // 12)
+    month = (month_idx % 12) + 1
+    max_day = monthrange(year, month)[1]
+    day = min(start_d.day, max_day)
+    return date(year, month, day)
+
+
+def _parse_iso_date(raw: Optional[str]) -> date | None:
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(str(raw).strip()[:10])
+    except ValueError:
+        return None
+
+
+def _compute_cycle_dates(
+    church: Church,
+    billing_cycle: str,
+    explicit_start: Optional[str] = None,
+    explicit_end: Optional[str] = None,
+) -> tuple[date, date]:
+    plan_key = (church.plan_name or "pilot").strip().lower()
+    cycle_key = (billing_cycle or "monthly").strip().lower()
+
+    created_d = (
+        church.created_at.date()
+        if getattr(church, "created_at", None) is not None
+        else date.today()
+    )
+    start_d = (
+        _parse_iso_date(explicit_start)
+        or _parse_iso_date(getattr(church, "billing_cycle_start", None))
+        or created_d
+    )
+
+    if explicit_end:
+        parsed_end = _parse_iso_date(explicit_end)
+        if parsed_end is not None:
+            return start_d, parsed_end
+
+    if plan_key == "trial":
+        trial_days = PLAN_CONFIG["trial"]["default_trial_days"]
+        return start_d, date.fromordinal(start_d.toordinal() + trial_days)
+
+    months = CYCLE_MONTHS.get(cycle_key, 1)
+    end_d = _add_months_safe(start_d, months)
+    return start_d, end_d
+
+
+def _calculate_estimated_amount(plan_name: str, billing_cycle: str, branch_count: int) -> Decimal:
+    plan_key = (plan_name or "pilot").strip().lower()
+    cycle_key = (billing_cycle or "monthly").strip().lower()
+    cfg = PLAN_CONFIG.get(plan_key, PLAN_CONFIG["pilot"])
+    months = CYCLE_MONTHS.get(cycle_key, 1)
+    discount = CYCLE_DISCOUNT.get(cycle_key, Decimal("1.00"))
+
+    extra_branches = max(0, int(branch_count) - int(cfg["included_branches"]))
+    monthly_total = Decimal(cfg["base_monthly"]) + (
+        Decimal(extra_branches) * Decimal(cfg["extra_branch_monthly"])
+    )
+    raw_total = monthly_total * Decimal(months) * discount
+    return raw_total.quantize(Decimal("0.01"))
+
+
+def _resolve_effective_status(church: Church, cycle_end: date) -> str:
+    if bool(getattr(church, "is_exempt", False)):
+        return "exempt"
+    stored = (church.billing_status or "trialing").strip().lower()
+    if stored == "suspended":
+        return "suspended"
+    if date.today() > cycle_end and stored in {"trialing", "active"}:
+        return "past_due"
+    return stored
+
+
 class PlatformSubscriptionUpdate(BaseModel):
-    plan_name: Optional[str] = Field(default=None, min_length=2, max_length=50)
+    plan_name: Optional[str] = Field(
+        default=None, pattern="^(pilot|trial|growth|enterprise)$"
+    )
     billing_status: Optional[str] = Field(
-        default=None, pattern="^(active|trialing|past_due|suspended|exempt)$"
+        default=None, pattern="^(trialing|active|past_due|suspended|exempt)$"
+    )
+    billing_cycle: Optional[str] = Field(
+        default=None, pattern="^(monthly|quarterly|annually)$"
     )
     billing_cycle_start: Optional[str] = Field(default=None, max_length=30)
     billing_cycle_end: Optional[str] = Field(default=None, max_length=30)
+    auto_calculate_cycle: bool = True
     is_exempt: Optional[bool] = None
     exemption_reason: Optional[str] = None
 
@@ -49,12 +175,17 @@ class PlatformSubscriptionUpdate(BaseModel):
 class PlatformInvoiceCreate(BaseModel):
     church_id: uuid.UUID
     invoice_number: Optional[str] = Field(default=None, max_length=60)
-    plan_name: str = Field(default="pilot", min_length=2, max_length=50)
-    amount: Decimal = Field(..., gt=Decimal("0.00"), max_digits=12, decimal_places=2)
+    plan_name: Optional[str] = Field(
+        default=None, pattern="^(pilot|trial|growth|enterprise)$"
+    )
+    billing_cycle: Optional[str] = Field(
+        default=None, pattern="^(monthly|quarterly|annually)$"
+    )
+    amount: Optional[Decimal] = Field(default=None, ge=Decimal("0.00"), max_digits=12, decimal_places=2)
     currency: str = Field(default="GHS", min_length=2, max_length=10)
-    period_start: date
-    period_end: date
-    due_date: date
+    period_start: Optional[date] = None
+    period_end: Optional[date] = None
+    due_date: Optional[date] = None
     notes: Optional[str] = None
 
 
@@ -63,25 +194,52 @@ class PlatformInvoiceStatusUpdate(BaseModel):
     advance_billing_cycle: bool = True
 
 
-def _serialize_platform_church(church: Church) -> dict:
+def _serialize_platform_church(db: Session, church: Church) -> dict:
+    branch_count = int(
+        db.scalar(
+            select(func.count(Branch.id)).where(
+                Branch.church_id == church.id,
+                Branch.status == "active",
+            )
+        )
+        or 0
+    )
+    cycle_type = (getattr(church, "billing_cycle", None) or "monthly").strip().lower()
+    if cycle_type not in CYCLE_MONTHS:
+        cycle_type = "monthly"
+
+    start_d, end_d = _compute_cycle_dates(church, cycle_type)
+    effective_status = _resolve_effective_status(church, end_d)
+    plan_key = (church.plan_name or "pilot").strip().lower()
+    cfg = PLAN_CONFIG.get(plan_key, PLAN_CONFIG["pilot"])
+    extra_branches = max(0, branch_count - int(cfg["included_branches"]))
+    estimated_amount = _calculate_estimated_amount(plan_key, cycle_type, branch_count)
+
     return {
         "id": str(church.id),
         "name": church.name,
         "currency": church.currency,
         "timezone": church.timezone,
-        "plan_name": church.plan_name,
-        "billing_status": "exempt" if church.is_exempt else church.billing_status,
+        "plan_name": plan_key,
+        "plan_label": cfg["label"],
+        "billing_cycle": cycle_type,
+        "billing_status": effective_status,
+        "stored_billing_status": church.billing_status,
         "is_exempt": bool(church.is_exempt),
         "exemption_reason": church.exemption_reason,
-        "billing_cycle_start": getattr(church, "billing_cycle_start", None),
-        "billing_cycle_end": church.billing_cycle_end,
+        "billing_cycle_start": start_d.isoformat(),
+        "billing_cycle_end": end_d.isoformat(),
+        "active_branch_count": branch_count,
+        "included_branches": cfg["included_branches"],
+        "extra_branches": extra_branches,
+        "estimated_cycle_amount": str(estimated_amount),
     }
 
 
 @router.get("/churches", dependencies=[Depends(_require_platform_admin)])
 def list_platform_churches(db: Session = Depends(get_db)) -> list[dict]:
     churches = list(db.scalars(select(Church).order_by(Church.name.asc())).all())
-    return [_serialize_platform_church(c) for c in churches]
+    return [_serialize_platform_church(db, c) for c in churches]
 
 
 @router.patch(
@@ -97,19 +255,36 @@ def update_platform_church_subscription(
     if church is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Church not found")
 
-    old_snap = _serialize_platform_church(church)
+    old_snap = _serialize_platform_church(db, church)
+
     if payload.plan_name is not None:
         church.plan_name = payload.plan_name.strip().lower()
-    if payload.billing_cycle_start is not None and hasattr(church, "billing_cycle_start"):
-        setattr(church, "billing_cycle_start", payload.billing_cycle_start.strip() or None)
-    if payload.billing_cycle_end is not None:
-        church.billing_cycle_end = payload.billing_cycle_end.strip() or None
+
+    cycle_type = (
+        payload.billing_cycle.strip().lower()
+        if payload.billing_cycle is not None
+        else (getattr(church, "billing_cycle", None) or "monthly").strip().lower()
+    )
+    if hasattr(church, "billing_cycle"):
+        setattr(church, "billing_cycle", cycle_type)
+
+    start_d, end_d = _compute_cycle_dates(
+        church,
+        cycle_type,
+        explicit_start=payload.billing_cycle_start,
+        explicit_end=None if payload.auto_calculate_cycle and payload.billing_cycle_end is None else payload.billing_cycle_end,
+    )
+    if hasattr(church, "billing_cycle_start"):
+        setattr(church, "billing_cycle_start", start_d.isoformat())
+    church.billing_cycle_end = end_d.isoformat()
+
     if payload.is_exempt is not None:
         church.is_exempt = payload.is_exempt
         if not payload.is_exempt:
             church.exemption_reason = None
     if payload.exemption_reason is not None and church.is_exempt:
         church.exemption_reason = payload.exemption_reason.strip() or None
+
     if payload.billing_status is not None:
         church.billing_status = payload.billing_status.strip().lower()
         if payload.billing_status == "suspended":
@@ -124,12 +299,12 @@ def update_platform_church_subscription(
             table_name="churches",
             record_id=church.id,
             old_value=old_snap,
-            new_value=_serialize_platform_church(church),
+            new_value=_serialize_platform_church(db, church),
         )
     )
     db.commit()
     db.refresh(church)
-    return _serialize_platform_church(church)
+    return _serialize_platform_church(db, church)
 
 
 @router.get("/invoices", dependencies=[Depends(_require_platform_admin)])
@@ -152,6 +327,27 @@ def create_platform_invoice(
     if church is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Church not found")
 
+    serialized = _serialize_platform_church(db, church)
+    plan_key = (payload.plan_name or serialized["plan_name"]).strip().lower()
+    cycle_key = (payload.billing_cycle or serialized["billing_cycle"]).strip().lower()
+
+    default_start = _parse_iso_date(serialized["billing_cycle_start"]) or date.today()
+    start_d, default_end = _compute_cycle_dates(
+        church,
+        cycle_key,
+        explicit_start=payload.period_start.isoformat() if payload.period_start else None,
+        explicit_end=payload.period_end.isoformat() if payload.period_end else None,
+    )
+    period_start_d = payload.period_start or start_d
+    period_end_d = payload.period_end or default_end
+    due_d = payload.due_date or date.fromordinal(period_start_d.toordinal() + 7)
+
+    computed_amount = (
+        payload.amount
+        if payload.amount is not None
+        else _calculate_estimated_amount(plan_key, cycle_key, serialized["active_branch_count"])
+    )
+
     inv_num = (
         payload.invoice_number.strip()
         if payload.invoice_number and payload.invoice_number.strip()
@@ -162,12 +358,13 @@ def create_platform_invoice(
         "church_id": str(church.id),
         "church_name": church.name,
         "invoice_number": inv_num,
-        "plan_name": payload.plan_name.strip().lower(),
-        "amount": str(payload.amount.quantize(Decimal("0.01"))),
+        "plan_name": plan_key,
+        "billing_cycle": cycle_key,
+        "amount": str(Decimal(computed_amount).quantize(Decimal("0.01"))),
         "currency": payload.currency.strip().upper(),
-        "period_start": payload.period_start.isoformat(),
-        "period_end": payload.period_end.isoformat(),
-        "due_date": payload.due_date.isoformat(),
+        "period_start": period_start_d.isoformat(),
+        "period_end": period_end_d.isoformat(),
+        "due_date": due_d.isoformat(),
         "status": "issued",
         "notes": payload.notes.strip() if payload.notes else None,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -197,9 +394,16 @@ def update_platform_invoice_status(
         if church is not None and not church.is_exempt:
             church.billing_status = "active"
             if payload.advance_billing_cycle:
+                cycle_key = matched.get("billing_cycle") or "monthly"
+                next_start = _parse_iso_date(matched["period_end"]) or date.today()
+                start_d, end_d = _compute_cycle_dates(
+                    church,
+                    cycle_key,
+                    explicit_start=next_start.isoformat(),
+                )
                 if hasattr(church, "billing_cycle_start"):
-                    setattr(church, "billing_cycle_start", matched["period_start"])
-                church.billing_cycle_end = matched["period_end"]
+                    setattr(church, "billing_cycle_start", start_d.isoformat())
+                church.billing_cycle_end = end_d.isoformat()
             db.commit()
 
     return matched

@@ -3,14 +3,75 @@ import { formatMoney } from "./FinanceTab";
 
 const STORAGE_KEY = "vy_platform_admin_key";
 
-function addDaysIso(isoDateStr, days) {
-  const base = isoDateStr ? new Date(`${isoDateStr}T00:00:00`) : new Date();
+const CYCLE_MONTHS = {
+  monthly: 1,
+  quarterly: 3,
+  annually: 12,
+};
+
+const CYCLE_DISCOUNT = {
+  monthly: 1,
+  quarterly: 0.95,
+  annually: 0.85,
+};
+
+const PLAN_SPECS = {
+  pilot: { label: "Pilot", included: 1, baseMonthly: 0, extraMonthly: 0, trialDays: 30 },
+  trial: { label: "Trial", included: 1, baseMonthly: 0, extraMonthly: 0, trialDays: 14 },
+  growth: {
+    label: "Growth (1-4 branches)",
+    included: 4,
+    baseMonthly: 150,
+    extraMonthly: 25,
+    trialDays: 14,
+  },
+  enterprise: {
+    label: "Enterprise (5-10 branches)",
+    included: 10,
+    baseMonthly: 350,
+    extraMonthly: 20,
+    trialDays: 14,
+  },
+};
+
+function addMonthsIso(startIso, months) {
+  if (!startIso) return "";
+  const parts = String(startIso).slice(0, 10).split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return "";
+  const [year, month, day] = parts;
+  const idx = month - 1 + Number(months || 1);
+  const nextYear = year + Math.floor(idx / 12);
+  const nextMonth = (idx % 12) + 1;
+  const maxDay = new Date(nextYear, nextMonth, 0).getDate();
+  const safeDay = Math.min(day, maxDay);
+  return `${nextYear}-${String(nextMonth).padStart(2, "0")}-${String(safeDay).padStart(2, "0")}`;
+}
+
+function addDaysIso(startIso, days) {
+  const base = startIso ? new Date(`${startIso}T00:00:00`) : new Date();
   if (Number.isNaN(base.getTime())) return "";
-  base.setDate(base.getDate() + days);
+  base.setDate(base.getDate() + Number(days || 0));
   const y = base.getFullYear();
   const m = String(base.getMonth() + 1).padStart(2, "0");
   const d = String(base.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function computeCycleEnd(planKey, cycleKey, startIso) {
+  if (!startIso) return "";
+  if (planKey === "trial") {
+    return addDaysIso(startIso, PLAN_SPECS.trial.trialDays);
+  }
+  return addMonthsIso(startIso, CYCLE_MONTHS[cycleKey] || 1);
+}
+
+function computePlanAmount(planKey, cycleKey, activeBranches) {
+  const spec = PLAN_SPECS[planKey] || PLAN_SPECS.pilot;
+  const months = CYCLE_MONTHS[cycleKey] || 1;
+  const discount = CYCLE_DISCOUNT[cycleKey] || 1;
+  const extra = Math.max(0, Number(activeBranches || 0) - spec.included);
+  const monthly = spec.baseMonthly + extra * spec.extraMonthly;
+  return (monthly * months * discount).toFixed(2);
 }
 
 export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
@@ -27,18 +88,24 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
 
   // Subscription editor state
   const [planName, setPlanName] = useState("pilot");
+  const [billingCycle, setBillingCycle] = useState("monthly");
   const [billingStatus, setBillingStatus] = useState("trialing");
   const [cycleStart, setCycleStart] = useState("");
   const [cycleEnd, setCycleEnd] = useState("");
+  const [autoCalcCycle, setAutoCalcCycle] = useState(true);
   const [isExempt, setIsExempt] = useState(false);
   const [exemptionReason, setExemptionReason] = useState("");
 
   // Invoice form state
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [periodStart, setPeriodStart] = useState(() => new Date().toISOString().slice(0, 10));
-  const [periodEnd, setPeriodEnd] = useState(() => addDaysIso(new Date().toISOString().slice(0, 10), 30));
-  const [dueDate, setDueDate] = useState(() => addDaysIso(new Date().toISOString().slice(0, 10), 7));
-  const [invoiceAmount, setInvoiceAmount] = useState("");
+  const [periodEnd, setPeriodEnd] = useState(() =>
+    addMonthsIso(new Date().toISOString().slice(0, 10), 1)
+  );
+  const [dueDate, setDueDate] = useState(() =>
+    addDaysIso(new Date().toISOString().slice(0, 10), 7)
+  );
+  const [invoiceAmount, setInvoiceAmount] = useState("0.00");
   const [invoiceCurrency, setInvoiceCurrency] = useState("GHS");
   const [invoiceNotes, setInvoiceNotes] = useState("");
 
@@ -91,13 +158,29 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     setSelectedChurchId(String(idStr));
     const ch = list.find((c) => String(c.id) === String(idStr));
     if (!ch) return;
-    setPlanName(ch.plan_name || "pilot");
+    const pKey = ch.plan_name || "pilot";
+    const cKey = ch.billing_cycle || "monthly";
+    const sDate = ch.billing_cycle_start ? String(ch.billing_cycle_start).slice(0, 10) : "";
+    const eDate =
+      ch.billing_cycle_end
+        ? String(ch.billing_cycle_end).slice(0, 10)
+        : computeCycleEnd(pKey, cKey, sDate);
+    const branchCount = ch.active_branch_count ?? 1;
+
+    setPlanName(pKey);
+    setBillingCycle(cKey);
     setBillingStatus(ch.billing_status || "trialing");
-    setCycleStart(ch.billing_cycle_start ? String(ch.billing_cycle_start).slice(0, 10) : "");
-    setCycleEnd(ch.billing_cycle_end ? String(ch.billing_cycle_end).slice(0, 10) : "");
+    setCycleStart(sDate);
+    setCycleEnd(eDate);
     setIsExempt(Boolean(ch.is_exempt));
     setExemptionReason(ch.exemption_reason || "");
     setInvoiceCurrency((ch.currency || "GHS").toUpperCase());
+    setPeriodStart(sDate || new Date().toISOString().slice(0, 10));
+    setPeriodEnd(eDate || computeCycleEnd(pKey, cKey, new Date().toISOString().slice(0, 10)));
+    setDueDate(addDaysIso(sDate || new Date().toISOString().slice(0, 10), 7));
+    setInvoiceAmount(
+      ch.estimated_cycle_amount ?? computePlanAmount(pKey, cKey, branchCount)
+    );
   }
 
   useEffect(() => {
@@ -131,9 +214,11 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
         method: "PATCH",
         body: JSON.stringify({
           plan_name: planName,
+          billing_cycle: billingCycle,
           billing_status: billingStatus,
           billing_cycle_start: cycleStart || null,
-          billing_cycle_end: cycleEnd || null,
+          billing_cycle_end: autoCalcCycle ? null : cycleEnd || null,
+          auto_calculate_cycle: autoCalcCycle,
           is_exempt: isExempt,
           exemption_reason: isExempt ? exemptionReason.trim() || null : null,
         }),
@@ -176,6 +261,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
           church_id: selectedChurchId,
           invoice_number: invoiceNumber.trim() || undefined,
           plan_name: planName,
+          billing_cycle: billingCycle,
           amount: Number(invoiceAmount),
           currency: invoiceCurrency.trim().toUpperCase() || "GHS",
           period_start: periodStart,
@@ -185,7 +271,6 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
         }),
       });
       setInvoiceNumber("");
-      setInvoiceAmount("");
       setInvoiceNotes("");
       setNotice("Invoice issued.");
       await loadPlatformData(adminKey, selectedChurchId);
@@ -323,7 +408,8 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
             <thead className="bg-slate-800/80 text-xs text-slate-300">
               <tr>
                 <th className="py-3 px-4">Church</th>
-                <th className="py-3 px-4">Plan</th>
+                <th className="py-3 px-4">Plan &amp; Cycle</th>
+                <th className="py-3 px-4">Branches</th>
                 <th className="py-3 px-4">Cycle Start</th>
                 <th className="py-3 px-4">Cycle End</th>
                 <th className="py-3 px-4">Status</th>
@@ -338,8 +424,12 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                 return (
                   <tr key={ch.id} className={isSelected ? "bg-emerald-950/30" : ""}>
                     <td className="py-3 px-4 font-medium text-white">{ch.name}</td>
-                    <td className="py-3 px-4 capitalize text-slate-300">
-                      {ch.plan_name || "pilot"}
+                    <td className="py-3 px-4 text-xs text-slate-300 capitalize">
+                      {ch.plan_name || "pilot"} • {ch.billing_cycle || "monthly"}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-300">
+                      {ch.active_branch_count ?? 1}
+                      {(ch.extra_branches ?? 0) > 0 ? ` (+${ch.extra_branches} extra)` : ""}
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-300">
                       {ch.billing_cycle_start ? String(ch.billing_cycle_start).slice(0, 10) : "—"}
@@ -366,7 +456,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                             : "bg-emerald-950 text-emerald-300 border border-emerald-800"
                         }`}
                       >
-                        {ch.is_exempt ? "exempt" : ch.billing_status || "active"}
+                        {ch.is_exempt ? "exempt" : ch.billing_status || "trialing"}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
@@ -406,22 +496,72 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   Subscription &amp; Cycle — {selectedChurch.name}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Control plan, billing status (including suspension when unpaid), and billing cycle
-                  dates.
+                  Active branches in DB: <strong>{selectedChurch.active_branch_count ?? 1}</strong>{" "}
+                  • Calculated cycle estimate:{" "}
+                  <strong>
+                    {formatMoney(
+                      computePlanAmount(
+                        planName,
+                        billingCycle,
+                        selectedChurch.active_branch_count ?? 1
+                      ),
+                      selectedChurch.currency || "GHS"
+                    )}
+                  </strong>
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300">Plan Tier</label>
+                  <label className="block text-xs font-medium text-slate-300">Plan</label>
                   <select
                     value={planName}
-                    onChange={(e) => setPlanName(e.target.value)}
+                    onChange={(e) => {
+                      const nextPlan = e.target.value;
+                      setPlanName(nextPlan);
+                      if (autoCalcCycle && cycleStart) {
+                        setCycleEnd(computeCycleEnd(nextPlan, billingCycle, cycleStart));
+                      }
+                      setInvoiceAmount(
+                        computePlanAmount(
+                          nextPlan,
+                          billingCycle,
+                          selectedChurch.active_branch_count ?? 1
+                        )
+                      );
+                    }}
                     className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
                   >
                     <option value="pilot">Pilot</option>
-                    <option value="growth">Growth</option>
-                    <option value="enterprise">Enterprise</option>
+                    <option value="trial">Trial</option>
+                    <option value="growth">Growth (1-4 branches)</option>
+                    <option value="enterprise">Enterprise (5-10 branches)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300">Billing Cycle</label>
+                  <select
+                    value={billingCycle}
+                    onChange={(e) => {
+                      const nextCycle = e.target.value;
+                      setBillingCycle(nextCycle);
+                      if (autoCalcCycle && cycleStart) {
+                        setCycleEnd(computeCycleEnd(planName, nextCycle, cycleStart));
+                      }
+                      setInvoiceAmount(
+                        computePlanAmount(
+                          planName,
+                          nextCycle,
+                          selectedChurch.active_branch_count ?? 1
+                        )
+                      );
+                    }}
+                    className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="quarterly">Quarterly</option>
+                    <option value="annually">Annually</option>
                   </select>
                 </div>
 
@@ -434,8 +574,8 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   >
                     <option value="trialing">Trialing</option>
                     <option value="active">Active</option>
-                    <option value="past_due">Past Due</option>
-                    <option value="suspended">Suspended (Unpaid / Expired)</option>
+                    <option value="past_due">Past-Due</option>
+                    <option value="suspended">Suspended</option>
                   </select>
                 </div>
               </div>
@@ -448,7 +588,13 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   <input
                     type="date"
                     value={cycleStart}
-                    onChange={(e) => setCycleStart(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setCycleStart(nextStart);
+                      if (autoCalcCycle) {
+                        setCycleEnd(computeCycleEnd(planName, billingCycle, nextStart));
+                      }
+                    }}
                     className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
                   />
                 </div>
@@ -458,12 +604,28 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   </label>
                   <input
                     type="date"
+                    disabled={autoCalcCycle}
                     value={cycleEnd}
                     onChange={(e) => setCycleEnd(e.target.value)}
-                    className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                    className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white disabled:opacity-60"
                   />
                 </div>
               </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={autoCalcCycle}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setAutoCalcCycle(checked);
+                    if (checked && cycleStart) {
+                      setCycleEnd(computeCycleEnd(planName, billingCycle, cycleStart));
+                    }
+                  }}
+                />
+                <span>Auto-calculate cycle end from DB dates, plan &amp; billing cycle</span>
+              </label>
 
               <label className="flex items-center gap-2 text-xs text-slate-200">
                 <input
@@ -509,7 +671,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   Issue Manual Invoice — {selectedChurch.name}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Create an invoice for a trial or billing period and mark it paid once settled.
+                  Auto-calculates period dates &amp; branch-tier amount; mark paid once settled.
                 </p>
               </div>
 
@@ -531,11 +693,10 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   <input
                     type="number"
                     step="0.01"
-                    min="0.01"
+                    min="0"
                     required
                     value={invoiceAmount}
                     onChange={(e) => setInvoiceAmount(e.target.value)}
-                    placeholder="0.00"
                     className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
                   />
                 </div>
@@ -557,7 +718,11 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                     type="date"
                     required
                     value={periodStart}
-                    onChange={(e) => setPeriodStart(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setPeriodStart(nextStart);
+                      setPeriodEnd(computeCycleEnd(planName, billingCycle, nextStart));
+                    }}
                     className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
                   />
                 </div>
@@ -620,6 +785,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   <thead className="bg-slate-800/70 text-xs text-slate-300">
                     <tr>
                       <th className="py-2.5 px-3">Invoice #</th>
+                      <th className="py-2.5 px-3">Plan &amp; Cycle</th>
                       <th className="py-2.5 px-3">Billing Period</th>
                       <th className="py-2.5 px-3">Due Date</th>
                       <th className="py-2.5 px-3">Amount</th>
@@ -631,6 +797,9 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                     {churchInvoices.map((inv) => (
                       <tr key={inv.id}>
                         <td className="py-2.5 px-3 font-mono text-white">{inv.invoice_number}</td>
+                        <td className="py-2.5 px-3 text-slate-300 capitalize">
+                          {inv.plan_name} • {inv.billing_cycle || "monthly"}
+                        </td>
                         <td className="py-2.5 px-3 text-slate-300">
                           {inv.period_start} → {inv.period_end}
                         </td>
