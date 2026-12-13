@@ -6,13 +6,11 @@ export default function ExpensesTab({
   financeSummary,
   branches,
   departments,
-  canSwitchBranches,
   isBranchScopedUser = false,
   scopedBranchId = "",
   canWriteFinance,
   canVoidFinance,
   financeBranchFilter,
-  onChangeFinanceBranchFilter,
   financeStatusFilter,
   onChangeFinanceStatusFilter,
   financeMsg,
@@ -99,22 +97,6 @@ export default function ExpensesTab({
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-          {canSwitchBranches && (
-            <select
-              aria-label="Filter expenses by branch"
-              value={financeBranchFilter}
-              onChange={(e) => onChangeFinanceBranchFilter(e.target.value)}
-              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
-            >
-              <option value="">All Branches</option>
-              {(branches || []).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
-
           {canWriteFinance && (
             <button
               type="button"

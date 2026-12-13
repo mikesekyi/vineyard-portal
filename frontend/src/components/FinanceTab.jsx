@@ -67,11 +67,8 @@ export function resolveFinanceDateRange(preset, customStart = "", customEnd = ""
 
 export default function FinanceTab({
   financeSummary,
-  branches,
-  canSwitchBranches,
   canWriteFinance,
   financeBranchFilter,
-  onChangeFinanceBranchFilter,
   financePeriodPreset,
   financeStartDate,
   financeEndDate,
@@ -171,41 +168,23 @@ export default function FinanceTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            <label htmlFor="finance-period-select" className="text-xs font-medium text-emerald-900">
-              Period:
-            </label>
-            <select
-              id="finance-period-select"
-              aria-label="Filter finance by period"
-              value={activePreset}
-              onChange={(e) => handlePresetChange(e.target.value)}
-              className="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
-            >
-              <option value="all">All Time</option>
-              <option value="today">Today</option>
-              <option value="this_week">This Week</option>
-              <option value="this_month">This Month</option>
-              <option value="this_year">This Year</option>
-              <option value="custom">Custom Dates</option>
-            </select>
-          </div>
-
-          {canSwitchBranches && (
-            <select
-              aria-label="Filter finance by branch"
-              value={financeBranchFilter}
-              onChange={(e) => onChangeFinanceBranchFilter(e.target.value)}
-              className="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
-            >
-              <option value="">All Branches</option>
-              {(branches || []).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
+          <label htmlFor="finance-period-select" className="text-xs font-medium text-emerald-900">
+            Period:
+          </label>
+          <select
+            id="finance-period-select"
+            aria-label="Filter finance by period"
+            value={activePreset}
+            onChange={(e) => handlePresetChange(e.target.value)}
+            className="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
+          >
+            <option value="all">All Time</option>
+            <option value="today">Today</option>
+            <option value="this_week">This Week</option>
+            <option value="this_month">This Month</option>
+            <option value="this_year">This Year</option>
+            <option value="custom">Custom Dates</option>
+          </select>
         </div>
       </div>
 
