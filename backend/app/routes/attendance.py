@@ -204,6 +204,20 @@ def _get_user_role_name(db: Session, current_user) -> str:
     return role_row.name.strip().lower() if role_row and role_row.name else ""
 
 
+def _resolve_branch_filter(
+    db: Session, current_user, requested_branch_id: UUID | None
+) -> UUID | None:
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None:
+        if requested_branch_id is not None and requested_branch_id != effective_branch:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access to another branch is not permitted.",
+            )
+        return effective_branch
+    return requested_branch_id
+
+
 def _get_user_department_ids(db: Session, current_user) -> list[UUID]:
     member = (
         db.query(Member)
@@ -251,27 +265,37 @@ def _get_department_role(db: Session, current_user, department_id: UUID) -> str 
     return membership.role.strip().lower() if membership and membership.role else None
 
 
-def _can_access_department_workspace(db: Session, current_user, department_id: UUID) -> bool:
+def _can_access_department_workspace(
+    db: Session, current_user, dept: Department
+) -> bool:
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None and dept.branch_id != effective_branch:
+        return False
     role_name = _get_user_role_name(db, current_user)
     if role_name in ADMIN_ROLES:
         return True
-    return _get_department_role(db, current_user, department_id) is not None
+    return _get_department_role(db, current_user, dept.id) is not None
 
 
-def _can_manage_department(db: Session, current_user, department_id: UUID) -> bool:
+def _can_manage_department(db: Session, current_user, dept: Department) -> bool:
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None and dept.branch_id != effective_branch:
+        return False
     role_name = _get_user_role_name(db, current_user)
     if role_name in ADMIN_ROLES:
         return True
-    dept_role = _get_department_role(db, current_user, department_id)
+    dept_role = _get_department_role(db, current_user, dept.id)
     return dept_role in DEPT_LEADER_ROLES
 
 
 def _resolve_followup_department_id(db: Session, church_id: UUID, member: Member) -> UUID | None:
     primary_link = (
         db.query(MemberDepartment)
+        .join(Department, Department.id == MemberDepartment.department_id)
         .filter(
             MemberDepartment.church_id == church_id,
             MemberDepartment.member_id == member.id,
+            Department.branch_id == member.branch_id,
         )
         .order_by(MemberDepartment.is_primary.desc())
         .first()
@@ -288,16 +312,7 @@ def _resolve_followup_department_id(db: Session, church_id: UUID, member: Member
         .order_by(Department.name.asc())
         .first()
     )
-    if branch_dept:
-        return branch_dept.id
-
-    church_dept = (
-        db.query(Department)
-        .filter(Department.church_id == church_id)
-        .order_by(Department.name.asc())
-        .first()
-    )
-    return church_dept.id if church_dept else None
+    return branch_dept.id if branch_dept else None
 
 
 def _serialize_event(
@@ -413,11 +428,15 @@ def usher_qr_check_in(
         .filter(
             Member.qr_token == token,
             Member.church_id == ev.church_id,
+            Member.branch_id == ev.branch_id,
         )
         .first()
     )
     if not mem:
-        raise HTTPException(status_code=404, detail="Member QR code not recognized.")
+        raise HTTPException(
+            status_code=404,
+            detail="Member QR code not recognized for this event's branch.",
+        )
 
     existing = (
         db.query(AttendanceRecord)
@@ -467,8 +486,7 @@ def list_truant_members(
     db: Session = Depends(get_db),
     current_user=Depends(require_roles(*STAFF_READ_ROLES)),
 ):
-    effective_branch = get_effective_branch_id(db, current_user)
-    target_branch = effective_branch or branch_id
+    target_branch = _resolve_branch_filter(db, current_user, branch_id)
 
     ev_q = db.query(ChurchEvent).filter(ChurchEvent.church_id == current_user.church_id)
     if target_branch:
@@ -486,29 +504,27 @@ def list_truant_members(
     if not events_desc or not active_members:
         return []
 
-    existing_followups = (
-        db.query(WelfareReport.member_id)
-        .filter(
-            WelfareReport.church_id == current_user.church_id,
-            WelfareReport.category == "truancy_followup",
-            WelfareReport.status != "closed",
-        )
-        .all()
+    followup_q = db.query(WelfareReport.member_id).filter(
+        WelfareReport.church_id == current_user.church_id,
+        WelfareReport.category == "truancy_followup",
+        WelfareReport.status != "closed",
     )
+    if target_branch:
+        followup_q = followup_q.filter(WelfareReport.branch_id == target_branch)
+    existing_followups = followup_q.all()
     pending_followup_member_ids = {row[0] for row in existing_followups if row[0]}
 
     event_ids = [ev.id for ev in events_desc]
     event_date_by_id = {ev.id: ev.event_date for ev in events_desc}
 
-    records = (
-        db.query(AttendanceRecord)
-        .filter(
-            AttendanceRecord.church_id == current_user.church_id,
-            AttendanceRecord.event_id.in_(event_ids),
-            AttendanceRecord.member_id.isnot(None),
-        )
-        .all()
+    rec_q = db.query(AttendanceRecord).filter(
+        AttendanceRecord.church_id == current_user.church_id,
+        AttendanceRecord.event_id.in_(event_ids),
+        AttendanceRecord.member_id.isnot(None),
     )
+    if target_branch:
+        rec_q = rec_q.filter(AttendanceRecord.branch_id == target_branch)
+    records = rec_q.all()
 
     attended_map: dict[tuple[UUID, UUID], date] = {}
     for rec in records:
@@ -575,15 +591,11 @@ def create_truancy_follow_up(
     if not department_id:
         raise HTTPException(
             status_code=400,
-            detail="No department is configured to receive welfare follow-up reports.",
+            detail="No department is configured in this member's branch to receive welfare follow-up reports.",
         )
 
     missed_count = payload.missed_streak or 0
-    streak_label = (
-        f" ({missed_count} missed)"
-        if missed_count
-        else ""
-    )
+    streak_label = f" ({missed_count} missed)" if missed_count else ""
     summary = f"Truancy follow-up: {mem.first_name} {mem.last_name}{streak_label}".strip()
     default_notes = (
         f"Missed {missed_count} consecutive service(s)/event(s)."
@@ -625,6 +637,7 @@ def create_truancy_follow_up(
     return {
         "id": str(report.id),
         "member_id": str(mem.id),
+        "branch_id": str(mem.branch_id),
         "department_id": str(department_id),
         "missed_streak": missed_count,
         "summary": report.summary,
@@ -647,10 +660,10 @@ def list_department_members(
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found.")
 
-    if not _can_access_department_workspace(db, current_user, department_id):
+    if not _can_access_department_workspace(db, current_user, dept):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not assigned to this department.",
+            detail="You are not assigned to this department or branch.",
         )
 
     rows = (
@@ -659,12 +672,14 @@ def list_department_members(
         .filter(
             MemberDepartment.department_id == department_id,
             MemberDepartment.church_id == current_user.church_id,
+            Member.branch_id == dept.branch_id,
         )
         .all()
     )
     return [
         {
             "member_id": str(mem.id),
+            "branch_id": str(mem.branch_id),
             "department_id": str(dept.id),
             "department_name": dept.name,
             "first_name": mem.first_name,
@@ -688,20 +703,6 @@ def assign_member_department_role(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    if not _can_manage_department(db, current_user, payload.department_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only admins or department HODs can assign department members or roles.",
-        )
-
-    mem = (
-        db.query(Member)
-        .filter(Member.id == member_id, Member.church_id == current_user.church_id)
-        .first()
-    )
-    if not mem:
-        raise HTTPException(status_code=404, detail="Member not found.")
-
     dept = (
         db.query(Department)
         .filter(Department.id == payload.department_id, Department.church_id == current_user.church_id)
@@ -709,6 +710,27 @@ def assign_member_department_role(
     )
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found.")
+
+    if not _can_manage_department(db, current_user, dept):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins or department HODs in this branch can assign department members or roles.",
+        )
+
+    mem = (
+        db.query(Member)
+        .filter(
+            Member.id == member_id,
+            Member.church_id == current_user.church_id,
+            Member.branch_id == dept.branch_id,
+        )
+        .first()
+    )
+    if not mem:
+        raise HTTPException(
+            status_code=404,
+            detail="Member not found in this department's branch.",
+        )
 
     if payload.is_primary:
         existing_primaries = (
@@ -792,14 +814,14 @@ def get_department_workspace(
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found.")
 
-    if not _can_access_department_workspace(db, current_user, department_id):
+    if not _can_access_department_workspace(db, current_user, dept):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not assigned to this department.",
+            detail="You are not assigned to this department or branch.",
         )
 
     dept_role = _get_department_role(db, current_user, department_id)
-    can_manage = _can_manage_department(db, current_user, department_id)
+    can_manage = _can_manage_department(db, current_user, dept)
 
     member_rows = (
         db.query(MemberDepartment, Member)
@@ -807,6 +829,7 @@ def get_department_workspace(
         .filter(
             MemberDepartment.department_id == department_id,
             MemberDepartment.church_id == current_user.church_id,
+            Member.branch_id == dept.branch_id,
         )
         .all()
     )
@@ -831,6 +854,7 @@ def get_department_workspace(
         db.query(ChurchEvent)
         .filter(
             ChurchEvent.church_id == current_user.church_id,
+            ChurchEvent.branch_id == dept.branch_id,
             ChurchEvent.department_id == department_id,
         )
         .order_by(ChurchEvent.event_date.desc())
@@ -848,6 +872,7 @@ def get_department_workspace(
         db.query(WelfareReport)
         .filter(
             WelfareReport.church_id == current_user.church_id,
+            WelfareReport.branch_id == dept.branch_id,
             WelfareReport.department_id == department_id,
         )
         .order_by(WelfareReport.created_at.desc())
@@ -889,10 +914,11 @@ def list_events(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
+    target_branch = _resolve_branch_filter(db, current_user, branch_id)
     q = db.query(ChurchEvent).filter(ChurchEvent.church_id == current_user.church_id)
-    effective_branch = get_effective_branch_id(db, current_user)
-    if effective_branch:
-        q = q.filter(ChurchEvent.branch_id == effective_branch)
+    if target_branch:
+        q = q.filter(ChurchEvent.branch_id == target_branch)
+
     role_name = _get_user_role_name(db, current_user)
     if role_name not in STAFF_READ_ROLES:
         allowed_dept_ids = _get_user_department_ids(db, current_user)
@@ -906,8 +932,6 @@ def list_events(
         else:
             q = q.filter(ChurchEvent.department_id.is_(None))
 
-    if branch_id:
-        q = q.filter(ChurchEvent.branch_id == branch_id)
     if department_id:
         q = q.filter(ChurchEvent.department_id == department_id)
     events = q.order_by(ChurchEvent.event_date.desc(), ChurchEvent.created_at.desc()).all()
@@ -949,6 +973,8 @@ def create_event(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
+    target_branch = _resolve_branch_filter(db, current_user, payload.branch_id)
+
     if payload.department_id:
         dept = (
             db.query(Department)
@@ -957,11 +983,17 @@ def create_event(
         )
         if not dept:
             raise HTTPException(status_code=404, detail="Department not found in your church.")
-        if not _can_manage_department(db, current_user, payload.department_id):
+        if target_branch and dept.branch_id != target_branch:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Department does not belong to the selected branch.",
+            )
+        if not _can_manage_department(db, current_user, dept):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only staff or department HODs can create events for this department.",
+                detail="Only staff or department HODs in this branch can create events for this department.",
             )
+        target_branch = dept.branch_id
     else:
         role_name = _get_user_role_name(db, current_user)
         if role_name not in STAFF_WRITE_ROLES:
@@ -972,7 +1004,7 @@ def create_event(
 
     ev = ChurchEvent(
         church_id=current_user.church_id,
-        branch_id=payload.branch_id,
+        branch_id=target_branch,
         title=payload.title.strip(),
         event_type=payload.event_type.strip(),
         department_id=payload.department_id,
@@ -1003,10 +1035,16 @@ def list_event_attendance(
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found.")
 
+    _resolve_branch_filter(db, current_user, ev.branch_id)
+
     rows = (
         db.query(AttendanceRecord, Member)
         .outerjoin(Member, Member.id == AttendanceRecord.member_id)
-        .filter(AttendanceRecord.event_id == event_id, AttendanceRecord.church_id == current_user.church_id)
+        .filter(
+            AttendanceRecord.event_id == event_id,
+            AttendanceRecord.church_id == current_user.church_id,
+            AttendanceRecord.branch_id == ev.branch_id,
+        )
         .order_by(AttendanceRecord.checked_in_at.desc())
         .all()
     )
@@ -1027,6 +1065,8 @@ def record_manual_attendance(
     )
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found.")
+
+    _resolve_branch_filter(db, current_user, ev.branch_id)
 
     if _is_event_checkin_expired(db, ev):
         raise HTTPException(
@@ -1057,11 +1097,18 @@ def record_manual_attendance(
 
     mem = (
         db.query(Member)
-        .filter(Member.id == payload.member_id, Member.church_id == current_user.church_id)
+        .filter(
+            Member.id == payload.member_id,
+            Member.church_id == current_user.church_id,
+            Member.branch_id == ev.branch_id,
+        )
         .first()
     )
     if not mem:
-        raise HTTPException(status_code=404, detail="Member not found.")
+        raise HTTPException(
+            status_code=404,
+            detail="Member not found in this event's branch.",
+        )
 
     existing = (
         db.query(AttendanceRecord)
@@ -1113,6 +1160,8 @@ def scan_member_for_event(
     if not ev:
         raise HTTPException(status_code=404, detail="Active event not found.")
 
+    _resolve_branch_filter(db, current_user, ev.branch_id)
+
     if _is_event_checkin_expired(db, ev):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
@@ -1125,11 +1174,15 @@ def scan_member_for_event(
         .filter(
             Member.qr_token == token,
             Member.church_id == current_user.church_id,
+            Member.branch_id == ev.branch_id,
         )
         .first()
     )
     if not mem:
-        raise HTTPException(status_code=404, detail="Member QR code not recognized.")
+        raise HTTPException(
+            status_code=404,
+            detail="Member QR code not recognized for this event's branch.",
+        )
 
     existing = (
         db.query(AttendanceRecord)
@@ -1190,11 +1243,17 @@ def qr_check_in(
     if not ev:
         raise HTTPException(status_code=404, detail="Invalid or inactive event QR code.")
 
+    _resolve_branch_filter(db, current_user, ev.branch_id)
+
     mem = None
     if payload.member_id:
         mem = (
             db.query(Member)
-            .filter(Member.id == payload.member_id, Member.church_id == current_user.church_id)
+            .filter(
+                Member.id == payload.member_id,
+                Member.church_id == current_user.church_id,
+                Member.branch_id == ev.branch_id,
+            )
             .first()
         )
     elif payload.member_identifier:
@@ -1203,13 +1262,17 @@ def qr_check_in(
             db.query(Member)
             .filter(
                 Member.church_id == current_user.church_id,
+                Member.branch_id == ev.branch_id,
                 (Member.phone == ident) | (Member.email == ident),
             )
             .first()
         )
 
     if not mem:
-        raise HTTPException(status_code=404, detail="Member not found for check-in.")
+        raise HTTPException(
+            status_code=404,
+            detail="Member not found in this event's branch for check-in.",
+        )
 
     existing = (
         db.query(AttendanceRecord)

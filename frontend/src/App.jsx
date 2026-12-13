@@ -1810,9 +1810,11 @@ export default function App() {
           ? apiFetch("/api/me/summary").catch(() => null)
           : Promise.resolve(null),
         apiFetch("/api/departments").catch(() => []),
-        hasPermission("members.view") ? apiFetch("/api/members").catch(() => []) : Promise.resolve([]),
+        hasPermission("members.view")
+          ? apiFetch(`/api/members${summaryQs}`).catch(() => [])
+          : Promise.resolve([]),
         canViewAllContributions
-          ? apiFetch("/api/contributions").catch(() => [])
+          ? apiFetch(`/api/contributions${summaryQs}`).catch(() => [])
           : apiFetch("/api/me/contributions").catch(() => []),
         apiFetch("/api/announcements?category=all").catch(() => []),
         fetchCategoriesWithFallback(),

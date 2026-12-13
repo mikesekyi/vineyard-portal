@@ -3,7 +3,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
@@ -16,6 +16,7 @@ from app.security.dependencies import (
     get_current_user,
     require_writable_church_subscription,
 )
+from app.security.permissions import get_effective_branch_id
 
 router = APIRouter(
     prefix="/api/announcements",
@@ -69,11 +70,30 @@ def _get_user_role_name(db: Session, user: User) -> str:
     return ""
 
 
+def _enforce_branch_access(
+    db: Session,
+    current_user: User,
+    post_branch_id: Optional[uuid.UUID],
+) -> None:
+    effective_branch = get_effective_branch_id(db, current_user)
+    if (
+        effective_branch is not None
+        and post_branch_id is not None
+        and post_branch_id != effective_branch
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access to announcements for another branch is not permitted",
+        )
+
+
 def _can_manage_announcement(
     db: Session,
     current_user: User,
     department_id: Optional[uuid.UUID],
+    branch_id: Optional[uuid.UUID] = None,
 ) -> bool:
+    _enforce_branch_access(db, current_user, branch_id)
     role_name = _get_user_role_name(db, current_user)
     if role_name in EDITOR_ROLES:
         return True
@@ -169,9 +189,23 @@ def list_announcements(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
+    effective_branch = get_effective_branch_id(db, current_user)
+    if effective_branch is not None and branch_id is not None and branch_id != effective_branch:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access to announcements for another branch is not permitted",
+        )
+
+    target_branch = effective_branch if effective_branch is not None else branch_id
+
     stmt = select(Announcement).where(Announcement.church_id == current_user.church_id)
-    if branch_id is not None:
-        stmt = stmt.where(Announcement.branch_id == branch_id)
+    if target_branch is not None:
+        stmt = stmt.where(
+            or_(
+                Announcement.branch_id == target_branch,
+                Announcement.branch_id.is_(None),
+            )
+        )
     if department_id is not None:
         stmt = stmt.where(Announcement.department_id == department_id)
     if category and category != "all":
@@ -191,16 +225,23 @@ def create_announcement(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    if not _can_manage_announcement(db, current_user, payload.department_id):
+    effective_branch = get_effective_branch_id(db, current_user)
+    target_branch_id = (
+        effective_branch if effective_branch is not None else payload.branch_id
+    )
+
+    if not _can_manage_announcement(
+        db, current_user, payload.department_id, target_branch_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions to publish this announcement",
         )
 
-    if payload.branch_id is not None:
+    if target_branch_id is not None:
         branch = db.scalar(
             select(Branch).where(
-                Branch.id == payload.branch_id,
+                Branch.id == target_branch_id,
                 Branch.church_id == current_user.church_id,
             )
         )
@@ -222,10 +263,17 @@ def create_announcement(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Department does not belong to this church",
             )
+        if target_branch_id is not None and dept.branch_id != target_branch_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Department does not belong to the selected branch",
+            )
+        if target_branch_id is None:
+            target_branch_id = dept.branch_id
 
     post = Announcement(
         church_id=current_user.church_id,
-        branch_id=payload.branch_id,
+        branch_id=target_branch_id,
         department_id=payload.department_id,
         author_id=current_user.id,
         category=payload.category.strip().lower(),
@@ -282,19 +330,30 @@ def update_announcement(
             status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found"
         )
 
+    _enforce_branch_access(db, current_user, post.branch_id)
+
+    effective_branch = get_effective_branch_id(db, current_user)
+    next_branch_id = (
+        effective_branch
+        if effective_branch is not None
+        else (payload.branch_id if payload.branch_id is not None else post.branch_id)
+    )
+
     target_dept_id = (
         payload.department_id if payload.department_id is not None else post.department_id
     )
-    if not _can_manage_announcement(db, current_user, target_dept_id):
+    if not _can_manage_announcement(
+        db, current_user, target_dept_id, next_branch_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions to update this announcement",
         )
 
-    if payload.branch_id is not None:
+    if next_branch_id is not None:
         branch = db.scalar(
             select(Branch).where(
-                Branch.id == payload.branch_id,
+                Branch.id == next_branch_id,
                 Branch.church_id == current_user.church_id,
             )
         )
@@ -303,7 +362,9 @@ def update_announcement(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Branch does not belong to this church",
             )
-        post.branch_id = payload.branch_id
+        post.branch_id = next_branch_id
+    elif payload.branch_id is None and effective_branch is None:
+        pass
 
     if payload.department_id is not None:
         dept = db.scalar(
@@ -316,6 +377,11 @@ def update_announcement(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Department does not belong to this church",
+            )
+        if post.branch_id is not None and dept.branch_id != post.branch_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Department does not belong to this announcement's branch",
             )
         post.department_id = payload.department_id
 
@@ -371,7 +437,9 @@ def delete_announcement(
             status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found"
         )
 
-    if not _can_manage_announcement(db, current_user, post.department_id):
+    if not _can_manage_announcement(
+        db, current_user, post.department_id, post.branch_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions to delete this announcement",
@@ -407,6 +475,8 @@ def toggle_like(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found"
         )
+
+    _enforce_branch_access(db, current_user, post.branch_id)
 
     existing = db.scalar(
         select(AnnouncementLike).where(
@@ -449,6 +519,8 @@ def add_comment(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found"
         )
+
+    _enforce_branch_access(db, current_user, post.branch_id)
 
     display_name = (
         current_user.full_name
