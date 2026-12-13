@@ -22,33 +22,47 @@ router = APIRouter(
 
 _INVOICES: list[dict] = []
 
+EXTRA_BRANCH_FEE = Decimal("50.00")
+
 PLAN_CONFIG = {
     "pilot": {
         "label": "Pilot",
         "included_branches": 1,
-        "base_monthly": Decimal("0.00"),
-        "extra_branch_monthly": Decimal("0.00"),
+        "cycle_prices": {
+            "monthly": Decimal("0.00"),
+            "quarterly": Decimal("0.00"),
+            "annually": Decimal("0.00"),
+        },
         "default_trial_days": 30,
     },
     "trial": {
         "label": "Trial",
         "included_branches": 1,
-        "base_monthly": Decimal("0.00"),
-        "extra_branch_monthly": Decimal("0.00"),
+        "cycle_prices": {
+            "monthly": Decimal("0.00"),
+            "quarterly": Decimal("0.00"),
+            "annually": Decimal("0.00"),
+        },
         "default_trial_days": 14,
     },
     "growth": {
         "label": "Growth (1-4 branches)",
         "included_branches": 4,
-        "base_monthly": Decimal("150.00"),
-        "extra_branch_monthly": Decimal("25.00"),
+        "cycle_prices": {
+            "monthly": Decimal("150.00"),
+            "quarterly": Decimal("400.00"),
+            "annually": Decimal("1500.00"),
+        },
         "default_trial_days": 14,
     },
     "enterprise": {
         "label": "Enterprise (5-10 branches)",
         "included_branches": 10,
-        "base_monthly": Decimal("350.00"),
-        "extra_branch_monthly": Decimal("20.00"),
+        "cycle_prices": {
+            "monthly": Decimal("200.00"),
+            "quarterly": Decimal("500.00"),
+            "annually": Decimal("2000.00"),
+        },
         "default_trial_days": 14,
     },
 }
@@ -57,12 +71,6 @@ CYCLE_MONTHS = {
     "monthly": 1,
     "quarterly": 3,
     "annually": 12,
-}
-
-CYCLE_DISCOUNT = {
-    "monthly": Decimal("1.00"),
-    "quarterly": Decimal("0.95"),  # 5% multi-month discount
-    "annually": Decimal("0.85"),   # 15% annual discount
 }
 
 
@@ -133,15 +141,11 @@ def _calculate_estimated_amount(plan_name: str, billing_cycle: str, branch_count
     plan_key = (plan_name or "pilot").strip().lower()
     cycle_key = (billing_cycle or "monthly").strip().lower()
     cfg = PLAN_CONFIG.get(plan_key, PLAN_CONFIG["pilot"])
-    months = CYCLE_MONTHS.get(cycle_key, 1)
-    discount = CYCLE_DISCOUNT.get(cycle_key, Decimal("1.00"))
 
+    base_price = Decimal(cfg["cycle_prices"].get(cycle_key, Decimal("0.00")))
     extra_branches = max(0, int(branch_count) - int(cfg["included_branches"]))
-    monthly_total = Decimal(cfg["base_monthly"]) + (
-        Decimal(extra_branches) * Decimal(cfg["extra_branch_monthly"])
-    )
-    raw_total = monthly_total * Decimal(months) * discount
-    return raw_total.quantize(Decimal("0.01"))
+    extra_total = Decimal(extra_branches) * EXTRA_BRANCH_FEE
+    return (base_price + extra_total).quantize(Decimal("0.01"))
 
 
 def _resolve_effective_status(church: Church, cycle_end: date) -> str:
@@ -181,7 +185,9 @@ class PlatformInvoiceCreate(BaseModel):
     billing_cycle: Optional[str] = Field(
         default=None, pattern="^(monthly|quarterly|annually)$"
     )
-    amount: Optional[Decimal] = Field(default=None, ge=Decimal("0.00"), max_digits=12, decimal_places=2)
+    amount: Optional[Decimal] = Field(
+        default=None, ge=Decimal("0.00"), max_digits=12, decimal_places=2
+    )
     currency: str = Field(default="GHS", min_length=2, max_length=10)
     period_start: Optional[date] = None
     period_end: Optional[date] = None
@@ -232,6 +238,7 @@ def _serialize_platform_church(db: Session, church: Church) -> dict:
         "active_branch_count": branch_count,
         "included_branches": cfg["included_branches"],
         "extra_branches": extra_branches,
+        "extra_branch_fee": str(EXTRA_BRANCH_FEE),
         "estimated_cycle_amount": str(estimated_amount),
     }
 
@@ -272,7 +279,11 @@ def update_platform_church_subscription(
         church,
         cycle_type,
         explicit_start=payload.billing_cycle_start,
-        explicit_end=None if payload.auto_calculate_cycle and payload.billing_cycle_end is None else payload.billing_cycle_end,
+        explicit_end=(
+            None
+            if payload.auto_calculate_cycle and payload.billing_cycle_end is None
+            else payload.billing_cycle_end
+        ),
     )
     if hasattr(church, "billing_cycle_start"):
         setattr(church, "billing_cycle_start", start_d.isoformat())
@@ -331,7 +342,6 @@ def create_platform_invoice(
     plan_key = (payload.plan_name or serialized["plan_name"]).strip().lower()
     cycle_key = (payload.billing_cycle or serialized["billing_cycle"]).strip().lower()
 
-    default_start = _parse_iso_date(serialized["billing_cycle_start"]) or date.today()
     start_d, default_end = _compute_cycle_dates(
         church,
         cycle_key,
@@ -360,6 +370,8 @@ def create_platform_invoice(
         "invoice_number": inv_num,
         "plan_name": plan_key,
         "billing_cycle": cycle_key,
+        "active_branch_count": serialized["active_branch_count"],
+        "extra_branches": serialized["extra_branches"],
         "amount": str(Decimal(computed_amount).quantize(Decimal("0.01"))),
         "currency": payload.currency.strip().upper(),
         "period_start": period_start_d.isoformat(),

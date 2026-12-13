@@ -2,6 +2,34 @@ import React, { useEffect, useMemo, useState } from "react";
 import { formatMoney } from "./FinanceTab";
 
 const STORAGE_KEY = "vy_platform_admin_key";
+const EXTRA_BRANCH_RATE = 50;
+
+const PLAN_PRICING = {
+  pilot: {
+    label: "Pilot",
+    includedBranches: 1,
+    prices: { monthly: 0, quarterly: 0, annually: 0 },
+    trialDays: 30,
+  },
+  trial: {
+    label: "Trial",
+    includedBranches: 1,
+    prices: { monthly: 0, quarterly: 0, annually: 0 },
+    trialDays: 14,
+  },
+  growth: {
+    label: "Growth (1-4 branches)",
+    includedBranches: 4,
+    prices: { monthly: 150, quarterly: 400, annually: 1500 },
+    trialDays: 14,
+  },
+  enterprise: {
+    label: "Enterprise (5-10 branches)",
+    includedBranches: 10,
+    prices: { monthly: 200, quarterly: 500, annually: 2000 },
+    trialDays: 14,
+  },
+};
 
 const CYCLE_MONTHS = {
   monthly: 1,
@@ -9,30 +37,59 @@ const CYCLE_MONTHS = {
   annually: 12,
 };
 
-const CYCLE_DISCOUNT = {
-  monthly: 1,
-  quarterly: 0.95,
-  annually: 0.85,
-};
+function VineYardLogoBadge({ size = 38 }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const logoSrc =
+    typeof window !== "undefined" ? `${window.location.origin}/favicon.jpeg` : "/favicon.jpeg";
 
-const PLAN_SPECS = {
-  pilot: { label: "Pilot", included: 1, baseMonthly: 0, extraMonthly: 0, trialDays: 30 },
-  trial: { label: "Trial", included: 1, baseMonthly: 0, extraMonthly: 0, trialDays: 14 },
-  growth: {
-    label: "Growth (1-4 branches)",
-    included: 4,
-    baseMonthly: 150,
-    extraMonthly: 25,
-    trialDays: 14,
-  },
-  enterprise: {
-    label: "Enterprise (5-10 branches)",
-    included: 10,
-    baseMonthly: 350,
-    extraMonthly: 20,
-    trialDays: 14,
-  },
-};
+  if (imgFailed) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 40 40"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+        style={{ width: size, height: size }}
+        className="shrink-0 rounded-lg"
+      >
+        <rect width="40" height="40" rx="10" fill="#0d3b22" />
+        <path
+          d="M20 9C15.2 9 12 12.8 12 17.6C12 23 20 31 20 31C20 31 28 23 28 17.6C28 12.8 24.8 9 20 9Z"
+          fill="#ecfdf5"
+        />
+        <path
+          d="M10 23C16 23 24 19 30 14"
+          stroke="#d49b27"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <img
+      src={logoSrc}
+      alt="The VineYard logo"
+      width={size}
+      height={size}
+      onError={() => setImgFailed(true)}
+      style={{ width: size, height: size }}
+      className="shrink-0 rounded-lg object-cover border border-emerald-900/20"
+    />
+  );
+}
+
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function addMonthsIso(startIso, months) {
   if (!startIso) return "";
@@ -60,18 +117,17 @@ function addDaysIso(startIso, days) {
 function computeCycleEnd(planKey, cycleKey, startIso) {
   if (!startIso) return "";
   if (planKey === "trial") {
-    return addDaysIso(startIso, PLAN_SPECS.trial.trialDays);
+    return addDaysIso(startIso, PLAN_PRICING.trial.trialDays);
   }
   return addMonthsIso(startIso, CYCLE_MONTHS[cycleKey] || 1);
 }
 
-function computePlanAmount(planKey, cycleKey, activeBranches) {
-  const spec = PLAN_SPECS[planKey] || PLAN_SPECS.pilot;
-  const months = CYCLE_MONTHS[cycleKey] || 1;
-  const discount = CYCLE_DISCOUNT[cycleKey] || 1;
-  const extra = Math.max(0, Number(activeBranches || 0) - spec.included);
-  const monthly = spec.baseMonthly + extra * spec.extraMonthly;
-  return (monthly * months * discount).toFixed(2);
+function computeConfiguredPrice(planKey, cycleKey, activeBranches) {
+  const spec = PLAN_PRICING[planKey] || PLAN_PRICING.pilot;
+  const base = Number(spec.prices?.[cycleKey] ?? 0);
+  const extraCount = Math.max(0, Number(activeBranches || 0) - spec.includedBranches);
+  const extraFee = extraCount * EXTRA_BRANCH_RATE;
+  return (base + extraFee).toFixed(2);
 }
 
 export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
@@ -108,6 +164,10 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
   const [invoiceAmount, setInvoiceAmount] = useState("0.00");
   const [invoiceCurrency, setInvoiceCurrency] = useState("GHS");
   const [invoiceNotes, setInvoiceNotes] = useState("");
+
+  // Preview & Share Modal state
+  const [previewInvoice, setPreviewInvoice] = useState(null);
+  const [recipientContact, setRecipientContact] = useState("");
 
   async function platformFetch(path, options = {}, keyOverride = null) {
     const activeKey = keyOverride !== null ? keyOverride : adminKey;
@@ -161,10 +221,9 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     const pKey = ch.plan_name || "pilot";
     const cKey = ch.billing_cycle || "monthly";
     const sDate = ch.billing_cycle_start ? String(ch.billing_cycle_start).slice(0, 10) : "";
-    const eDate =
-      ch.billing_cycle_end
-        ? String(ch.billing_cycle_end).slice(0, 10)
-        : computeCycleEnd(pKey, cKey, sDate);
+    const eDate = ch.billing_cycle_end
+      ? String(ch.billing_cycle_end).slice(0, 10)
+      : computeCycleEnd(pKey, cKey, sDate);
     const branchCount = ch.active_branch_count ?? 1;
 
     setPlanName(pKey);
@@ -178,9 +237,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     setPeriodStart(sDate || new Date().toISOString().slice(0, 10));
     setPeriodEnd(eDate || computeCycleEnd(pKey, cKey, new Date().toISOString().slice(0, 10)));
     setDueDate(addDaysIso(sDate || new Date().toISOString().slice(0, 10), 7));
-    setInvoiceAmount(
-      ch.estimated_cycle_amount ?? computePlanAmount(pKey, cKey, branchCount)
-    );
+    setInvoiceAmount(computeConfiguredPrice(pKey, cKey, branchCount));
   }
 
   useEffect(() => {
@@ -255,7 +312,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     setNotice("");
     setAuthError("");
     try {
-      await platformFetch("/api/platform/invoices", {
+      const created = await platformFetch("/api/platform/invoices", {
         method: "POST",
         body: JSON.stringify({
           church_id: selectedChurchId,
@@ -272,7 +329,9 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
       });
       setInvoiceNumber("");
       setInvoiceNotes("");
-      setNotice("Invoice issued.");
+      setNotice(`Issued invoice ${created.invoice_number}. Preview, print PDF, or share below.`);
+      setRecipientContact("");
+      setPreviewInvoice(created);
       await loadPlatformData(adminKey, selectedChurchId);
     } catch (err) {
       setAuthError(err.message);
@@ -284,18 +343,278 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     setNotice("");
     setAuthError("");
     try {
-      await platformFetch(`/api/platform/invoices/${inv.id}/status`, {
+      const updated = await platformFetch(`/api/platform/invoices/${inv.id}/status`, {
         method: "PATCH",
         body: JSON.stringify({
           status: "paid",
           advance_billing_cycle: true,
         }),
       });
+      if (previewInvoice && String(previewInvoice.id) === String(inv.id)) {
+        setPreviewInvoice(updated);
+      }
       setNotice(`Invoice ${inv.invoice_number} marked paid and church billing cycle updated.`);
       await loadPlatformData(adminKey, String(inv.church_id));
     } catch (err) {
       setAuthError(err.message);
     }
+  }
+
+  function formatInvoiceShareText(inv) {
+    const formattedAmt = formatMoney(inv.amount, inv.currency || "GHS");
+    return [
+      `MS Technologies — Invoice ${inv.invoice_number}`,
+      `Billed To: ${inv.church_name} (The VineYard)`,
+      `Plan: ${String(inv.plan_name || "pilot").toUpperCase()} (${inv.billing_cycle || "monthly"})`,
+      `Billing Period: ${inv.period_start} to ${inv.period_end}`,
+      `Due Date: ${inv.due_date}`,
+      `Amount Due: ${formattedAmt}`,
+      `Status: ${String(inv.status || "issued").toUpperCase()}`,
+      inv.notes ? `Notes: ${inv.notes}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  function handlePrintInvoicePdf(inv) {
+    if (!inv) return;
+    const formattedAmt = escapeHtml(formatMoney(inv.amount, inv.currency || "GHS"));
+    const logoUrl = escapeHtml(`${window.location.origin}/favicon.jpeg`);
+    const printWin = window.open("", "_blank", "width=820,height=920");
+    if (!printWin) {
+      setNotice("Pop-up blocked. Allow pop-ups to preview or save the invoice as PDF.");
+      return;
+    }
+
+    printWin.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>Invoice ${escapeHtml(inv.invoice_number)} - MS Technologies</title>
+          <style>
+            @page { size: A4 portrait; margin: 14mm; }
+            * { box-sizing: border-box; }
+            body {
+              margin: 0;
+              padding: 20px;
+              font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+              background: #f8fafc;
+              color: #0f172a;
+            }
+            .actions-bar {
+              max-width: 740px;
+              margin: 0 auto 14px;
+              display: flex;
+              justify-content: flex-end;
+              gap: 10px;
+            }
+            .actions-bar button {
+              background: #059669;
+              color: #fff;
+              border: none;
+              border-radius: 8px;
+              padding: 8px 16px;
+              font-size: 13px;
+              font-weight: 600;
+              cursor: pointer;
+            }
+            .invoice-sheet {
+              max-width: 740px;
+              margin: 0 auto;
+              background: #ffffff;
+              border: 1px solid #cbd5e1;
+              border-radius: 12px;
+              padding: 28px;
+            }
+            .header-row {
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              gap: 20px;
+              border-bottom: 2px solid #e2e8f0;
+              padding-bottom: 18px;
+            }
+            .vendor-name {
+              font-size: 20px;
+              font-weight: 800;
+              color: #0f172a;
+            }
+            .vendor-sub {
+              font-size: 12px;
+              color: #475569;
+              margin-top: 2px;
+            }
+            .client-block {
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              text-align: right;
+            }
+            .client-name {
+              font-size: 15px;
+              font-weight: 700;
+              color: #064e3b;
+            }
+            .client-sub {
+              font-size: 11px;
+              color: #047857;
+            }
+            .vineyard-logo {
+              width: 40px;
+              height: 40px;
+              border-radius: 10px;
+              object-fit: cover;
+              border: 1px solid #d1fae5;
+            }
+            .meta-grid {
+              display: grid;
+              grid-template-columns: repeat(3, 1fr);
+              gap: 12px;
+              margin-top: 18px;
+              background: #f8fafc;
+              padding: 14px;
+              border-radius: 8px;
+              font-size: 12px;
+            }
+            .meta-label { color: #64748b; font-size: 11px; }
+            .meta-val { font-weight: 600; color: #0f172a; margin-top: 2px; text-transform: capitalize; }
+            table {
+              width: 100%;
+              border-collapse: collapse;
+              margin-top: 20px;
+              font-size: 13px;
+            }
+            th, td {
+              padding: 10px 12px;
+              border-bottom: 1px solid #e2e8f0;
+              text-align: left;
+            }
+            th { background: #ecfdf5; color: #064e3b; font-size: 12px; }
+            .total-row td {
+              font-size: 16px;
+              font-weight: 800;
+              border-top: 2px solid #064e3b;
+              border-bottom: none;
+              color: #064e3b;
+            }
+            @media print {
+              body { background: #fff; padding: 0; }
+              .actions-bar { display: none !important; }
+              .invoice-sheet { border: none; padding: 0; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="actions-bar">
+            <button type="button" onclick="window.print()">Print / Save as PDF</button>
+          </div>
+          <div class="invoice-sheet">
+            <div class="header-row">
+              <div>
+                <div class="vendor-name">MS Technologies</div>
+                <div class="vendor-sub">Subscription Invoice • ${escapeHtml(inv.invoice_number)}</div>
+              </div>
+              <div class="client-block">
+                <div>
+                  <div class="client-name">The VineYard</div>
+                  <div class="client-sub">${escapeHtml(inv.church_name)}</div>
+                </div>
+                <img src="${logoUrl}" alt="The VineYard logo" class="vineyard-logo" />
+              </div>
+            </div>
+
+            <div class="meta-grid">
+              <div>
+                <div class="meta-label">Billing Period</div>
+                <div class="meta-val">${escapeHtml(inv.period_start)} → ${escapeHtml(inv.period_end)}</div>
+              </div>
+              <div>
+                <div class="meta-label">Due Date</div>
+                <div class="meta-val">${escapeHtml(inv.due_date)}</div>
+              </div>
+              <div>
+                <div class="meta-label">Status</div>
+                <div class="meta-val">${escapeHtml(inv.status)}</div>
+              </div>
+            </div>
+
+            <table>
+              <thead>
+                <tr>
+                  <th>Description</th>
+                  <th>Cycle</th>
+                  <th>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <strong>${escapeHtml(inv.plan_name)}</strong> subscription (${escapeHtml(
+                      inv.active_branch_count ?? 1
+                    )} branch(es)${
+                      (inv.extra_branches ?? 0) > 0
+                        ? `, +${escapeHtml(inv.extra_branches)} extra @ ${EXTRA_BRANCH_RATE}`
+                        : ""
+                    })
+                    ${inv.notes ? `<div style="font-size:11px;color:#475569;margin-top:2px;">${escapeHtml(inv.notes)}</div>` : ""}
+                  </td>
+                  <td style="text-transform:capitalize;">${escapeHtml(inv.billing_cycle || "monthly")}</td>
+                  <td>${formattedAmt}</td>
+                </tr>
+                <tr class="total-row">
+                  <td colspan="2">Total Due</td>
+                  <td>${formattedAmt}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <script>
+            (function () {
+              var logo = document.querySelector("img.vineyard-logo");
+              function trigger() {
+                setTimeout(function () { window.print(); }, 200);
+              }
+              if (!logo || logo.complete) {
+                trigger();
+              } else {
+                logo.addEventListener("load", trigger);
+                logo.addEventListener("error", trigger);
+                setTimeout(trigger, 2500);
+              }
+            })();
+          </script>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
+  }
+
+  async function handleCopyInvoiceSummary(inv) {
+    const text = formatInvoiceShareText(inv);
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(`Copied invoice ${inv.invoice_number} details to clipboard.`);
+    } catch {
+      setNotice(text);
+    }
+  }
+
+  function handleShareViaWhatsApp(inv) {
+    const text = formatInvoiceShareText(inv);
+    const digitsOnly = (recipientContact || "").replace(/[^\d]/g, "");
+    const url = digitsOnly
+      ? `https://wa.me/${digitsOnly}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  function handleShareViaEmail(inv) {
+    const subject = encodeURIComponent(
+      `MS Technologies Invoice ${inv.invoice_number} — ${inv.church_name}`
+    );
+    const body = encodeURIComponent(formatInvoiceShareText(inv));
+    const to = encodeURIComponent((recipientContact || "").trim());
+    window.location.href = `mailto:${to}?subject=${subject}&body=${body}`;
   }
 
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -309,7 +628,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
         >
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-              VineYard Platform Owner
+              MS Technologies • VineYard Platform Owner
             </span>
             <h1 className="text-xl font-bold text-white mt-1">Platform Admin Console</h1>
             <p className="text-xs text-slate-400 mt-1">
@@ -361,13 +680,16 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6">
       <div className="max-w-6xl mx-auto space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-              VineYard Owner Console
-            </span>
-            <h1 className="text-2xl font-bold text-white">
-              Subscriptions, Billing Cycles &amp; Invoices
-            </h1>
+          <div className="flex items-center gap-3">
+            <VineYardLogoBadge size={40} />
+            <div>
+              <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                MS Technologies • The VineYard Platform Console
+              </span>
+              <h1 className="text-2xl font-bold text-white">
+                Subscriptions, Billing Cycles &amp; Invoices
+              </h1>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -418,7 +740,9 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
             </thead>
             <tbody className="divide-y divide-slate-800">
               {churches.map((ch) => {
-                const endStr = ch.billing_cycle_end ? String(ch.billing_cycle_end).slice(0, 10) : "";
+                const endStr = ch.billing_cycle_end
+                  ? String(ch.billing_cycle_end).slice(0, 10)
+                  : "";
                 const isExpired = Boolean(endStr && endStr < todayIso && !ch.is_exempt);
                 const isSelected = String(ch.id) === String(selectedChurchId);
                 return (
@@ -435,7 +759,9 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                       {ch.billing_cycle_start ? String(ch.billing_cycle_start).slice(0, 10) : "—"}
                     </td>
                     <td className="py-3 px-4 text-xs">
-                      <span className={isExpired ? "text-amber-400 font-semibold" : "text-slate-300"}>
+                      <span
+                        className={isExpired ? "text-amber-400 font-semibold" : "text-slate-300"}
+                      >
                         {endStr || "—"}
                       </span>
                       {isExpired && (
@@ -496,11 +822,11 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   Subscription &amp; Cycle — {selectedChurch.name}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Active branches in DB: <strong>{selectedChurch.active_branch_count ?? 1}</strong>{" "}
-                  • Calculated cycle estimate:{" "}
+                  Branches: <strong>{selectedChurch.active_branch_count ?? 1}</strong> • Configured
+                  price (+{EXTRA_BRANCH_RATE}/extra branch):{" "}
                   <strong>
                     {formatMoney(
-                      computePlanAmount(
+                      computeConfiguredPrice(
                         planName,
                         billingCycle,
                         selectedChurch.active_branch_count ?? 1
@@ -523,7 +849,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                         setCycleEnd(computeCycleEnd(nextPlan, billingCycle, cycleStart));
                       }
                       setInvoiceAmount(
-                        computePlanAmount(
+                        computeConfiguredPrice(
                           nextPlan,
                           billingCycle,
                           selectedChurch.active_branch_count ?? 1
@@ -532,8 +858,8 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                     }}
                     className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
                   >
-                    <option value="pilot">Pilot</option>
-                    <option value="trial">Trial</option>
+                    <option value="pilot">Pilot (0)</option>
+                    <option value="trial">Trial (0)</option>
                     <option value="growth">Growth (1-4 branches)</option>
                     <option value="enterprise">Enterprise (5-10 branches)</option>
                   </select>
@@ -550,7 +876,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                         setCycleEnd(computeCycleEnd(planName, nextCycle, cycleStart));
                       }
                       setInvoiceAmount(
-                        computePlanAmount(
+                        computeConfiguredPrice(
                           planName,
                           nextCycle,
                           selectedChurch.active_branch_count ?? 1
@@ -671,7 +997,8 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   Issue Manual Invoice — {selectedChurch.name}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Auto-calculates period dates &amp; branch-tier amount; mark paid once settled.
+                  Auto-calculates period &amp; configured plan price; opens preview to print PDF or
+                  share.
                 </p>
               </div>
 
@@ -764,7 +1091,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                   type="submit"
                   className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium"
                 >
-                  Issue Invoice
+                  Issue &amp; Preview Invoice
                 </button>
               </div>
             </form>
@@ -790,7 +1117,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                       <th className="py-2.5 px-3">Due Date</th>
                       <th className="py-2.5 px-3">Amount</th>
                       <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-3 text-right">Action</th>
+                      <th className="py-2.5 px-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800 text-xs">
@@ -808,7 +1135,17 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                           {formatMoney(inv.amount, inv.currency || selectedChurch.currency)}
                         </td>
                         <td className="py-2.5 px-3 capitalize">{inv.status}</td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-right space-x-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRecipientContact("");
+                              setPreviewInvoice(inv);
+                            }}
+                            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium"
+                          >
+                            Preview / Share
+                          </button>
                           {inv.status !== "paid" ? (
                             <button
                               type="button"
@@ -827,6 +1164,148 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                 </table>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Invoice Preview, PDF Print & Share Modal */}
+        {previewInvoice && (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+              {/* Top Header: MS Technologies on Left, The VineYard + Logo on Right */}
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+                <div>
+                  <div className="text-xl font-extrabold tracking-tight text-slate-950">
+                    MS Technologies
+                  </div>
+                  <div className="text-xs text-slate-600 mt-0.5">
+                    Invoice #{previewInvoice.invoice_number} • Issued{" "}
+                    {String(previewInvoice.created_at || "").slice(0, 10) || todayIso}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 text-right">
+                  <div>
+                    <div className="text-sm font-bold text-emerald-950">The VineYard</div>
+                    <div className="text-xs text-emerald-700">{previewInvoice.church_name}</div>
+                  </div>
+                  <VineYardLogoBadge size={38} />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 rounded-xl p-3.5 text-xs">
+                <div>
+                  <span className="text-slate-500 block">Plan &amp; Cycle</span>
+                  <span className="font-semibold text-slate-900 capitalize">
+                    {previewInvoice.plan_name} ({previewInvoice.billing_cycle || "monthly"})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Billing Cycle Period</span>
+                  <span className="font-semibold text-slate-900">
+                    {previewInvoice.period_start} → {previewInvoice.period_end}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Due Date / Status</span>
+                  <span className="font-semibold text-slate-900 capitalize">
+                    {previewInvoice.due_date} • {previewInvoice.status}
+                  </span>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl overflow-hidden text-sm">
+                <table className="w-full text-left">
+                  <thead className="bg-emerald-50 text-xs text-emerald-950">
+                    <tr>
+                      <th className="py-2.5 px-4">Item</th>
+                      <th className="py-2.5 px-4 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="border-t border-slate-100">
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-slate-900 capitalize">
+                          {previewInvoice.plan_name} Subscription —{" "}
+                          {previewInvoice.billing_cycle || "monthly"}
+                        </div>
+                        <div className="text-xs text-slate-600 mt-0.5">
+                          Branches: {previewInvoice.active_branch_count ?? 1}
+                          {(previewInvoice.extra_branches ?? 0) > 0
+                            ? ` (+${previewInvoice.extra_branches} extra @ ${EXTRA_BRANCH_RATE} each)`
+                            : ""}
+                        </div>
+                        {previewInvoice.notes && (
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            {previewInvoice.notes}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right font-bold text-slate-950">
+                        {formatMoney(previewInvoice.amount, previewInvoice.currency || "GHS")}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Share with Contacts */}
+              <div className="space-y-2 border-t border-slate-200 pt-4">
+                <label
+                  htmlFor="invoice-contact-input"
+                  className="block text-xs font-semibold text-slate-800"
+                >
+                  Share with Contact (Phone / WhatsApp or Email — Optional)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    id="invoice-contact-input"
+                    type="text"
+                    value={recipientContact}
+                    onChange={(e) => setRecipientContact(e.target.value)}
+                    placeholder="e.g., +233... or billing@church.org"
+                    className="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleShareViaWhatsApp(previewInvoice)}
+                    className="px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium"
+                  >
+                    Share WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleShareViaEmail(previewInvoice)}
+                    className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium"
+                  >
+                    Share Email
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyInvoiceSummary(previewInvoice)}
+                    className="px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-medium"
+                  >
+                    Copy Text
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewInvoice(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Close Preview
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePrintInvoicePdf(previewInvoice)}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                >
+                  Print / Save as PDF
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>
