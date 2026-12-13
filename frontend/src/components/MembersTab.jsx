@@ -31,6 +31,16 @@ export default function MembersTab({
   onGenerateInviteLink,
   onCopyText,
   onCopyMemberSignupLink,
+  onDownloadImportTemplate,
+  importModalOpen,
+  onOpenImportModal,
+  onCloseImportModal,
+  importCsvText,
+  onChangeImportCsvText,
+  importCreateInvites,
+  onChangeImportCreateInvites,
+  importResult,
+  onSubmitImportMembers,
   inactiveTargetMember,
   inactiveReasonInput,
   inactiveError,
@@ -117,6 +127,20 @@ export default function MembersTab({
         <div className="flex flex-col sm:flex-row flex-wrap gap-2 w-full sm:w-auto">
           {canWriteMembers && (
             <>
+              <button
+                type="button"
+                onClick={onDownloadImportTemplate}
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-sm font-medium hover:bg-emerald-50"
+              >
+                Download CSV Template
+              </button>
+              <button
+                type="button"
+                onClick={onOpenImportModal}
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-950 text-sm font-medium hover:bg-emerald-100"
+              >
+                Import Members (CSV)
+              </button>
               <button
                 type="button"
                 onClick={() => onCopyMemberSignupLink(lockedBranchId || memberBranchFilter)}
@@ -621,6 +645,124 @@ export default function MembersTab({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Import Members CSV Modal */}
+      {importModalOpen && canWriteMembers && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+          <form
+            onSubmit={onSubmitImportMembers}
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-semibold text-base text-emerald-950">
+                  Import Members from CSV Template
+                </h3>
+                <p className="text-xs text-emerald-800/80">
+                  Upload a <code>.csv</code> file or paste CSV rows using our template columns.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseImportModal}
+                className="text-xs text-emerald-700 underline"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50/60 border border-emerald-100 p-3 text-xs">
+              <span className="text-emerald-900">
+                Need the template first?{" "}
+                <button
+                  type="button"
+                  onClick={onDownloadImportTemplate}
+                  className="font-semibold underline text-emerald-700"
+                >
+                  Download vineyard_members_template.csv
+                </button>
+              </span>
+              <label className="cursor-pointer px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 font-medium hover:bg-emerald-50">
+                Choose .csv File
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === "string") {
+                        onChangeImportCsvText(reader.result);
+                      }
+                    };
+                    reader.readAsText(file);
+                  }}
+                />
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">
+                CSV Rows (first_name, last_name, phone, email, gender, date_of_birth, address, membership_status, branch_name, family_name, family_role)
+              </label>
+              <textarea
+                rows={6}
+                required
+                value={importCsvText}
+                onChange={(e) => onChangeImportCsvText(e.target.value)}
+                placeholder="first_name,last_name,phone,email,gender,date_of_birth,address,membership_status,branch_name,family_name,family_role"
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-xs font-mono bg-white"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-emerald-900">
+              <input
+                type="checkbox"
+                checked={Boolean(importCreateInvites)}
+                onChange={(e) => onChangeImportCreateInvites(e.target.checked)}
+              />
+              <span>
+                Create member portal accounts & send/generate invite links (skips child/dependent roles)
+              </span>
+            </label>
+
+            {importResult && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 text-xs space-y-2">
+                <div className="font-semibold text-emerald-950">
+                  Imported: {importResult.imported_count} • Skipped: {importResult.skipped_count}
+                </div>
+                {Array.isArray(importResult.errors) && importResult.errors.length > 0 && (
+                  <ul className="list-disc pl-4 text-rose-700 space-y-0.5 max-h-36 overflow-y-auto">
+                    {importResult.errors.map((errItem, idx) => (
+                      <li key={idx}>
+                        Row {errItem.row}: {errItem.reason}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onCloseImportModal}
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                Run Member Import
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

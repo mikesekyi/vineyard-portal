@@ -1,7 +1,12 @@
+import csv
+from datetime import date
+import io
 import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -30,6 +35,7 @@ from app.security.dependencies import (
     require_writable_church_subscription,
 )
 from app.security.password import hash_password
+from app.security.permissions import get_effective_branch_id
 from app.services.brevo_invites import send_member_invite_via_brevo
 
 router = APIRouter(
@@ -41,6 +47,41 @@ router = APIRouter(
 STAFF_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 DIRECTORY_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin")
 DEPENDENT_FAMILY_ROLES = {"child", "dependent"}
+VALID_FAMILY_ROLES = {"head", "spouse", "child", "dependent", "other"}
+
+IMPORT_TEMPLATE_HEADERS = [
+    "first_name",
+    "last_name",
+    "phone",
+    "email",
+    "gender",
+    "date_of_birth",
+    "address",
+    "membership_status",
+    "branch_name",
+    "family_name",
+    "family_role",
+]
+
+IMPORT_TEMPLATE_SAMPLE_ROW = [
+    "Kwame",
+    "Mensah",
+    "+233240000000",
+    "kwame.mensah@example.com",
+    "male",
+    "1992-05-14",
+    "12 Liberation Link, Accra",
+    "active",
+    "Main Branch",
+    "The Mensah Family",
+    "head",
+]
+
+
+class MemberImportRequest(BaseModel):
+    csv_content: str = Field(..., min_length=1)
+    branch_id: uuid.UUID | None = None
+    create_invites: bool = True
 
 
 def _serialize_department(dept: Department) -> dict:
@@ -353,6 +394,334 @@ def update_department(
 
 
 # --- Members ---
+
+@router.get("/members/import-template")
+def download_member_import_template(
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> Response:
+    effective_branch = get_effective_branch_id(db, current_user)
+    branch_label = "Main Branch"
+    if effective_branch is not None:
+        b_row = db.scalar(
+            select(Branch).where(
+                Branch.id == effective_branch,
+                Branch.church_id == current_user.church_id,
+            )
+        )
+        if b_row:
+            branch_label = b_row.name
+    else:
+        main_branch = db.scalar(
+            select(Branch)
+            .where(Branch.church_id == current_user.church_id)
+            .order_by(Branch.is_main.desc(), Branch.name.asc())
+        )
+        if main_branch:
+            branch_label = main_branch.name
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(IMPORT_TEMPLATE_HEADERS)
+    sample_row = list(IMPORT_TEMPLATE_SAMPLE_ROW)
+    sample_row[8] = branch_label
+    writer.writerow(sample_row)
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="vineyard_members_template.csv"',
+        },
+    )
+
+
+@router.post("/members/import", status_code=status.HTTP_201_CREATED)
+def import_members_from_csv(
+    payload: MemberImportRequest,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    raw_csv = (payload.csv_content or "").lstrip("\ufeff").strip()
+    if not raw_csv:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="CSV content is empty",
+        )
+
+    reader = csv.DictReader(io.StringIO(raw_csv))
+    if not reader.fieldnames:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="CSV header row is missing",
+        )
+
+    normalized_headers = {h.strip().lower() for h in reader.fieldnames if h and h.strip()}
+    required_cols = {"first_name", "last_name", "phone"}
+    missing_cols = sorted(required_cols - normalized_headers)
+    if missing_cols:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"CSV missing required column(s): {', '.join(missing_cols)}",
+        )
+
+    effective_branch_id = get_effective_branch_id(db, current_user)
+    church_branches = list(
+        db.scalars(select(Branch).where(Branch.church_id == current_user.church_id)).all()
+    )
+    branch_by_id = {b.id: b for b in church_branches}
+    branch_by_name = {
+        (b.name or "").strip().lower(): b for b in church_branches if b.name
+    }
+    fallback_branch = (
+        branch_by_id.get(effective_branch_id)
+        if effective_branch_id is not None
+        else (
+            branch_by_id.get(payload.branch_id)
+            if payload.branch_id is not None
+            else next((b for b in church_branches if b.is_main), church_branches[0] if church_branches else None)
+        )
+    )
+
+    if fallback_branch is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No branch available in this church for member import",
+        )
+
+    existing_family_groups = list(
+        db.scalars(
+            select(FamilyGroup).where(FamilyGroup.church_id == current_user.church_id)
+        ).all()
+    )
+    family_group_by_key = {
+        (str(fg.branch_id), (fg.family_name or "").strip().lower()): fg
+        for fg in existing_family_groups
+    }
+
+    member_role = db.scalar(select(Role).where(Role.name == "member")) if payload.create_invites else None
+
+    imported_members: list[dict] = []
+    errors: list[dict] = []
+    skipped_count = 0
+
+    for row_num, raw_row in enumerate(reader, start=2):
+        row = {
+            (k or "").strip().lower(): (v or "").strip()
+            for k, v in (raw_row or {}).items()
+        }
+        if not any(row.values()):
+            continue
+
+        first_name = row.get("first_name", "")
+        last_name = row.get("last_name", "")
+        phone = row.get("phone", "")
+        email_raw = row.get("email", "")
+        clean_email = email_raw.lower() if email_raw else None
+
+        if not first_name or not last_name or not phone:
+            skipped_count += 1
+            errors.append(
+                {
+                    "row": row_num,
+                    "reason": "first_name, last_name, and phone are required",
+                }
+            )
+            continue
+
+        if effective_branch_id is not None:
+            target_branch = branch_by_id.get(effective_branch_id)
+        else:
+            row_branch_name = row.get("branch_name", "").lower()
+            if row_branch_name:
+                target_branch = branch_by_name.get(row_branch_name)
+                if target_branch is None:
+                    skipped_count += 1
+                    errors.append(
+                        {
+                            "row": row_num,
+                            "reason": f"Branch '{row.get('branch_name')}' not found in church",
+                        }
+                    )
+                    continue
+            else:
+                target_branch = fallback_branch
+
+        if target_branch is None:
+            skipped_count += 1
+            errors.append(
+                {
+                    "row": row_num,
+                    "reason": "Valid branch could not be resolved",
+                }
+            )
+            continue
+
+        dob_parsed: date | None = None
+        dob_raw = row.get("date_of_birth", "")
+        if dob_raw:
+            try:
+                dob_parsed = date.fromisoformat(dob_raw[:10])
+            except ValueError:
+                skipped_count += 1
+                errors.append(
+                    {
+                        "row": row_num,
+                        "reason": f"Invalid date_of_birth '{dob_raw}' (expected YYYY-MM-DD)",
+                    }
+                )
+                continue
+
+        status_raw = (row.get("membership_status", "") or "active").lower()
+        if status_raw not in ("active", "inactive"):
+            status_raw = "active"
+
+        family_role_raw = (row.get("family_role", "") or "").lower()
+        clean_family_role = family_role_raw if family_role_raw in VALID_FAMILY_ROLES else None
+
+        target_family_id: uuid.UUID | None = None
+        family_name_raw = row.get("family_name", "")
+        if family_name_raw:
+            fg_key = (str(target_branch.id), family_name_raw.lower())
+            fg = family_group_by_key.get(fg_key)
+            if fg is None:
+                fg = FamilyGroup(
+                    church_id=current_user.church_id,
+                    branch_id=target_branch.id,
+                    family_name=family_name_raw,
+                )
+                db.add(fg)
+                db.flush()
+                family_group_by_key[fg_key] = fg
+            target_family_id = fg.id
+
+        dup_conditions = [Member.phone == phone]
+        if clean_email:
+            dup_conditions.append(Member.email == clean_email)
+        duplicate_member = db.scalar(
+            select(Member).where(
+                Member.church_id == current_user.church_id,
+                Member.branch_id == target_branch.id,
+                or_(*dup_conditions),
+            )
+        )
+        if duplicate_member is not None:
+            skipped_count += 1
+            errors.append(
+                {
+                    "row": row_num,
+                    "reason": f"Duplicate member phone or email in branch '{target_branch.name}'",
+                }
+            )
+            continue
+
+        clean_gender = (row.get("gender", "") or "").lower() or None
+        clean_address = row.get("address", "") or None
+
+        member = Member(
+            church_id=current_user.church_id,
+            branch_id=target_branch.id,
+            family_id=target_family_id,
+            family_role=clean_family_role,
+            first_name=first_name,
+            last_name=last_name,
+            phone=phone,
+            email=clean_email,
+            gender=clean_gender,
+            date_of_birth=dob_parsed,
+            address=clean_address,
+            membership_status=status_raw,
+        )
+        db.add(member)
+
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            skipped_count += 1
+            errors.append(
+                {
+                    "row": row_num,
+                    "reason": "Database conflict while inserting member",
+                }
+            )
+            continue
+
+        invite_url: str | None = None
+        is_dependent = clean_family_role in DEPENDENT_FAMILY_ROLES
+        if payload.create_invites and not is_dependent and member_role is not None:
+            user_conditions = [User.phone == phone]
+            if clean_email:
+                user_conditions.append(User.email == clean_email)
+            existing_user = db.scalar(
+                select(User).where(
+                    User.church_id == current_user.church_id,
+                    or_(*user_conditions),
+                )
+            )
+            if existing_user is None:
+                try:
+                    existing_user = User(
+                        church_id=current_user.church_id,
+                        branch_id=target_branch.id,
+                        role_id=member_role.id,
+                        full_name=f"{first_name} {last_name}".strip(),
+                        email=clean_email,
+                        phone=phone,
+                        password_hash=hash_password(secrets.token_urlsafe(24)),
+                        status="active",
+                        must_change_password=True,
+                    )
+                    db.add(existing_user)
+                    db.flush()
+                except IntegrityError:
+                    db.rollback()
+                    existing_user = None
+
+            if existing_user is not None:
+                member.user_id = existing_user.id
+                invite_url = create_member_invite_link(
+                    db,
+                    church_id=current_user.church_id,
+                    user_id=existing_user.id,
+                    member_id=member.id,
+                )
+                send_member_invite_via_brevo(
+                    member_name=f"{first_name} {last_name}".strip(),
+                    invite_url=invite_url,
+                    email=clean_email,
+                    phone=phone,
+                )
+
+        serialized = _serialize_member(member)
+        if invite_url:
+            serialized["invite_url"] = invite_url
+        imported_members.append(serialized)
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=effective_branch_id or payload.branch_id or fallback_branch.id,
+            user_id=current_user.id,
+            action="members.imported_csv",
+            table_name="members",
+            record_id=current_user.church_id,
+            new_value={
+                "imported_count": len(imported_members),
+                "skipped_count": skipped_count,
+                "error_count": len(errors),
+            },
+        )
+    )
+    db.commit()
+
+    return {
+        "imported_count": len(imported_members),
+        "skipped_count": skipped_count,
+        "errors": errors,
+        "imported_members": imported_members,
+    }
+
 
 @router.get("/members", response_model=list[MemberResponse])
 def list_members(

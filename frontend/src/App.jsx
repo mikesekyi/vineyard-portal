@@ -369,7 +369,7 @@ export default function App() {
   const [recentContributions, setRecentContributions] = useState([]);
   const [recentContribCategoryFilter, setRecentContribCategoryFilter] = useState("");
 
-  // Members, Family Groups & Directory state
+  // Members, Family Groups, CSV Import & Directory state
   const [members, setMembers] = useState([]);
   const [familyGroups, setFamilyGroups] = useState([]);
   const [inactiveReasons, setInactiveReasons] = useState({});
@@ -387,6 +387,10 @@ export default function App() {
   const [inactiveReasonInput, setInactiveReasonInput] = useState("");
   const [inactiveError, setInactiveError] = useState("");
   const [memberMsg, setMemberMsg] = useState("");
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importCsvText, setImportCsvText] = useState("");
+  const [importCreateInvites, setImportCreateInvites] = useState(true);
+  const [importResult, setImportResult] = useState(null);
 
   // Departments & Roles + Workspace / Projects state
   const [departments, setDepartments] = useState([]);
@@ -1435,6 +1439,60 @@ export default function App() {
       setMemberMsg("Copied Member Self-Signup Link. Share this link with members to register.");
     } catch {
       setMemberMsg(`Member Signup Link: ${link}`);
+    }
+  }
+
+  async function handleDownloadMemberImportTemplate() {
+    setMemberMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/members/import-template`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`Template download failed (${res.status})`);
+      const csvText = await res.text();
+      if (!importCsvText.trim()) {
+        setImportCsvText(csvText);
+      }
+      const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "vineyard_members_template.csv";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
+  async function handleSubmitMemberImport(e) {
+    e.preventDefault();
+    if (!importCsvText.trim()) return;
+    setMemberMsg("");
+    setImportResult(null);
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) ||
+      memberBranchFilter ||
+      overviewBranchFilter ||
+      null;
+    try {
+      const res = await apiFetch("/api/members/import", {
+        method: "POST",
+        body: JSON.stringify({
+          csv_content: importCsvText,
+          branch_id: targetBranch,
+          create_invites: Boolean(importCreateInvites),
+        }),
+      });
+      setImportResult(res);
+      setMemberMsg(
+        `Imported ${res.imported_count} member(s) (${res.skipped_count} skipped).`
+      );
+      await loadMembers(isBranchScopedUser ? scopedBranchId : memberBranchFilter);
+    } catch (err) {
+      setMemberMsg(err.message);
     }
   }
 
@@ -4345,6 +4403,19 @@ export default function App() {
               onGenerateInviteLink={handleGenerateInviteLink}
               onCopyText={handleCopyText}
               onCopyMemberSignupLink={handleCopyMemberSignupLink}
+              onDownloadImportTemplate={handleDownloadMemberImportTemplate}
+              importModalOpen={importModalOpen}
+              onOpenImportModal={() => {
+                setImportResult(null);
+                setImportModalOpen(true);
+              }}
+              onCloseImportModal={() => setImportModalOpen(false)}
+              importCsvText={importCsvText}
+              onChangeImportCsvText={setImportCsvText}
+              importCreateInvites={importCreateInvites}
+              onChangeImportCreateInvites={setImportCreateInvites}
+              importResult={importResult}
+              onSubmitImportMembers={handleSubmitMemberImport}
               inactiveTargetMember={inactiveTargetMember}
               inactiveReasonInput={inactiveReasonInput}
               inactiveError={inactiveError}
