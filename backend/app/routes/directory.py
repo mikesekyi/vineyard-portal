@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 from typing import Optional
 import uuid
@@ -41,8 +42,13 @@ router = APIRouter(
 
 ADMIN_ROLES = ("super_admin", "church_admin", "branch_admin")
 CHURCH_ADMIN_ROLES = ("super_admin", "church_admin")
+ROLE_CREATOR_ROLES = ("super_admin", "church_admin", "branch_admin")
 
 SYSTEM_ROLE_NAMES = {"super_admin", "church_admin", "branch_admin", "treasurer", "auditor", "member"}
+FORBIDDEN_BRANCH_ADMIN_ROLES = {"super_admin", "church_admin", "branch_admin"}
+CHURCH_WIDE_ONLY_PERMS = {"roles.manage", "branches.manage", "categories.manage"}
+
+_BRANCH_TAG_RE = re.compile(r"^\[branch:([0-9a-fA-F-]{36})\]\s*")
 
 
 class ChurchUpdate(BaseModel):
@@ -69,12 +75,14 @@ class BillingExemptionUpdate(BaseModel):
 class RoleCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     description: Optional[str] = None
+    branch_id: Optional[uuid.UUID] = None
     permissions: list[str] = Field(default_factory=list)
 
 
 class RoleUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=100)
     description: Optional[str] = None
+    branch_id: Optional[uuid.UUID] = None
     permissions: Optional[list[str]] = None
 
 
@@ -89,6 +97,32 @@ def _sanitize_permissions(perms: list[str] | None) -> list[str]:
     valid_set = set(ALL_PERMISSIONS)
     cleaned = sorted({p.strip() for p in perms if p and p.strip() in valid_set})
     return cleaned
+
+
+def _parse_role_branch_and_desc(role: Role) -> tuple[str | None, str | None]:
+    raw_desc = role.description or ""
+    direct_branch = getattr(role, "branch_id", None)
+    match = _BRANCH_TAG_RE.match(raw_desc)
+    if direct_branch is not None:
+        cleaned_desc = _BRANCH_TAG_RE.sub("", raw_desc).strip() or None
+        return str(direct_branch), cleaned_desc
+    if match:
+        cleaned_desc = raw_desc[match.end() :].strip() or None
+        return match.group(1).lower(), cleaned_desc
+    return None, (raw_desc.strip() or None)
+
+
+def _encode_role_description(description: Optional[str], branch_id: str | None) -> Optional[str]:
+    clean_desc = (description or "").strip()
+    if branch_id:
+        prefix = f"[branch:{str(branch_id).lower()}]"
+        return f"{prefix} {clean_desc}".strip() if clean_desc else prefix
+    return clean_desc or None
+
+
+def _get_caller_role_name(db: Session, current_user: User) -> str:
+    role = db.scalar(select(Role).where(Role.id == current_user.role_id))
+    return (role.name or "").strip().lower() if role else ""
 
 
 def _serialize_church(church: Church) -> dict:
@@ -111,11 +145,13 @@ def _serialize_church(church: Church) -> dict:
 def _serialize_role(role: Role) -> dict:
     perms = resolve_role_permissions(role)
     role_key = (role.name or "").strip().lower()
+    branch_id_str, clean_desc = _parse_role_branch_and_desc(role)
     return {
         "id": str(role.id),
         "church_id": str(role.church_id) if role.church_id else None,
+        "branch_id": branch_id_str,
         "name": role.name,
-        "description": role.description,
+        "description": clean_desc,
         "permissions": perms,
         "is_system": role_key in SYSTEM_ROLE_NAMES and role.church_id is None,
     }
@@ -147,6 +183,51 @@ def _serialize_user(user: User) -> dict:
         "must_change_password": user.must_change_password,
         "status": user.status,
     }
+
+
+def _validate_branch_admin_role_assignment(
+    caller_role_name: str,
+    current_user: User,
+    target_role: Role,
+    target_branch_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    if caller_role_name != "branch_admin":
+        return target_branch_id
+
+    if current_user.branch_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Branch admin must be assigned to a branch",
+        )
+
+    if target_branch_id is not None and target_branch_id != current_user.branch_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Branch admin can only manage users within their own branch",
+        )
+
+    target_role_key = (target_role.name or "").strip().lower()
+    if target_role_key in FORBIDDEN_BRANCH_ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Branch admin cannot assign admin roles",
+        )
+
+    role_branch_str, _ = _parse_role_branch_and_desc(target_role)
+    if role_branch_str is not None and role_branch_str != str(current_user.branch_id).lower():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Branch admin cannot assign a custom role from another branch",
+        )
+
+    resolved_perms = set(resolve_role_permissions(target_role))
+    if resolved_perms.intersection(CHURCH_WIDE_ONLY_PERMS):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Branch admin cannot assign church-wide management roles",
+        )
+
+    return current_user.branch_id
 
 
 # --- Church Organization & Billing ---
@@ -287,9 +368,11 @@ def set_church_billing_exemption(
 
 @router.get("/roles")
 def list_roles(
+    branch_id: uuid.UUID | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
+    caller_role_name = _get_caller_role_name(db, current_user)
     roles = list(
         db.scalars(
             select(Role)
@@ -297,21 +380,83 @@ def list_roles(
             .order_by(Role.name.asc())
         ).all()
     )
-    return [_serialize_role(r) for r in roles]
+
+    serialized = [_serialize_role(r) for r in roles]
+
+    if caller_role_name == "branch_admin":
+        if current_user.branch_id is None:
+            return [item for item in serialized if item["is_system"]]
+        my_branch_str = str(current_user.branch_id).lower()
+        return [
+            item
+            for item in serialized
+            if item["is_system"] or item["branch_id"] == my_branch_str
+        ]
+
+    if branch_id is not None:
+        target_branch_str = str(branch_id).lower()
+        return [
+            item
+            for item in serialized
+            if item["branch_id"] is None or item["branch_id"] == target_branch_str
+        ]
+
+    return serialized
 
 
 @router.post("/roles", status_code=status.HTTP_201_CREATED)
 def create_role(
     payload: RoleCreateRequest,
-    current_user: User = Depends(require_roles(*CHURCH_ADMIN_ROLES)),
+    current_user: User = Depends(require_roles(*ROLE_CREATOR_ROLES)),
     db: Session = Depends(get_db),
 ) -> dict:
+    caller_role_name = _get_caller_role_name(db, current_user)
     normalized_name = _normalize_role_name(payload.name)
     if not normalized_name:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Role name cannot be empty",
         )
+
+    if normalized_name in SYSTEM_ROLE_NAMES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot create a role using a reserved system role name",
+        )
+
+    sanitized_perms = _sanitize_permissions(payload.permissions)
+    target_branch_id: uuid.UUID | None = payload.branch_id
+
+    if caller_role_name == "branch_admin":
+        if current_user.branch_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch admin must be assigned to a branch to create branch roles",
+            )
+        if payload.branch_id is not None and payload.branch_id != current_user.branch_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch admin can only create roles scoped to their own branch",
+            )
+        if set(sanitized_perms).intersection(CHURCH_WIDE_ONLY_PERMS):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch admin cannot grant church-wide management permissions to branch roles",
+            )
+        target_branch_id = current_user.branch_id
+
+    if target_branch_id is not None:
+        branch = db.scalar(
+            select(Branch).where(
+                Branch.id == target_branch_id,
+                Branch.church_id == current_user.church_id,
+            )
+        )
+        if branch is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Branch does not belong to this church",
+            )
 
     existing = db.scalar(
         select(Role).where(
@@ -320,17 +465,23 @@ def create_role(
         )
     )
     if existing is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A role with this name already exists",
-        )
+        existing_branch_str, _ = _parse_role_branch_and_desc(existing)
+        if existing_branch_str is None or target_branch_id is None or existing_branch_str == str(target_branch_id).lower():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A role with this name already exists",
+            )
 
+    branch_str = str(target_branch_id).lower() if target_branch_id is not None else None
     role = Role(
         church_id=current_user.church_id,
         name=normalized_name,
-        description=payload.description.strip() if payload.description else None,
-        permissions=_sanitize_permissions(payload.permissions),
+        description=_encode_role_description(payload.description, branch_str),
+        permissions=sanitized_perms,
     )
+    if hasattr(role, "branch_id"):
+        setattr(role, "branch_id", target_branch_id)
+
     db.add(role)
 
     try:
@@ -342,15 +493,16 @@ def create_role(
             detail="A role with this name already exists",
         )
 
+    serialized_role = _serialize_role(role)
     db.add(
         AuditLog(
             church_id=current_user.church_id,
-            branch_id=current_user.branch_id,
+            branch_id=target_branch_id or current_user.branch_id,
             user_id=current_user.id,
             action="role.created",
             table_name="roles",
             record_id=role.id,
-            new_value=_serialize_role(role),
+            new_value=serialized_role,
         )
     )
     db.commit()
@@ -362,7 +514,7 @@ def create_role(
 def update_role(
     role_id: uuid.UUID,
     payload: RoleUpdateRequest,
-    current_user: User = Depends(require_roles(*CHURCH_ADMIN_ROLES)),
+    current_user: User = Depends(require_roles(*ROLE_CREATOR_ROLES)),
     db: Session = Depends(get_db),
 ) -> dict:
     role = db.scalar(
@@ -374,17 +526,34 @@ def update_role(
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
 
-    caller_role = db.scalar(select(Role).where(Role.id == current_user.role_id))
-    caller_role_name = (caller_role.name or "").strip().lower() if caller_role else ""
+    caller_role_name = _get_caller_role_name(db, current_user)
     target_role_name = (role.name or "").strip().lower()
-
-    if target_role_name == "super_admin" and caller_role_name != "super_admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only a super_admin can modify the super_admin role",
-        )
-
     is_system_role = role.church_id is None and target_role_name in SYSTEM_ROLE_NAMES
+    role_branch_str, current_clean_desc = _parse_role_branch_and_desc(role)
+
+    if caller_role_name == "branch_admin":
+        if is_system_role or role.church_id != current_user.church_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch admin can only edit custom roles scoped to their own branch",
+            )
+        if current_user.branch_id is None or role_branch_str != str(current_user.branch_id).lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch admin cannot modify roles outside their own branch",
+            )
+        if payload.branch_id is not None and payload.branch_id != current_user.branch_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch admin cannot move a role to another branch",
+            )
+    else:
+        if target_role_name == "super_admin" and caller_role_name != "super_admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a super_admin can modify the super_admin role",
+            )
+
     if payload.name is not None and not is_system_role:
         normalized_name = _normalize_role_name(payload.name)
         if not normalized_name:
@@ -396,11 +565,38 @@ def update_role(
 
     old_snapshot = _serialize_role(role)
 
-    if payload.description is not None:
-        role.description = payload.description.strip() or None
+    next_branch_str = role_branch_str
+    if payload.branch_id is not None and caller_role_name != "branch_admin":
+        branch = db.scalar(
+            select(Branch).where(
+                Branch.id == payload.branch_id,
+                Branch.church_id == current_user.church_id,
+            )
+        )
+        if branch is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Branch does not belong to this church",
+            )
+        next_branch_str = str(payload.branch_id).lower()
+        if hasattr(role, "branch_id"):
+            setattr(role, "branch_id", payload.branch_id)
+
+    next_clean_desc = (
+        payload.description.strip() if payload.description is not None else current_clean_desc
+    )
+    if not is_system_role:
+        role.description = _encode_role_description(next_clean_desc, next_branch_str)
+    elif payload.description is not None:
+        role.description = next_clean_desc or None
 
     if payload.permissions is not None:
         sanitized = _sanitize_permissions(payload.permissions)
+        if caller_role_name == "branch_admin" and set(sanitized).intersection(CHURCH_WIDE_ONLY_PERMS):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch admin cannot grant church-wide management permissions to branch roles",
+            )
         if target_role_name == "super_admin":
             role.permissions = list(ALL_PERMISSIONS)
         else:
@@ -418,7 +614,7 @@ def update_role(
     db.add(
         AuditLog(
             church_id=current_user.church_id,
-            branch_id=current_user.branch_id,
+            branch_id=uuid.UUID(next_branch_str) if next_branch_str else current_user.branch_id,
             user_id=current_user.id,
             action="role.updated",
             table_name="roles",
@@ -599,7 +795,7 @@ def list_users(
 @router.post("/users", response_model=UserAdminResponse, status_code=status.HTTP_201_CREATED)
 def create_user(
     payload: UserCreate,
-    current_user: User = Depends(require_roles(*CHURCH_ADMIN_ROLES)),
+    current_user: User = Depends(require_roles(*ADMIN_ROLES)),
     db: Session = Depends(get_db),
 ) -> User:
     if not payload.email and not payload.phone:
@@ -617,10 +813,18 @@ def create_user(
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
 
-    if payload.branch_id is not None:
+    caller_role_name = _get_caller_role_name(db, current_user)
+    assigned_branch_id = _validate_branch_admin_role_assignment(
+        caller_role_name,
+        current_user,
+        role,
+        payload.branch_id,
+    )
+
+    if assigned_branch_id is not None:
         branch = db.scalar(
             select(Branch).where(
-                Branch.id == payload.branch_id,
+                Branch.id == assigned_branch_id,
                 Branch.church_id == current_user.church_id,
             )
         )
@@ -632,7 +836,7 @@ def create_user(
 
     user = User(
         church_id=current_user.church_id,
-        branch_id=payload.branch_id,
+        branch_id=assigned_branch_id,
         role_id=payload.role_id,
         full_name=payload.full_name.strip(),
         email=payload.email.lower().strip() if payload.email else None,
@@ -672,7 +876,7 @@ def create_user(
 def update_user(
     user_id: uuid.UUID,
     payload: UserUpdate,
-    current_user: User = Depends(require_roles(*CHURCH_ADMIN_ROLES)),
+    current_user: User = Depends(require_roles(*ADMIN_ROLES)),
     db: Session = Depends(get_db),
 ) -> User:
     user = db.scalar(
@@ -684,32 +888,50 @@ def update_user(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    caller_role_name = _get_caller_role_name(db, current_user)
+    if caller_role_name == "branch_admin" and user.branch_id != current_user.branch_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Branch admin can only update users in their own branch",
+        )
+
     old_snapshot = _serialize_user(user)
 
-    if payload.role_id is not None:
-        role = db.scalar(
-            select(Role).where(
-                Role.id == payload.role_id,
-                or_(Role.church_id.is_(None), Role.church_id == current_user.church_id),
-            )
+    target_role = db.scalar(
+        select(Role).where(
+            Role.id == (payload.role_id if payload.role_id is not None else user.role_id),
+            or_(Role.church_id.is_(None), Role.church_id == current_user.church_id),
         )
-        if role is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    )
+    if payload.role_id is not None and target_role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+
+    next_branch_id = payload.branch_id if payload.branch_id is not None else user.branch_id
+    if target_role is not None:
+        next_branch_id = _validate_branch_admin_role_assignment(
+            caller_role_name,
+            current_user,
+            target_role,
+            next_branch_id,
+        )
+
+    if payload.role_id is not None:
         user.role_id = payload.role_id
 
-    if payload.branch_id is not None:
-        branch = db.scalar(
-            select(Branch).where(
-                Branch.id == payload.branch_id,
-                Branch.church_id == current_user.church_id,
+    if payload.branch_id is not None or caller_role_name == "branch_admin":
+        if next_branch_id is not None:
+            branch = db.scalar(
+                select(Branch).where(
+                    Branch.id == next_branch_id,
+                    Branch.church_id == current_user.church_id,
+                )
             )
-        )
-        if branch is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Branch does not belong to this church",
-            )
-        user.branch_id = payload.branch_id
+            if branch is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Branch does not belong to this church",
+                )
+        user.branch_id = next_branch_id
 
     if payload.full_name is not None:
         user.full_name = payload.full_name.strip()

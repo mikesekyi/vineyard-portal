@@ -716,7 +716,15 @@ export default function App() {
     }
     const mainBranch = branches.find((b) => b.is_main) || branches[0];
     return mainBranch?.name || "";
-  }, [canSwitchDashboardBranches, overviewBranchFilter, me, myProfile, jwtClaims, branchNameById, branches]);
+  }, [
+    canSwitchDashboardBranches,
+    overviewBranchFilter,
+    me,
+    myProfile,
+    jwtClaims,
+    branchNameById,
+    branches,
+  ]);
 
   const appBarTitle = useMemo(() => {
     const cName = (church?.name || me?.church_name || "").trim();
@@ -1803,7 +1811,9 @@ export default function App() {
       branchIdOverride !== undefined ? branchIdOverride : reportBranchFilter;
     const activeRepType = typeOverride !== undefined ? typeOverride : reportType;
     const branchParam = activeRepBranch
-      ? `${activeRepType === "departments" || activeRepType === "voided" ? "&" : "?"}branch_id=${encodeURIComponent(activeRepBranch)}`
+      ? `${
+          activeRepType === "departments" || activeRepType === "voided" ? "&" : "?"
+        }branch_id=${encodeURIComponent(activeRepBranch)}`
       : "";
     const endpointMap = {
       daily: `/api/reports/daily${branchParam}`,
