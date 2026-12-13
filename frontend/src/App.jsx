@@ -498,6 +498,7 @@ export default function App() {
   const [myReceipts, setMyReceipts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [contribModalMode, setContribModalMode] = useState(null);
+  const [editingCategoryId, setEditingCategoryId] = useState(null);
   const [receiptModalData, setReceiptModalData] = useState(null);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryDesc, setNewCategoryDesc] = useState("");
@@ -1752,6 +1753,138 @@ export default function App() {
     }
   }
 
+  async function handleCreateCategory(e) {
+    e.preventDefault();
+    setContribMsg("");
+    const bodyPayload = JSON.stringify({
+      name: newCategoryName.trim(),
+      description: newCategoryDesc.trim() || null,
+      is_active: true,
+      show_on_member_dashboard: Boolean(newCategoryShowOnMemberDashboard),
+    });
+    try {
+      let created = null;
+      try {
+        created = await apiFetch("/api/contribution-categories", {
+          method: "POST",
+          body: bodyPayload,
+        });
+      } catch (primaryErr) {
+        if (
+          String(primaryErr.message).includes("404") ||
+          String(primaryErr.message).toLowerCase().includes("not found")
+        ) {
+          created = await apiFetch("/api/categories", {
+            method: "POST",
+            body: bodyPayload,
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
+      setEditingCategoryId(null);
+      setNewCategoryName("");
+      setNewCategoryDesc("");
+      setNewCategoryShowOnMemberDashboard(true);
+      setContribModalMode(null);
+      setContribMsg(`Added category "${created?.name || "New Category"}".`);
+      await loadContributionsData();
+      if (created?.id) setContribCategoryId(String(created.id));
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  function handleStartEditCategory(cat) {
+    if (!cat?.id) return;
+    setContribMsg("");
+    setEditingCategoryId(String(cat.id));
+    setNewCategoryName(cat.name || "");
+    setNewCategoryDesc(cat.description || "");
+    setNewCategoryShowOnMemberDashboard(cat.show_on_member_dashboard !== false);
+    setContribModalMode("edit_category");
+  }
+
+  async function handleUpdateCategory(e) {
+    e.preventDefault();
+    if (!editingCategoryId) return;
+    setContribMsg("");
+    const bodyPayload = JSON.stringify({
+      name: newCategoryName.trim(),
+      description: newCategoryDesc.trim() || null,
+      show_on_member_dashboard: Boolean(newCategoryShowOnMemberDashboard),
+    });
+
+    try {
+      try {
+        await apiFetch(`/api/contribution-categories/${editingCategoryId}`, {
+          method: "PATCH",
+          body: bodyPayload,
+        });
+      } catch (primaryErr) {
+        if (
+          String(primaryErr.message).includes("404") ||
+          String(primaryErr.message).toLowerCase().includes("not found")
+        ) {
+          await apiFetch(`/api/categories/${editingCategoryId}`, {
+            method: "PATCH",
+            body: bodyPayload,
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      setEditingCategoryId(null);
+      setNewCategoryName("");
+      setNewCategoryDesc("");
+      setNewCategoryShowOnMemberDashboard(true);
+      setContribModalMode(null);
+      setContribMsg("Category updated.");
+      await loadContributionsData();
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  async function handleToggleCategoryMemberVisibility(cat) {
+    if (!cat?.id) return;
+    setContribMsg("");
+    const currentVisible = cat.show_on_member_dashboard !== false;
+    const nextVisible = !currentVisible;
+    const bodyPayload = JSON.stringify({
+      show_on_member_dashboard: nextVisible,
+    });
+
+    try {
+      try {
+        await apiFetch(`/api/contribution-categories/${cat.id}`, {
+          method: "PATCH",
+          body: bodyPayload,
+        });
+      } catch (primaryErr) {
+        if (
+          String(primaryErr.message).includes("404") ||
+          String(primaryErr.message).toLowerCase().includes("not found")
+        ) {
+          await apiFetch(`/api/categories/${cat.id}`, {
+            method: "PATCH",
+            body: bodyPayload,
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      setContribMsg(
+        `"${cat.name}" is now ${nextVisible ? "shown to" : "hidden from"} members.`
+      );
+      await loadContributionsData();
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
   async function loadFinanceData(
     branchOverride = undefined,
     statusOverride = undefined,
@@ -2993,6 +3126,41 @@ export default function App() {
     return Array.isArray(fallback) ? fallback : [];
   }
 
+  async function loadContributionsData(overrides = {}) {
+    if (!token) return;
+    const memberFilterVal =
+      overrides.memberId !== undefined ? overrides.memberId : contribMemberFilter;
+    const categoryFilterVal =
+      overrides.categoryId !== undefined ? overrides.categoryId : contribCategoryFilter;
+
+    const params = new URLSearchParams();
+    if (memberFilterVal) params.set("member_id", memberFilterVal);
+    if (categoryFilterVal) params.set("category_id", categoryFilterVal);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+
+    const [contribRows, catList, myContribRows, myReceiptRows, mySum] = await Promise.all([
+      canViewAllContributions
+        ? apiFetch(`/api/contributions${qs}`).catch(() => [])
+        : Promise.resolve([]),
+      fetchCategoriesWithFallback(),
+      apiFetch("/api/me/contributions").catch(() => []),
+      apiFetch("/api/me/receipts").catch(() => []),
+      apiFetch("/api/me/summary").catch(() => null),
+    ]);
+    const cList = Array.isArray(contribRows) ? contribRows : [];
+    setContributions(cList);
+    if (!memberFilterVal && !categoryFilterVal) {
+      setRecentContributions(cList.slice(0, 8));
+    }
+    setCategories(catList);
+    setMyContributions(Array.isArray(myContribRows) ? myContribRows : []);
+    setMyReceipts(Array.isArray(myReceiptRows) ? myReceiptRows : []);
+    if (mySum) setMemberPortalSummary(mySum);
+    if (!contribCategoryId && catList.length > 0) {
+      setContribCategoryId(String(catList[0].id));
+    }
+  }
+
   async function handleCreateCategory(e) {
     e.preventDefault();
     setContribMsg("");
@@ -3022,6 +3190,7 @@ export default function App() {
           throw primaryErr;
         }
       }
+      setEditingCategoryId(null);
       setNewCategoryName("");
       setNewCategoryDesc("");
       setNewCategoryShowOnMemberDashboard(true);
@@ -3034,18 +3203,29 @@ export default function App() {
     }
   }
 
-  async function handleToggleCategoryMemberVisibility(cat) {
+  function handleStartEditCategory(cat) {
     if (!cat?.id) return;
     setContribMsg("");
-    const currentVisible = cat.show_on_member_dashboard !== false;
-    const nextVisible = !currentVisible;
+    setEditingCategoryId(String(cat.id));
+    setNewCategoryName(cat.name || "");
+    setNewCategoryDesc(cat.description || "");
+    setNewCategoryShowOnMemberDashboard(cat.show_on_member_dashboard !== false);
+    setContribModalMode("edit_category");
+  }
+
+  async function handleUpdateCategory(e) {
+    e.preventDefault();
+    if (!editingCategoryId) return;
+    setContribMsg("");
     const bodyPayload = JSON.stringify({
-      show_on_member_dashboard: nextVisible,
+      name: newCategoryName.trim(),
+      description: newCategoryDesc.trim() || null,
+      show_on_member_dashboard: Boolean(newCategoryShowOnMemberDashboard),
     });
 
     try {
       try {
-        await apiFetch(`/api/contribution-categories/${cat.id}`, {
+        await apiFetch(`/api/contribution-categories/${editingCategoryId}`, {
           method: "PATCH",
           body: bodyPayload,
         });
@@ -3054,7 +3234,7 @@ export default function App() {
           String(primaryErr.message).includes("404") ||
           String(primaryErr.message).toLowerCase().includes("not found")
         ) {
-          await apiFetch(`/api/categories/${cat.id}`, {
+          await apiFetch(`/api/categories/${editingCategoryId}`, {
             method: "PATCH",
             body: bodyPayload,
           });
@@ -3063,9 +3243,12 @@ export default function App() {
         }
       }
 
-      setContribMsg(
-        `"${cat.name}" is now ${nextVisible ? "shown to" : "hidden from"} members.`
-      );
+      setEditingCategoryId(null);
+      setNewCategoryName("");
+      setNewCategoryDesc("");
+      setNewCategoryShowOnMemberDashboard(true);
+      setContribModalMode(null);
+      setContribMsg("Category updated.");
       await loadContributionsData();
     } catch (err) {
       setContribMsg(err.message);
@@ -4835,21 +5018,35 @@ export default function App() {
                 }}
                 contribMsg={contribMsg}
                 contribModalMode={contribModalMode}
+                editingCategoryId={editingCategoryId}
                 onOpenModalMode={(mode) => {
                   if (mode === "category") {
+                    setEditingCategoryId(null);
+                    setNewCategoryName("");
+                    setNewCategoryDesc("");
                     setNewCategoryShowOnMemberDashboard(true);
                   }
                   setContribModalMode(mode);
                 }}
-                onCloseModalMode={() => setContribModalMode(null)}
+                onCloseModalMode={() => {
+                  setEditingCategoryId(null);
+                  setContribModalMode(null);
+                }}
                 onOpenAddCategoryModal={() => {
+                  setEditingCategoryId(null);
+                  setNewCategoryName("");
+                  setNewCategoryDesc("");
                   setNewCategoryShowOnMemberDashboard(true);
                   setContribModalMode("category");
                 }}
-                onCloseContribModal={() => setContribModalMode(null)}
+                onCloseContribModal={() => {
+                  setEditingCategoryId(null);
+                  setContribModalMode(null);
+                }}
                 onOpenRecordContributionModal={handleOpenRecordContributionModal}
                 onCreateCategory={handleCreateCategory}
-                onToggleCategoryMemberVisibility={handleToggleCategoryMemberVisibility}
+                onStartEditCategory={handleStartEditCategory}
+                onUpdateCategory={handleUpdateCategory}
                 newCategoryName={newCategoryName}
                 onChangeNewCategoryName={setNewCategoryName}
                 newCategoryDesc={newCategoryDesc}

@@ -67,6 +67,9 @@ def _serialize_category(cat: ContributionCategory) -> dict:
         "name": cat.name,
         "description": cat.description,
         "is_active": cat.is_active,
+        "show_on_member_dashboard": bool(
+            getattr(cat, "show_on_member_dashboard", True)
+        ),
     }
 
 
@@ -332,6 +335,7 @@ def create_category(
         name=payload.name.strip(),
         description=payload.description.strip() if payload.description else None,
         is_active=payload.is_active,
+        show_on_member_dashboard=payload.show_on_member_dashboard,
     )
     db.add(category)
 
@@ -387,6 +391,8 @@ def update_category(
         category.description = payload.description.strip() or None
     if payload.is_active is not None:
         category.is_active = payload.is_active
+    if payload.show_on_member_dashboard is not None:
+        category.show_on_member_dashboard = payload.show_on_member_dashboard
 
     try:
         db.flush()

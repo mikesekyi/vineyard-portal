@@ -10,12 +10,14 @@ class ContributionCategoryCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     description: Optional[str] = None
     is_active: bool = True
+    show_on_member_dashboard: bool = True
 
 
 class ContributionCategoryUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     description: Optional[str] = None
     is_active: Optional[bool] = None
+    show_on_member_dashboard: Optional[bool] = None
 
 
 class ContributionCategoryResponse(BaseModel):
@@ -24,6 +26,7 @@ class ContributionCategoryResponse(BaseModel):
     name: str
     description: Optional[str] = None
     is_active: bool
+    show_on_member_dashboard: bool = True
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -59,8 +62,12 @@ class ContributionCreate(BaseModel):
     def validate_contributor(self) -> "ContributionCreate":
         if self.contributor_type == "member" and self.member_id is None:
             raise ValueError("member_id is required when contributor_type is 'member'")
-        if self.contributor_type == "external" and not (self.contributor_name and self.contributor_name.strip()):
-            raise ValueError("contributor_name is required when contributor_type is 'external'")
+        if self.contributor_type == "external" and not (
+            self.contributor_name and self.contributor_name.strip()
+        ):
+            raise ValueError(
+                "contributor_name is required when contributor_type is 'external'"
+            )
         return self
 
 
@@ -71,12 +78,16 @@ class ContributionVoidRequest(BaseModel):
 class ContributionReplaceRequest(BaseModel):
     void_reason: str = Field(..., min_length=3, max_length=1000)
     branch_id: Optional[uuid.UUID] = None
-    contributor_type: Optional[str] = Field(default=None, pattern="^(member|anonymous|external)$")
+    contributor_type: Optional[str] = Field(
+        default=None, pattern="^(member|anonymous|external)$"
+    )
     member_id: Optional[uuid.UUID] = None
     contributor_name: Optional[str] = Field(default=None, max_length=255)
     department_id: Optional[uuid.UUID] = None
     category_id: Optional[uuid.UUID] = None
-    amount: Optional[Decimal] = Field(default=None, gt=Decimal("0.00"), max_digits=12, decimal_places=2)
+    amount: Optional[Decimal] = Field(
+        default=None, gt=Decimal("0.00"), max_digits=12, decimal_places=2
+    )
     payment_method: Optional[str] = Field(default=None, min_length=1, max_length=50)
     transaction_date: Optional[date] = None
     reference_number: Optional[str] = Field(default=None, max_length=100)

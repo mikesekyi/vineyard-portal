@@ -29,7 +29,9 @@ export default function ContributionsTab({
   onCloseContribModal,
   onOpenRecordContributionModal,
   onCreateCategory,
-  onToggleCategoryMemberVisibility,
+  onStartEditCategory,
+  onUpdateCategory,
+  editingCategoryId,
   newCategoryName,
   onChangeNewCategoryName,
   newCategoryDesc,
@@ -138,6 +140,17 @@ export default function ContributionsTab({
     });
   }, [members, memberDropdownSearch]);
 
+  const selectedFilterCategoryObj = useMemo(
+    () =>
+      (categories || []).find((cat) => String(cat.id) === String(contribCategoryFilter)) || null,
+    [categories, contribCategoryFilter]
+  );
+
+  const isEditingCategory = contribModalMode === "edit_category" || Boolean(editingCategoryId);
+  const handleCategoryFormSubmit = isEditingCategory
+    ? onUpdateCategory || onCreateCategory
+    : onCreateCategory;
+
   return (
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -187,18 +200,32 @@ export default function ContributionsTab({
           ))}
         </select>
 
-        <select
-          value={contribCategoryFilter}
-          onChange={(e) => onChangeContribCategoryFilter(e.target.value)}
-          className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
-        >
-          <option value="">All Categories</option>
-          {(categories || []).map((cat) => (
-            <option key={cat.id} value={cat.id}>
-              {cat.name}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <select
+            value={contribCategoryFilter}
+            onChange={(e) => onChangeContribCategoryFilter(e.target.value)}
+            className="flex-1 sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
+          >
+            <option value="">All Categories</option>
+            {(categories || []).map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {cat.name}
+              </option>
+            ))}
+          </select>
+
+          {canManageCategories &&
+            selectedFilterCategoryObj &&
+            typeof onStartEditCategory === "function" && (
+              <button
+                type="button"
+                onClick={() => onStartEditCategory(selectedFilterCategoryObj)}
+                className="px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100 shrink-0"
+              >
+                Edit {selectedFilterCategoryObj.name}
+              </button>
+            )}
+        </div>
 
         {(contribMemberFilter || contribCategoryFilter) && (
           <button
@@ -214,45 +241,29 @@ export default function ContributionsTab({
         )}
       </div>
 
+      {canManageCategories &&
+        typeof onStartEditCategory === "function" &&
+        (categories || []).length > 0 && (
+          <div className="bg-white rounded-xl border border-emerald-100 p-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <span className="font-semibold text-emerald-900">Categories:</span>
+            {(categories || []).map((cat) => (
+              <div key={cat.id} className="inline-flex items-center gap-1.5 text-emerald-950">
+                <span>{cat.name}</span>
+                <button
+                  type="button"
+                  onClick={() => onStartEditCategory(cat)}
+                  className="text-emerald-700 font-medium underline hover:text-emerald-900"
+                >
+                  Edit
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
       {contribMsg && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
           {contribMsg}
-        </div>
-      )}
-
-      {(categories || []).length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {categories.map((cat) => {
-            const visibleOnMember = cat.show_on_member_dashboard !== false;
-            return (
-              <div
-                key={cat.id}
-                className="text-xs font-medium px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-900 inline-flex items-center gap-1.5"
-              >
-                <span>{cat.name}</span>
-                {canManageCategories && typeof onToggleCategoryMemberVisibility === "function" ? (
-                  <button
-                    type="button"
-                    onClick={() => onToggleCategoryMemberVisibility(cat)}
-                    title="Toggle visibility on member dashboard"
-                    className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold cursor-pointer ${
-                      visibleOnMember
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
-                        : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
-                    }`}
-                  >
-                    {visibleOnMember ? "Shown to members • Hide" : "Hidden from members • Show"}
-                  </button>
-                ) : (
-                  !visibleOnMember && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                      Hidden from members
-                    </span>
-                  )
-                )}
-              </div>
-            );
-          })}
         </div>
       )}
 
@@ -635,72 +646,75 @@ export default function ContributionsTab({
         </div>
       )}
 
-      {contribModalMode === "category" && canManageCategories && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
-          <form
-            onSubmit={onCreateCategory}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">
-                Add Contribution Category
-              </h3>
-              <button
-                type="button"
-                onClick={triggerCloseModal}
-                className="text-xs text-emerald-700 underline"
-              >
-                Cancel
-              </button>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">Category Name</label>
-              <input
-                type="text"
-                required
-                value={newCategoryName}
-                onChange={(e) => onChangeNewCategoryName(e.target.value)}
-                placeholder="e.g., Welfare Fund, Youth Ministry"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-emerald-800">
-                Description (Optional)
+      {(contribModalMode === "category" || contribModalMode === "edit_category") &&
+        canManageCategories && (
+          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+            <form
+              onSubmit={handleCategoryFormSubmit}
+              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-base text-emerald-950">
+                  {isEditingCategory
+                    ? "Edit Contribution Category"
+                    : "Add Contribution Category"}
+                </h3>
+                <button
+                  type="button"
+                  onClick={triggerCloseModal}
+                  className="text-xs text-emerald-700 underline"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Category Name</label>
+                <input
+                  type="text"
+                  required
+                  value={newCategoryName}
+                  onChange={(e) => onChangeNewCategoryName(e.target.value)}
+                  placeholder="e.g., Welfare Fund, Youth Ministry"
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Description (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={newCategoryDesc}
+                  onChange={(e) => onChangeNewCategoryDesc(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-emerald-900">
+                <input
+                  type="checkbox"
+                  checked={effectiveShowOnMemberDashboard}
+                  onChange={(e) => handleToggleShowOnMemberDashboard(e.target.checked)}
+                />
+                <span>Show this category on member dashboard</span>
               </label>
-              <input
-                type="text"
-                value={newCategoryDesc}
-                onChange={(e) => onChangeNewCategoryDesc(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
-            <label className="flex items-center gap-2 text-xs text-emerald-900">
-              <input
-                type="checkbox"
-                checked={effectiveShowOnMemberDashboard}
-                onChange={(e) => handleToggleShowOnMemberDashboard(e.target.checked)}
-              />
-              <span>Show this category on member dashboard</span>
-            </label>
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
-              <button
-                type="button"
-                onClick={triggerCloseModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-              >
-                Add Category
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={triggerCloseModal}
+                  className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                >
+                  {isEditingCategory ? "Save Changes" : "Add Category"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
     </section>
   );
 }
