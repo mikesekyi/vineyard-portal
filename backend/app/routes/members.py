@@ -110,8 +110,8 @@ def _serialize_member(member: Member) -> dict:
         "church_id": str(member.church_id),
         "branch_id": str(member.branch_id),
         "user_id": str(member.user_id) if member.user_id else None,
-        "family_id": str(member.family_id) if member.family_id else None,
-        "family_role": member.family_role,
+        "family_id": str(member.family_id) if getattr(member, "family_id", None) else None,
+        "family_role": getattr(member, "family_role", None),
         "first_name": member.first_name,
         "last_name": member.last_name,
         "phone": member.phone,
@@ -126,14 +126,15 @@ def _serialize_member(member: Member) -> dict:
 
 
 def _attach_family_context(db: Session, member: Member, church_id: uuid.UUID) -> Member:
-    if member.family_id is None:
+    family_id = getattr(member, "family_id", None)
+    if family_id is None:
         setattr(member, "family_name", None)
         setattr(member, "family_members", [])
         return member
 
     fg = db.scalar(
         select(FamilyGroup).where(
-            FamilyGroup.id == member.family_id,
+            FamilyGroup.id == family_id,
             FamilyGroup.church_id == church_id,
         )
     )
@@ -143,7 +144,7 @@ def _attach_family_context(db: Session, member: Member, church_id: uuid.UUID) ->
         db.scalars(
             select(Member)
             .where(
-                Member.family_id == member.family_id,
+                Member.family_id == family_id,
                 Member.church_id == church_id,
                 Member.id != member.id,
             )
@@ -156,7 +157,7 @@ def _attach_family_context(db: Session, member: Member, church_id: uuid.UUID) ->
             first_name=rel.first_name,
             last_name=rel.last_name,
             full_name=f"{rel.first_name} {rel.last_name}".strip(),
-            family_role=rel.family_role,
+            family_role=getattr(rel, "family_role", None),
             date_of_birth=rel.date_of_birth,
             gender=rel.gender,
             phone=rel.phone,
@@ -631,6 +632,7 @@ def import_members_from_csv(
             date_of_birth=dob_parsed,
             address=clean_address,
             membership_status=status_raw,
+            qr_token=secrets.token_urlsafe(12),
         )
         db.add(member)
 
@@ -686,12 +688,15 @@ def import_members_from_csv(
                     user_id=existing_user.id,
                     member_id=member.id,
                 )
-                send_member_invite_via_brevo(
-                    member_name=f"{first_name} {last_name}".strip(),
-                    invite_url=invite_url,
-                    email=clean_email,
-                    phone=phone,
-                )
+                try:
+                    send_member_invite_via_brevo(
+                        member_name=f"{first_name} {last_name}".strip(),
+                        invite_url=invite_url,
+                        email=clean_email,
+                        phone=phone,
+                    )
+                except Exception:
+                    pass
 
         serialized = _serialize_member(member)
         if invite_url:
@@ -776,15 +781,19 @@ def create_member(
 ) -> Member:
     _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
 
-    if payload.family_id is not None:
-        _ensure_family_group_in_church(db, payload.family_id, current_user.church_id)
+    raw_family_id = getattr(payload, "family_id", None)
+    if raw_family_id is not None:
+        _ensure_family_group_in_church(db, raw_family_id, current_user.church_id)
 
     explicit_user: User | None = None
     if payload.user_id is not None:
         explicit_user = _ensure_user_in_church(db, payload.user_id, current_user.church_id)
 
+    raw_family_role = getattr(payload, "family_role", None)
     clean_family_role = (
-        payload.family_role.strip().lower() if payload.family_role and payload.family_role.strip() else None
+        raw_family_role.strip().lower()
+        if isinstance(raw_family_role, str) and raw_family_role.strip()
+        else None
     )
     is_dependent_without_login = (
         clean_family_role in DEPENDENT_FAMILY_ROLES and explicit_user is None
@@ -797,7 +806,7 @@ def create_member(
         church_id=current_user.church_id,
         branch_id=payload.branch_id,
         user_id=explicit_user.id if explicit_user else None,
-        family_id=payload.family_id,
+        family_id=raw_family_id,
         family_role=clean_family_role,
         first_name=payload.first_name.strip(),
         last_name=payload.last_name.strip(),
@@ -807,6 +816,7 @@ def create_member(
         date_of_birth=payload.date_of_birth,
         address=payload.address.strip() if payload.address else None,
         membership_status=payload.membership_status.strip(),
+        qr_token=secrets.token_urlsafe(12),
     )
     db.add(member)
 
@@ -863,12 +873,19 @@ def create_member(
             linked_user.must_change_password = True
 
         member.user_id = linked_user.id
-        invite_url = create_member_invite_link(
-            db,
-            church_id=current_user.church_id,
-            user_id=linked_user.id,
-            member_id=member.id,
-        )
+        try:
+            invite_url = create_member_invite_link(
+                db,
+                church_id=current_user.church_id,
+                user_id=linked_user.id,
+                member_id=member.id,
+            )
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Could not generate a unique member invite token",
+            )
 
     db.add(
         AuditLog(
@@ -881,17 +898,28 @@ def create_member(
             new_value=_serialize_member(member),
         )
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Database constraint conflict while saving member",
+        )
+
     db.refresh(member)
     _attach_family_context(db, member, current_user.church_id)
 
     if invite_url:
-        send_member_invite_via_brevo(
-            member_name=f"{member.first_name} {member.last_name}",
-            invite_url=invite_url,
-            email=member.email,
-            phone=member.phone,
-        )
+        try:
+            send_member_invite_via_brevo(
+                member_name=f"{member.first_name} {member.last_name}",
+                invite_url=invite_url,
+                email=member.email,
+                phone=member.phone,
+            )
+        except Exception:
+            pass
         setattr(member, "invite_url", invite_url)
 
     return member
@@ -918,10 +946,10 @@ def update_member(
     if payload.branch_id is not None:
         _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
         member.branch_id = payload.branch_id
-    if payload.family_id is not None:
+    if getattr(payload, "family_id", None) is not None:
         _ensure_family_group_in_church(db, payload.family_id, current_user.church_id)
         member.family_id = payload.family_id
-    if payload.family_role is not None:
+    if getattr(payload, "family_role", None) is not None:
         member.family_role = payload.family_role.strip().lower() or None
     if payload.user_id is not None:
         _ensure_user_in_church(db, payload.user_id, current_user.church_id)
