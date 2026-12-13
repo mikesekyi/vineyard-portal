@@ -270,6 +270,8 @@ export function WelfareTab({
   branches,
   isBranchScopedUser = false,
   scopedBranchId = "",
+  canSwitchBranches = false,
+  activeBranchId = "",
   welfareBranchId,
   onChangeWelfareBranchId,
   members,
@@ -330,6 +332,12 @@ export function WelfareTab({
   }, [branches]);
 
   const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
+  const effectiveBranchFilter = lockedBranchId
+    ? lockedBranchId
+    : canSwitchBranches && activeBranchId
+    ? String(activeBranchId)
+    : "";
+
   const lockedBranchDisplayName = lockedBranchId
     ? branchNameById[lockedBranchId] ||
       (branches || []).find((b) => String(b.id) === lockedBranchId)?.name ||
@@ -344,9 +352,22 @@ export function WelfareTab({
     return map;
   }, [members]);
 
+  const branchScopedReports = useMemo(() => {
+    const list = Array.isArray(welfareReports) ? welfareReports : [];
+    if (!effectiveBranchFilter) return list;
+    return list.filter((w) => {
+      const reportBranch = String(w?.branch_id || "");
+      if (reportBranch) {
+        return reportBranch === effectiveBranchFilter;
+      }
+      const linked = w?.member_id ? memberById[String(w.member_id)] : null;
+      return linked ? String(linked.branch_id || "") === effectiveBranchFilter : false;
+    });
+  }, [welfareReports, effectiveBranchFilter, memberById]);
+
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return (welfareReports || []).filter((w) => {
+    return branchScopedReports.filter((w) => {
       const norm = normalizeStatusValue(w.status);
       if (statusFilter !== "all" && norm !== statusFilter) {
         return false;
@@ -370,7 +391,7 @@ export function WelfareTab({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [welfareReports, statusFilter, searchQuery, memberById]);
+  }, [branchScopedReports, statusFilter, searchQuery, memberById]);
 
   const handleOpenContactModal = async (report) => {
     setContactError("");
@@ -568,7 +589,7 @@ export function WelfareTab({
       <div className="space-y-3">
         {filteredReports.length === 0 ? (
           <div className="bg-white rounded-xl border border-emerald-100 p-8 text-center text-sm text-emerald-800/70">
-            {(welfareReports || []).length === 0
+            {branchScopedReports.length === 0
               ? "No welfare reports recorded yet."
               : "No welfare cases match your current filter."}
           </div>
@@ -1190,7 +1211,7 @@ export function BranchesTab({
               <span className="font-semibold uppercase">
                 {church?.is_exempt ? "Exempt" : church?.billing_status || "active"}
               </span>{" "}
-              • Plan: <span className="font-semibold">{church?.plan_name || "pilot"}</span>
+- Plan: <span className="font-semibold">{church?.plan_name || "pilot"}</span>
             </p>
           </div>
           {church?.is_exempt && (
