@@ -369,7 +369,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
       setInvoiceNumber("");
       setInvoiceNotes("");
       setNotice(`Issued invoice ${created.invoice_number}. Preview, print PDF, or share below.`);
-      setRecipientContact("");
+      setRecipientContact(created.church_contact || "");
       setPreviewInvoice(created);
       await loadPlatformData(adminKey, selectedChurchId);
     } catch (err) {
@@ -389,7 +389,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
           advance_billing_cycle: false,
         }),
       });
-      setRecipientContact("");
+      setRecipientContact(updated.church_contact || "");
       setPreviewInvoice(updated);
       setNotice(`Invoice ${updated.invoice_number} is now issued.`);
       await loadPlatformData(adminKey, String(inv.church_id));
@@ -420,11 +420,23 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
     }
   }
 
+  function resolveInvoiceCustomerInfo(inv) {
+    const matchingChurch = churches.find((c) => String(c.id) === String(inv.church_id));
+    return {
+      name: inv.church_name || matchingChurch?.name || "Church",
+      address: inv.church_address || matchingChurch?.address || "Not specified",
+      contact: inv.church_contact || matchingChurch?.contact || "Not specified",
+    };
+  }
+
   function formatInvoiceShareText(inv) {
+    const customer = resolveInvoiceCustomerInfo(inv);
     const formattedAmt = formatMoney(inv.amount, inv.currency || "GHS");
     return [
       `MS Technologies — Invoice ${inv.invoice_number}`,
-      `Billed To: ${inv.church_name} (The VineYard)`,
+      `Invoice to: "${customer.name}"`,
+      `Address: ${customer.address}`,
+      `Contact: ${customer.contact}`,
       `Plan: ${String(inv.plan_name || "pilot").toUpperCase()} (${inv.billing_cycle || "monthly"})`,
       `Billing Period: ${inv.period_start} to ${inv.period_end}`,
       `Due Date: ${inv.due_date}`,
@@ -438,6 +450,7 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
 
   function handlePrintInvoicePdf(inv) {
     if (!inv) return;
+    const customer = resolveInvoiceCustomerInfo(inv);
     const formattedAmt = escapeHtml(formatMoney(inv.amount, inv.currency || "GHS"));
     const logoUrl = escapeHtml(`${window.location.origin}/favicon.jpeg`);
     const extraRate = getExtraBranchRate(
@@ -509,20 +522,16 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
               color: #475569;
               margin-top: 2px;
             }
-            .client-block {
+            .product-block {
               display: flex;
               align-items: center;
               gap: 10px;
               text-align: right;
             }
-            .client-name {
+            .product-name {
               font-size: 15px;
               font-weight: 700;
               color: #064e3b;
-            }
-            .client-sub {
-              font-size: 11px;
-              color: #047857;
             }
             .vineyard-logo {
               width: 40px;
@@ -531,11 +540,28 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
               object-fit: cover;
               border: 1px solid #d1fae5;
             }
+            .invoice-to-box {
+              margin-top: 16px;
+              padding: 12px 14px;
+              border: 1px solid #e2e8f0;
+              border-radius: 8px;
+              background: #ffffff;
+              font-size: 12px;
+            }
+            .invoice-to-title {
+              font-size: 13px;
+              font-weight: 700;
+              color: #0f172a;
+            }
+            .invoice-to-line {
+              color: #334155;
+              margin-top: 3px;
+            }
             .meta-grid {
               display: grid;
               grid-template-columns: repeat(3, 1fr);
               gap: 12px;
-              margin-top: 18px;
+              margin-top: 14px;
               background: #f8fafc;
               padding: 14px;
               border-radius: 8px;
@@ -577,15 +603,20 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
             <div class="header-row">
               <div>
                 <div class="vendor-name">MS Technologies</div>
-                <div class="vendor-sub">Subscription Invoice • ${escapeHtml(inv.invoice_number)}</div>
+                <div class="vendor-sub">Invoice #${escapeHtml(inv.invoice_number)} • Issued ${escapeHtml(
+                  String(inv.issued_at || inv.created_at || "").slice(0, 10) || todayIso
+                )}</div>
               </div>
-              <div class="client-block">
-                <div>
-                  <div class="client-name">The VineYard</div>
-                  <div class="client-sub">${escapeHtml(inv.church_name)}</div>
-                </div>
+              <div class="product-block">
+                <div class="product-name">The VineYard</div>
                 <img src="${logoUrl}" alt="The VineYard logo" class="vineyard-logo" />
               </div>
+            </div>
+
+            <div class="invoice-to-box">
+              <div class="invoice-to-title">Invoice to: &quot;${escapeHtml(customer.name)}&quot;</div>
+              <div class="invoice-to-line"><strong>Address:</strong> ${escapeHtml(customer.address)}</div>
+              <div class="invoice-to-line"><strong>Contact:</strong> ${escapeHtml(customer.contact)}</div>
             </div>
 
             <div class="meta-grid">
@@ -674,8 +705,9 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
   }
 
   function handleShareViaEmail(inv) {
+    const customer = resolveInvoiceCustomerInfo(inv);
     const subject = encodeURIComponent(
-      `MS Technologies Invoice ${inv.invoice_number} — ${inv.church_name}`
+      `MS Technologies Invoice ${inv.invoice_number} — ${customer.name}`
     );
     const body = encodeURIComponent(formatInvoiceShareText(inv));
     const to = encodeURIComponent((recipientContact || "").trim());
@@ -1223,7 +1255,10 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
                           <button
                             type="button"
                             onClick={() => {
-                              setRecipientContact("");
+                              const info = resolveInvoiceCustomerInfo(inv);
+                              setRecipientContact(
+                                info.contact !== "Not specified" ? info.contact : ""
+                              );
                               setPreviewInvoice(inv);
                             }}
                             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium"
@@ -1262,164 +1297,179 @@ export default function PlatformAdminConsole({ apiBaseUrl, onExitConsole }) {
         )}
 
         {/* Invoice Preview, PDF Print & Share Modal */}
-        {previewInvoice && (
-          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-            <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto">
-              {/* Top Header: MS Technologies on Left, The VineYard + Logo on Right */}
-              <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
-                <div>
-                  <div className="text-xl font-extrabold tracking-tight text-slate-950">
-                    MS Technologies
-                  </div>
-                  <div className="text-xs text-slate-600 mt-0.5">
-                    Invoice #{previewInvoice.invoice_number} • Issued{" "}
-                    {String(previewInvoice.issued_at || previewInvoice.created_at || "").slice(
-                      0,
-                      10
-                    ) || todayIso}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5 text-right">
+        {previewInvoice && (() => {
+          const customer = resolveInvoiceCustomerInfo(previewInvoice);
+          return (
+            <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+              <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+                {/* Company on Left, The VineYard + Logo on Right */}
+                <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-4">
                   <div>
-                    <div className="text-sm font-bold text-emerald-950">The VineYard</div>
-                    <div className="text-xs text-emerald-700">{previewInvoice.church_name}</div>
+                    <div className="text-xl font-extrabold tracking-tight text-slate-950">
+                      MS Technologies
+                    </div>
+                    <div className="text-xs text-slate-600 mt-0.5">
+                      Invoice #{previewInvoice.invoice_number} • Issued{" "}
+                      {String(previewInvoice.issued_at || previewInvoice.created_at || "").slice(
+                        0,
+                        10
+                      ) || todayIso}
+                    </div>
                   </div>
-                  <VineYardLogoBadge size={38} />
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 rounded-xl p-3.5 text-xs">
-                <div>
-                  <span className="text-slate-500 block">Plan &amp; Cycle</span>
-                  <span className="font-semibold text-slate-900 capitalize">
-                    {previewInvoice.plan_name} ({previewInvoice.billing_cycle || "monthly"})
-                  </span>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span className="text-sm font-bold text-emerald-950">The VineYard</span>
+                    <VineYardLogoBadge size={38} />
+                  </div>
                 </div>
-                <div>
-                  <span className="text-slate-500 block">Billing Cycle Period</span>
-                  <span className="font-semibold text-slate-900">
-                    {previewInvoice.period_start} → {previewInvoice.period_end}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block">Due Date / Status</span>
-                  <span className="font-semibold text-slate-900 capitalize">
-                    {previewInvoice.due_date} • {previewInvoice.status}
-                  </span>
-                </div>
-              </div>
 
-              <div className="border border-slate-200 rounded-xl overflow-hidden text-sm">
-                <table className="w-full text-left">
-                  <thead className="bg-emerald-50 text-xs text-emerald-950">
-                    <tr>
-                      <th className="py-2.5 px-4">Item</th>
-                      <th className="py-2.5 px-4 text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="border-t border-slate-100">
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-slate-900 capitalize">
-                          {previewInvoice.plan_name} Subscription —{" "}
-                          {previewInvoice.billing_cycle || "monthly"}
-                        </div>
-                        <div className="text-xs text-slate-600 mt-0.5">
-                          Branches: {previewInvoice.active_branch_count ?? 1}
-                          {(previewInvoice.extra_branches ?? 0) > 0
-                            ? ` (+${previewInvoice.extra_branches} extra >10 branches @ ${getExtraBranchRate(
-                                previewInvoice.plan_name,
-                                previewInvoice.billing_cycle,
-                                previewInvoice.active_branch_count ?? 1
-                              )} each)`
-                            : ""}
-                        </div>
-                        {previewInvoice.notes && (
-                          <div className="text-xs text-slate-500 mt-0.5">
-                            {previewInvoice.notes}
+                {/* Invoice To: Church Name, Address & Contact */}
+                <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/70 space-y-1 text-xs">
+                  <div className="text-sm font-bold text-slate-950">
+                    Invoice to: &quot;{customer.name}&quot;
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="font-semibold text-slate-800">Address:</span>{" "}
+                    {customer.address}
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="font-semibold text-slate-800">Contact:</span>{" "}
+                    {customer.contact}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 rounded-xl p-3.5 text-xs">
+                  <div>
+                    <span className="text-slate-500 block">Plan &amp; Cycle</span>
+                    <span className="font-semibold text-slate-900 capitalize">
+                      {previewInvoice.plan_name} ({previewInvoice.billing_cycle || "monthly"})
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Billing Cycle Period</span>
+                    <span className="font-semibold text-slate-900">
+                      {previewInvoice.period_start} → {previewInvoice.period_end}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Due Date / Status</span>
+                    <span className="font-semibold text-slate-900 capitalize">
+                      {previewInvoice.due_date} • {previewInvoice.status}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="border border-slate-200 rounded-xl overflow-hidden text-sm">
+                  <table className="w-full text-left">
+                    <thead className="bg-emerald-50 text-xs text-emerald-950">
+                      <tr>
+                        <th className="py-2.5 px-4">Item</th>
+                        <th className="py-2.5 px-4 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="border-t border-slate-100">
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-slate-900 capitalize">
+                            {previewInvoice.plan_name} Subscription —{" "}
+                            {previewInvoice.billing_cycle || "monthly"}
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-bold text-slate-950">
-                        {formatMoney(previewInvoice.amount, previewInvoice.currency || "GHS")}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Share with Contacts */}
-              <div className="space-y-2 border-t border-slate-200 pt-4">
-                <label
-                  htmlFor="invoice-contact-input"
-                  className="block text-xs font-semibold text-slate-800"
-                >
-                  Share with Contact (Phone / WhatsApp or Email — Optional)
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    id="invoice-contact-input"
-                    type="text"
-                    value={recipientContact}
-                    onChange={(e) => setRecipientContact(e.target.value)}
-                    placeholder="e.g., +233... or billing@church.org"
-                    className="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleShareViaWhatsApp(previewInvoice)}
-                    className="px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium"
-                  >
-                    Share WhatsApp
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleShareViaEmail(previewInvoice)}
-                    className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium"
-                  >
-                    Share Email
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyInvoiceSummary(previewInvoice)}
-                    className="px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-medium"
-                  >
-                    Copy Text
-                  </button>
+                          <div className="text-xs text-slate-600 mt-0.5">
+                            Branches: {previewInvoice.active_branch_count ?? 1}
+                            {(previewInvoice.extra_branches ?? 0) > 0
+                              ? ` (+${previewInvoice.extra_branches} extra >10 branches @ ${getExtraBranchRate(
+                                  previewInvoice.plan_name,
+                                  previewInvoice.billing_cycle,
+                                  previewInvoice.active_branch_count ?? 1
+                                )} each)`
+                              : ""}
+                          </div>
+                          {previewInvoice.notes && (
+                            <div className="text-xs text-slate-500 mt-0.5">
+                              {previewInvoice.notes}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-bold text-slate-950">
+                          {formatMoney(previewInvoice.amount, previewInvoice.currency || "GHS")}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewInvoice(null)}
-                  className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Close Preview
-                </button>
-                <div className="flex items-center gap-2">
-                  {previewInvoice.status === "draft" && (
+                {/* Share with Contacts */}
+                <div className="space-y-2 border-t border-slate-200 pt-4">
+                  <label
+                    htmlFor="invoice-contact-input"
+                    className="block text-xs font-semibold text-slate-800"
+                  >
+                    Share with Contact (Phone / WhatsApp or Email — Optional)
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      id="invoice-contact-input"
+                      type="text"
+                      value={recipientContact}
+                      onChange={(e) => setRecipientContact(e.target.value)}
+                      placeholder="e.g., +233... or billing@church.org"
+                      className="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900"
+                    />
                     <button
                       type="button"
-                      onClick={() => handleIssueDraftInvoice(previewInvoice)}
-                      className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-medium"
+                      onClick={() => handleShareViaWhatsApp(previewInvoice)}
+                      className="px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium"
                     >
-                      Issue Invoice
+                      Share WhatsApp
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => handleShareViaEmail(previewInvoice)}
+                      className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium"
+                    >
+                      Share Email
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyInvoiceSummary(previewInvoice)}
+                      className="px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-medium"
+                    >
+                      Copy Text
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => handlePrintInvoicePdf(previewInvoice)}
-                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                    onClick={() => setPreviewInvoice(null)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
-                    Print / Save as PDF
+                    Close Preview
                   </button>
+                  <div className="flex items-center gap-2">
+                    {previewInvoice.status === "draft" && (
+                      <button
+                        type="button"
+                        onClick={() => handleIssueDraftInvoice(previewInvoice)}
+                        className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-medium"
+                      >
+                        Issue Invoice
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handlePrintInvoicePdf(previewInvoice)}
+                      className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                    >
+                      Print / Save as PDF
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

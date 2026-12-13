@@ -125,6 +125,28 @@ def _parse_iso_date(raw: Optional[str]) -> date | None:
         return None
 
 
+def _resolve_church_contact(db: Session, church: Church) -> tuple[str | None, str | None]:
+    address = (getattr(church, "address", None) or "").strip() or None
+    phone = (getattr(church, "phone", None) or "").strip()
+    email = (getattr(church, "email", None) or "").strip()
+
+    if not address or not phone:
+        main_branch = db.scalar(
+            select(Branch)
+            .where(Branch.church_id == church.id)
+            .order_by(Branch.is_main.desc(), Branch.created_at.asc())
+        )
+        if main_branch is not None:
+            if not address and getattr(main_branch, "address", None):
+                address = str(main_branch.address).strip() or None
+            if not phone and getattr(main_branch, "phone", None):
+                phone = str(main_branch.phone).strip()
+
+    contact_parts = [part for part in (phone, email) if part]
+    contact = " • ".join(contact_parts) if contact_parts else None
+    return address, contact
+
+
 def _sync_plan_with_branch_count(db: Session, church: Church, branch_count: int) -> bool:
     """Promote growth churches automatically to enterprise when active branches reach 5+."""
     current_plan = (church.plan_name or "pilot").strip().lower()
@@ -247,6 +269,8 @@ def _auto_generate_due_draft_invoices(db: Session) -> None:
                 "id": str(uuid.uuid4()),
                 "church_id": str(church.id),
                 "church_name": church.name,
+                "church_address": info["address"],
+                "church_contact": info["contact"],
                 "invoice_number": inv_num,
                 "plan_name": plan_key,
                 "billing_cycle": cycle_key,
@@ -320,6 +344,8 @@ def _serialize_platform_church(db: Session, church: Church) -> dict:
     )
     _sync_plan_with_branch_count(db, church, branch_count)
 
+    address, contact = _resolve_church_contact(db, church)
+
     cycle_type = (getattr(church, "billing_cycle", None) or "monthly").strip().lower()
     if cycle_type not in CYCLE_MONTHS:
         cycle_type = "monthly"
@@ -335,6 +361,8 @@ def _serialize_platform_church(db: Session, church: Church) -> dict:
     return {
         "id": str(church.id),
         "name": church.name,
+        "address": address,
+        "contact": contact,
         "currency": church.currency,
         "timezone": church.timezone,
         "plan_name": plan_key,
@@ -497,6 +525,8 @@ def create_platform_invoice(
         "id": str(uuid.uuid4()),
         "church_id": str(church.id),
         "church_name": church.name,
+        "church_address": serialized["address"],
+        "church_contact": serialized["contact"],
         "invoice_number": inv_num,
         "plan_name": plan_key,
         "billing_cycle": cycle_key,
