@@ -1323,13 +1323,29 @@ export default function App() {
     setDeptMsg("");
   }
 
-  async function loadTruancyMembers(streakOverride = null) {
-    if (!token || !isGlobalAdmin) return;
+  async function loadTruancyMembers(streakOverride = null, branchOverride = undefined) {
+    if (!token || !isGlobalAdmin) {
+      setTruantMembers([]);
+      return;
+    }
     const streak = streakOverride ?? truancyStreakFilter;
-    const rows = await apiFetch(
-      `/api/attendance/truancy?missed_streak=${encodeURIComponent(streak)}`
-    ).catch(() => []);
-    setTruantMembers(Array.isArray(rows) ? rows : []);
+    const activeBr =
+      branchOverride !== undefined
+        ? branchOverride
+        : isBranchScopedUser
+        ? scopedBranchId
+        : canSwitchDashboardBranches
+        ? overviewBranchFilter
+        : "";
+    const params = new URLSearchParams();
+    params.set("missed_streak", String(streak));
+    if (activeBr) params.set("branch_id", activeBr);
+    const rows = await apiFetch(`/api/attendance/truancy?${params.toString()}`).catch(() => []);
+    const list = Array.isArray(rows) ? rows : [];
+    const scopedList = activeBr
+      ? list.filter((item) => !item.branch_id || String(item.branch_id) === String(activeBr))
+      : list;
+    setTruantMembers(scopedList);
   }
 
   async function handleFollowUpTruantMember(truant) {
@@ -1348,7 +1364,7 @@ export default function App() {
       setAttendanceMsg(
         `Created welfare follow-up for ${truant.full_name} (${truant.missed_streak} missed) and sent to welfare officer.`
       );
-      await loadTruancyMembers();
+      await loadTruancyMembers(null, effectiveSelectedBranchId);
       await loadWelfare(effectiveSelectedBranchId);
     } catch (err) {
       setAttendanceMsg(err.message);
@@ -1415,7 +1431,7 @@ export default function App() {
       setSelectedEventId("");
       setEventAttendance([]);
     }
-    await loadTruancyMembers();
+    await loadTruancyMembers(null, activeBr);
   }
 
   async function handleCopyUsherCheckInLink(ev) {
@@ -1541,7 +1557,7 @@ export default function App() {
       }
       setWelfareMsg("Welfare case updated.");
       await loadWelfare(effectiveSelectedBranchId);
-      await loadTruancyMembers();
+      await loadTruancyMembers(null, effectiveSelectedBranchId);
     } catch (err) {
       setWelfareMsg(err.message);
     }
@@ -1922,7 +1938,24 @@ export default function App() {
         setExpenseBranchId(cleanBranch);
       }
     }
-    await loadOverviewData(cleanBranch);
+
+    const tasks = [loadTruancyMembers(null, cleanBranch)];
+    if (activeTab === "overview") {
+      tasks.push(loadOverviewData(cleanBranch));
+    } else if (activeTab === "members") {
+      tasks.push(loadMembers(cleanBranch));
+    } else if (activeTab === "departments") {
+      tasks.push(loadDepartmentsAndWorkspace(null, false, cleanBranch));
+    } else if (activeTab === "events") {
+      tasks.push(loadEventsAndAttendance(null, cleanBranch));
+    } else if (activeTab === "welfare") {
+      tasks.push(loadWelfare(cleanBranch));
+    } else if (activeTab === "finance" || activeTab === "expenses") {
+      tasks.push(loadFinanceData(cleanBranch, financeStatusFilter));
+    } else if (activeTab === "reports") {
+      tasks.push(loadReportsAndAudits(cleanBranch, reportType));
+    }
+    await Promise.all(tasks);
   }
 
   async function loadReportsAndAudits(branchIdOverride = undefined, typeOverride = undefined) {
@@ -4121,16 +4154,34 @@ export default function App() {
           </span>
         </div>
 
-        {isTabLoading && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full shrink-0"
-          >
-            <SpinnerIcon className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Loading...</span>
-          </div>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {canSwitchDashboardBranches && (
+            <select
+              aria-label="Select active branch"
+              value={overviewBranchFilter}
+              onChange={(e) => applyDashboardBranchFilter(e.target.value)}
+              className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm bg-white text-emerald-950 max-w-[165px] sm:max-w-[220px]"
+            >
+              <option value="">All Branches</option>
+              {(branches || []).map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {isTabLoading && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full shrink-0"
+            >
+              <SpinnerIcon className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Loading...</span>
+            </div>
+          )}
+        </div>
       </header>
 
       {/* Printable Receipt Modal */}
@@ -4420,7 +4471,6 @@ export default function App() {
               isGlobalAdmin={isGlobalAdmin}
               roleName={roleName}
               overviewBranchFilter={overviewBranchFilter}
-              onChangeOverviewBranch={applyDashboardBranchFilter}
               branches={branches}
               church={church}
               summary={summary}
@@ -4621,7 +4671,7 @@ export default function App() {
               onRecordManualAttendance={handleRecordManualAttendance}
               onChangeTruancyStreakFilter={(nextStreak) => {
                 setTruancyStreakFilter(nextStreak);
-                loadTruancyMembers(nextStreak);
+                loadTruancyMembers(nextStreak, effectiveSelectedBranchId);
               }}
               onFollowUpTruantMember={handleFollowUpTruantMember}
             />

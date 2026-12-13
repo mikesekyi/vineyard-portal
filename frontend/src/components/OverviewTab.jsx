@@ -264,7 +264,6 @@ export default function OverviewTab({
   isGlobalAdmin = false,
   roleName = "",
   overviewBranchFilter,
-  onChangeOverviewBranch,
   branches = [],
   church,
   summary,
@@ -527,33 +526,13 @@ export default function OverviewTab({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-emerald-950">Dashboard Overview</h2>
-          <p className="text-sm text-emerald-800/80">
-            {isBranchAdmin
-              ? "Live branch directory, department, and balance totals."
-              : "Live church directory, department, and balance totals."}
-          </p>
-        </div>
-
-        {canSwitchDashboardBranches && (
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-medium text-emerald-900">Branch View:</label>
-            <select
-              value={overviewBranchFilter}
-              onChange={(e) => onChangeOverviewBranch?.(e.target.value)}
-              className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs sm:text-sm bg-white text-emerald-950"
-            >
-              <option value="">All Branches (Consolidated)</option>
-              {(branches || []).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+      <div>
+        <h2 className="text-xl font-bold text-emerald-950">Dashboard Overview</h2>
+        <p className="text-sm text-emerald-800/80">
+          {isBranchAdmin
+            ? "Live branch directory, department, and balance totals."
+            : "Live church directory, department, and balance totals."}
+        </p>
       </div>
 
       {/* Top KPI Cards */}
