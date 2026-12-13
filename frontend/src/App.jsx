@@ -3945,23 +3945,6 @@ export default function App() {
                     Sign up instead
                   </button>
                 </p>
-
-                <div className="text-center pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlatformConsoleOpen(true);
-                      try {
-                        window.history.pushState({}, document.title, "/platform");
-                      } catch {
-                        // ignore history errors
-                      }
-                    }}
-                    className="text-[11px] text-emerald-700/80 underline hover:text-emerald-900"
-                  >
-                    Platform Owner Console
-                  </button>
-                </div>
               </form>
             )
           )}
