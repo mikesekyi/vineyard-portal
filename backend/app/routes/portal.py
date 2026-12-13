@@ -37,6 +37,37 @@ def _get_linked_member(db: Session, user: User) -> Member:
     return member
 
 
+def _get_visible_member_categories(db: Session, church_id: uuid.UUID) -> list[ContributionCategory]:
+    return list(
+        db.scalars(
+            select(ContributionCategory)
+            .where(
+                ContributionCategory.church_id == church_id,
+                ContributionCategory.is_active.is_(True),
+                ContributionCategory.show_on_member_dashboard.is_(True),
+            )
+            .order_by(ContributionCategory.name.asc())
+        ).all()
+    )
+
+
+def _format_member_dashboard_label(visible_categories: list[ContributionCategory]) -> str | None:
+    if not visible_categories:
+        return None
+    if len(visible_categories) > 1:
+        return "My Contributions"
+
+    cat_name = (visible_categories[0].name or "").strip()
+    if not cat_name:
+        return "My Contribution"
+    lowered = cat_name.lower()
+    if lowered.startswith("my "):
+        return cat_name
+    if lowered.endswith("contribution") or lowered.endswith("contributions"):
+        return f"My {cat_name}"
+    return f"My {cat_name} Contribution"
+
+
 @router.get("/member", response_model=MemberResponse)
 def get_my_member_profile(
     current_user: User = Depends(get_current_user),
@@ -45,18 +76,33 @@ def get_my_member_profile(
     return _get_linked_member(db, current_user)
 
 
-@router.get("/summary", response_model=MyPortalSummaryResponse)
+@router.get("/summary")
 def get_my_portal_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> MyPortalSummaryResponse:
+) -> dict:
     member = _get_linked_member(db, current_user)
+    visible_categories = _get_visible_member_categories(db, current_user.church_id)
+    visible_cat_ids = [cat.id for cat in visible_categories]
+    dashboard_label = _format_member_dashboard_label(visible_categories)
+
+    if not visible_cat_ids:
+        payload = MyPortalSummaryResponse(
+            member=MemberResponse.model_validate(member),
+            posted_total=Decimal("0.00"),
+            posted_count=0,
+            receipt_count=0,
+        ).model_dump(mode="json")
+        payload["dashboard_label"] = None
+        payload["visible_categories"] = []
+        return payload
 
     posted_total = db.scalar(
         select(func.coalesce(func.sum(Contribution.amount), Decimal("0.00"))).where(
             Contribution.church_id == current_user.church_id,
             Contribution.member_id == member.id,
             Contribution.status == "posted",
+            Contribution.category_id.in_(visible_cat_ids),
         )
     ) or Decimal("0.00")
 
@@ -66,6 +112,7 @@ def get_my_portal_summary(
                 Contribution.church_id == current_user.church_id,
                 Contribution.member_id == member.id,
                 Contribution.status == "posted",
+                Contribution.category_id.in_(visible_cat_ids),
             )
         )
         or 0
@@ -78,17 +125,23 @@ def get_my_portal_summary(
             .where(
                 Receipt.church_id == current_user.church_id,
                 Contribution.member_id == member.id,
+                Contribution.category_id.in_(visible_cat_ids),
             )
         )
         or 0
     )
 
-    return MyPortalSummaryResponse(
+    payload = MyPortalSummaryResponse(
         member=MemberResponse.model_validate(member),
         posted_total=posted_total,
         posted_count=posted_count,
         receipt_count=receipt_count,
-    )
+    ).model_dump(mode="json")
+    payload["dashboard_label"] = dashboard_label
+    payload["visible_categories"] = [
+        {"id": str(cat.id), "name": cat.name} for cat in visible_categories
+    ]
+    return payload
 
 
 @router.get("/contributions", response_model=list[MyContributionResponse])
@@ -100,6 +153,11 @@ def list_my_contributions(
     db: Session = Depends(get_db),
 ) -> list[MyContributionResponse]:
     member = _get_linked_member(db, current_user)
+    visible_cat_ids = [
+        cat.id for cat in _get_visible_member_categories(db, current_user.church_id)
+    ]
+    if not visible_cat_ids:
+        return []
 
     stmt = (
         select(Contribution, ContributionCategory.name.label("category_name"), Receipt)
@@ -111,6 +169,7 @@ def list_my_contributions(
         .where(
             Contribution.church_id == current_user.church_id,
             Contribution.member_id == member.id,
+            Contribution.category_id.in_(visible_cat_ids),
         )
     )
 
@@ -156,8 +215,35 @@ def get_my_statement(
     db: Session = Depends(get_db),
 ) -> dict:
     member = _get_linked_member(db, current_user)
+    visible_categories = _get_visible_member_categories(db, current_user.church_id)
+    visible_cat_ids = [cat.id for cat in visible_categories]
+    dashboard_label = _format_member_dashboard_label(visible_categories)
+
     effective_start = start_date or date_from
     effective_end = end_date or date_to
+
+    if not visible_cat_ids or (category_id is not None and category_id not in visible_cat_ids):
+        return {
+            "member": {
+                "id": str(member.id),
+                "first_name": member.first_name,
+                "last_name": member.last_name,
+                "phone": member.phone,
+                "email": member.email,
+            },
+            "filters": {
+                "start_date": effective_start.isoformat() if effective_start else None,
+                "end_date": effective_end.isoformat() if effective_end else None,
+                "category_id": str(category_id) if category_id else None,
+                "status": status_filter,
+            },
+            "dashboard_label": dashboard_label,
+            "posted_total": "0.00",
+            "posted_count": 0,
+            "voided_total": "0.00",
+            "voided_count": 0,
+            "entries": [],
+        }
 
     stmt = (
         select(Contribution, ContributionCategory.name.label("category_name"), Receipt)
@@ -169,6 +255,7 @@ def get_my_statement(
         .where(
             Contribution.church_id == current_user.church_id,
             Contribution.member_id == member.id,
+            Contribution.category_id.in_(visible_cat_ids),
         )
     )
 
@@ -228,6 +315,7 @@ def get_my_statement(
             "category_id": str(category_id) if category_id else None,
             "status": status_filter,
         },
+        "dashboard_label": dashboard_label,
         "posted_total": str(posted_total.quantize(Decimal("0.01"))),
         "posted_count": posted_count,
         "voided_total": str(voided_total.quantize(Decimal("0.01"))),
@@ -242,6 +330,11 @@ def list_my_receipts(
     db: Session = Depends(get_db),
 ) -> list[Receipt]:
     member = _get_linked_member(db, current_user)
+    visible_cat_ids = [
+        cat.id for cat in _get_visible_member_categories(db, current_user.church_id)
+    ]
+    if not visible_cat_ids:
+        return []
 
     stmt = (
         select(Receipt)
@@ -249,6 +342,7 @@ def list_my_receipts(
         .where(
             Receipt.church_id == current_user.church_id,
             Contribution.member_id == member.id,
+            Contribution.category_id.in_(visible_cat_ids),
         )
         .order_by(Receipt.created_at.desc())
     )

@@ -268,6 +268,8 @@ export default function OverviewTab({
   branches = [],
   church,
   summary,
+  financeSummary,
+  memberPortalSummary,
   members = [],
   departments = [],
   announcements = [],
@@ -280,6 +282,7 @@ export default function OverviewTab({
   getBranchCurrency,
 }) {
   const normalizedRole = String(roleName || "").trim().toLowerCase();
+  const isMemberUser = normalizedRole === "member";
   const isBranchAdmin = normalizedRole === "branch_admin";
   const showMembersKpi = Boolean(
     canSwitchDashboardBranches ||
@@ -291,19 +294,94 @@ export default function OverviewTab({
 
   const defaultCurrency = useMemo(() => {
     if (overviewBranchFilter && typeof getBranchCurrency === "function") {
-      return getBranchCurrency(overviewBranchFilter, summary?.currency);
+      return getBranchCurrency(
+        overviewBranchFilter,
+        financeSummary?.currency || summary?.currency
+      );
     }
-    return (summary?.currency || church?.currency || "GHS").toUpperCase();
-  }, [overviewBranchFilter, getBranchCurrency, summary, church]);
+    return (
+      financeSummary?.currency ||
+      summary?.currency ||
+      church?.currency ||
+      "GHS"
+    ).toUpperCase();
+  }, [overviewBranchFilter, getBranchCurrency, financeSummary, summary, church]);
 
-  const postedTotal = useMemo(() => {
+  const totalInflow = useMemo(() => {
+    if (financeSummary?.total_inflow !== undefined && financeSummary?.total_inflow !== null) {
+      return Number(financeSummary.total_inflow) || 0;
+    }
     if (summary && summary.posted_total !== undefined && summary.posted_total !== null) {
       return Number(summary.posted_total) || 0;
     }
     return (recentContributions || [])
       .filter((c) => String(c.status || "").toLowerCase() !== "voided")
       .reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-  }, [summary, recentContributions]);
+  }, [financeSummary, summary, recentContributions]);
+
+  const totalOutflow = useMemo(() => {
+    if (financeSummary?.total_outflow !== undefined && financeSummary?.total_outflow !== null) {
+      return Number(financeSummary.total_outflow) || 0;
+    }
+    if (financeSummary?.expenses_total !== undefined && financeSummary?.expenses_total !== null) {
+      return Number(financeSummary.expenses_total) || 0;
+    }
+    return 0;
+  }, [financeSummary]);
+
+  const currentBalance = useMemo(() => {
+    if (financeSummary?.current_balance !== undefined && financeSummary?.current_balance !== null) {
+      return Number(financeSummary.current_balance) || 0;
+    }
+    return totalInflow - totalOutflow;
+  }, [financeSummary, totalInflow, totalOutflow]);
+
+  const isNegativeBalance = currentBalance < 0;
+
+  const memberVisibleCategories = useMemo(() => {
+    if (Array.isArray(memberPortalSummary?.visible_categories)) {
+      return memberPortalSummary.visible_categories;
+    }
+    return (categories || []).filter(
+      (cat) => cat.is_active !== false && cat.show_on_member_dashboard !== false
+    );
+  }, [memberPortalSummary, categories]);
+
+  const memberDashboardLabel = useMemo(() => {
+    if (memberPortalSummary && "dashboard_label" in memberPortalSummary) {
+      return memberPortalSummary.dashboard_label;
+    }
+    if (!memberVisibleCategories.length) return null;
+    if (memberVisibleCategories.length > 1) return "My Contributions";
+    const catName = String(memberVisibleCategories[0]?.name || "").trim();
+    if (!catName) return "My Contribution";
+    const lower = catName.toLowerCase();
+    if (lower.startsWith("my ")) return catName;
+    if (lower.endsWith("contribution") || lower.endsWith("contributions")) {
+      return `My ${catName}`;
+    }
+    return `My ${catName} Contribution`;
+  }, [memberPortalSummary, memberVisibleCategories]);
+
+  const memberPostedTotal = useMemo(() => {
+    if (
+      memberPortalSummary &&
+      memberPortalSummary.posted_total !== undefined &&
+      memberPortalSummary.posted_total !== null
+    ) {
+      return Number(memberPortalSummary.posted_total) || 0;
+    }
+    const allowedIds = new Set(memberVisibleCategories.map((c) => String(c.id)));
+    return (recentContributions || [])
+      .filter(
+        (c) =>
+          String(c.status || "").toLowerCase() !== "voided" &&
+          allowedIds.has(String(c.category_id || ""))
+      )
+      .reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
+  }, [memberPortalSummary, memberVisibleCategories, recentContributions]);
+
+  const showMemberContributionCard = isMemberUser && Boolean(memberDashboardLabel);
 
   const voidedTotal = useMemo(() => {
     return (recentContributions || [])
@@ -441,8 +519,11 @@ export default function OverviewTab({
     return Math.round((activeMembersCount / members.length) * 100);
   }, [members, activeMembersCount]);
 
-  const grossFlow = postedTotal + voidedTotal;
-  const postedSharePct = grossFlow > 0 ? Math.round((postedTotal / grossFlow) * 100) : 100;
+  const grossFlow = Math.max(totalInflow, 0) + Math.max(totalOutflow, 0);
+  const balanceSharePct =
+    grossFlow > 0
+      ? Math.max(0, Math.min(100, Math.round((Math.max(currentBalance, 0) / grossFlow) * 100)))
+      : 100;
 
   return (
     <section className="space-y-6">
@@ -451,8 +532,8 @@ export default function OverviewTab({
           <h2 className="text-xl font-bold text-emerald-950">Dashboard Overview</h2>
           <p className="text-sm text-emerald-800/80">
             {isBranchAdmin
-              ? "Live branch directory, department, and contribution totals."
-              : "Live church directory, department, and contribution totals."}
+              ? "Live branch directory, department, and balance totals."
+              : "Live church directory, department, and balance totals."}
           </p>
         </div>
 
@@ -481,18 +562,44 @@ export default function OverviewTab({
           showMembersKpi ? "lg:grid-cols-4" : "lg:grid-cols-3"
         } gap-4`}
       >
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
-          <div className="text-xs font-medium text-emerald-700">Posted Contributions</div>
-          <div className="text-xl font-bold text-emerald-950">
-            {formatMoney(postedTotal, defaultCurrency)}
-          </div>
-          <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden mt-2">
+        {isMemberUser ? (
+          showMemberContributionCard && (
+            <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
+              <div className="text-xs font-medium text-emerald-700">
+                {memberDashboardLabel}
+              </div>
+              <div className="text-xl font-bold text-emerald-950">
+                {formatMoney(memberPostedTotal, defaultCurrency)}
+              </div>
+              <div className="text-[11px] text-emerald-800/75">
+                {memberVisibleCategories.map((c) => c.name).join(", ")}
+              </div>
+            </div>
+          )
+        ) : (
+          <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
+            <div className="text-xs font-medium text-emerald-700">Current Balance</div>
             <div
-              className="h-full bg-emerald-600 rounded-full"
-              style={{ width: `${postedSharePct}%` }}
-            />
+              className={`text-xl font-bold ${
+                isNegativeBalance ? "text-rose-700" : "text-emerald-950"
+              }`}
+            >
+              {formatMoney(currentBalance, defaultCurrency)}
+            </div>
+            <div className="text-[11px] text-emerald-800/75">
+              In: {formatMoney(totalInflow, defaultCurrency)} • Out:{" "}
+              {formatMoney(totalOutflow, defaultCurrency)}
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden mt-1">
+              <div
+                className={`h-full rounded-full ${
+                  isNegativeBalance ? "bg-rose-500" : "bg-emerald-600"
+                }`}
+                style={{ width: `${balanceSharePct}%` }}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         {showMembersKpi && (
           <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">

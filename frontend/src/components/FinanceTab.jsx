@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 
 export function formatMoney(amount, currency = "GHS", locale = "en-US") {
   const num = Number(amount);
@@ -11,6 +11,60 @@ export function formatMoney(amount, currency = "GHS", locale = "en-US") {
   return code ? `${code} ${formattedNumber}` : formattedNumber;
 }
 
+function toIsoDateLocal(dateObj = new Date()) {
+  const year = dateObj.getFullYear();
+  const month = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const day = String(dateObj.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function resolveFinanceDateRange(preset, customStart = "", customEnd = "", now = new Date()) {
+  const cleanPreset = String(preset || "all").toLowerCase();
+  const todayStr = toIsoDateLocal(now);
+
+  if (cleanPreset === "today") {
+    return { startDate: todayStr, endDate: todayStr };
+  }
+
+  if (cleanPreset === "this_week") {
+    const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    const endOfWeek = new Date(
+      startOfWeek.getFullYear(),
+      startOfWeek.getMonth(),
+      startOfWeek.getDate() + 6
+    );
+    return {
+      startDate: toIsoDateLocal(startOfWeek),
+      endDate: toIsoDateLocal(endOfWeek),
+    };
+  }
+
+  if (cleanPreset === "this_month") {
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    return {
+      startDate: toIsoDateLocal(startOfMonth),
+      endDate: todayStr,
+    };
+  }
+
+  if (cleanPreset === "this_year") {
+    const startOfYear = new Date(now.getFullYear(), 0, 1);
+    return {
+      startDate: toIsoDateLocal(startOfYear),
+      endDate: todayStr,
+    };
+  }
+
+  if (cleanPreset === "custom") {
+    return {
+      startDate: customStart || "",
+      endDate: customEnd || "",
+    };
+  }
+
+  return { startDate: "", endDate: "" };
+}
+
 export default function FinanceTab({
   financeSummary,
   branches,
@@ -18,11 +72,59 @@ export default function FinanceTab({
   canWriteFinance,
   financeBranchFilter,
   onChangeFinanceBranchFilter,
+  financePeriodPreset,
+  financeStartDate,
+  financeEndDate,
+  onChangeFinancePeriod,
   financeMsg,
   onNavigateTab,
   onOpenExpenseModal,
   getBranchCurrency,
 }) {
+  const [localPreset, setLocalPreset] = useState("all");
+  const [localStartDate, setLocalStartDate] = useState("");
+  const [localEndDate, setLocalEndDate] = useState("");
+
+  const activePreset = financePeriodPreset !== undefined ? financePeriodPreset : localPreset;
+  const activeStartDate = financeStartDate !== undefined ? financeStartDate : localStartDate;
+  const activeEndDate = financeEndDate !== undefined ? financeEndDate : localEndDate;
+
+  const emitPeriodChange = (nextPreset, nextStart, nextEnd) => {
+    setLocalPreset(nextPreset);
+    setLocalStartDate(nextStart);
+    setLocalEndDate(nextEnd);
+    onChangeFinancePeriod?.({
+      preset: nextPreset,
+      startDate: nextStart,
+      endDate: nextEnd,
+    });
+  };
+
+  const handlePresetChange = (nextPreset) => {
+    if (nextPreset === "custom") {
+      const fallbackStart = activeStartDate || toIsoDateLocal();
+      const fallbackEnd = activeEndDate || toIsoDateLocal();
+      emitPeriodChange("custom", fallbackStart, fallbackEnd);
+      return;
+    }
+    const { startDate, endDate } = resolveFinanceDateRange(
+      nextPreset,
+      activeStartDate,
+      activeEndDate
+    );
+    emitPeriodChange(nextPreset, startDate, endDate);
+  };
+
+  const handleCustomStartChange = (val) => {
+    const nextEnd = activeEndDate && val && val > activeEndDate ? val : activeEndDate;
+    emitPeriodChange("custom", val, nextEnd);
+  };
+
+  const handleCustomEndChange = (val) => {
+    const nextStart = activeStartDate && val && val < activeStartDate ? val : activeStartDate;
+    emitPeriodChange("custom", nextStart, val);
+  };
+
   const currency = useMemo(() => {
     if (financeSummary?.currency) return String(financeSummary.currency).toUpperCase();
     if (financeBranchFilter && typeof getBranchCurrency === "function") {
@@ -59,7 +161,7 @@ export default function FinanceTab({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Finance</h2>
           <p className="text-sm text-emerald-800/80">
@@ -68,22 +170,84 @@ export default function FinanceTab({
           </p>
         </div>
 
-        {canSwitchBranches && (
-          <select
-            aria-label="Filter finance by branch"
-            value={financeBranchFilter}
-            onChange={(e) => onChangeFinanceBranchFilter(e.target.value)}
-            className="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
-          >
-            <option value="">All Branches</option>
-            {(branches || []).map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="finance-period-select" className="text-xs font-medium text-emerald-900">
+              Period:
+            </label>
+            <select
+              id="finance-period-select"
+              aria-label="Filter finance by period"
+              value={activePreset}
+              onChange={(e) => handlePresetChange(e.target.value)}
+              className="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
+            >
+              <option value="all">All Time</option>
+              <option value="today">Today</option>
+              <option value="this_week">This Week</option>
+              <option value="this_month">This Month</option>
+              <option value="this_year">This Year</option>
+              <option value="custom">Custom Dates</option>
+            </select>
+          </div>
+
+          {canSwitchBranches && (
+            <select
+              aria-label="Filter finance by branch"
+              value={financeBranchFilter}
+              onChange={(e) => onChangeFinanceBranchFilter(e.target.value)}
+              className="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white text-emerald-950"
+            >
+              <option value="">All Branches</option>
+              {(branches || []).map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
       </div>
+
+      {(activePreset === "custom" || activeStartDate || activeEndDate) && (
+        <div className="bg-white rounded-xl border border-emerald-100 px-4 py-3 flex flex-wrap items-end gap-3">
+          <div>
+            <label htmlFor="finance-start-date" className="block text-xs font-medium text-emerald-800">
+              From Date
+            </label>
+            <input
+              id="finance-start-date"
+              type="date"
+              value={activeStartDate}
+              onChange={(e) => handleCustomStartChange(e.target.value)}
+              className="mt-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs sm:text-sm bg-white text-emerald-950"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="finance-end-date" className="block text-xs font-medium text-emerald-800">
+              To Date
+            </label>
+            <input
+              id="finance-end-date"
+              type="date"
+              value={activeEndDate}
+              onChange={(e) => handleCustomEndChange(e.target.value)}
+              className="mt-1 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs sm:text-sm bg-white text-emerald-950"
+            />
+          </div>
+
+          {(activeStartDate || activeEndDate || activePreset !== "all") && (
+            <button
+              type="button"
+              onClick={() => emitPeriodChange("all", "", "")}
+              className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium text-emerald-800 hover:bg-emerald-50"
+            >
+              Reset Period
+            </button>
+          )}
+        </div>
+      )}
 
       {financeMsg && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">

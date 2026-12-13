@@ -359,6 +359,7 @@ export default function App() {
 
   const [me, setMe] = useState(null);
   const [myProfile, setMyProfile] = useState(null);
+  const [memberPortalSummary, setMemberPortalSummary] = useState(null);
   const [roles, setRoles] = useState([]);
   const [branches, setBranches] = useState([]);
   const [church, setChurch] = useState(null);
@@ -487,6 +488,7 @@ export default function App() {
   const [receiptModalData, setReceiptModalData] = useState(null);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryDesc, setNewCategoryDesc] = useState("");
+  const [newCategoryShowOnMemberDashboard, setNewCategoryShowOnMemberDashboard] = useState(true);
   const [contribBranchId, setContribBranchId] = useState("");
   const [contribCategoryId, setContribCategoryId] = useState("");
   const [contribMemberId, setContribMemberId] = useState("");
@@ -503,6 +505,9 @@ export default function App() {
   const [expenses, setExpenses] = useState([]);
   const [financeBranchFilter, setFinanceBranchFilter] = useState("");
   const [financeStatusFilter, setFinanceStatusFilter] = useState("all");
+  const [financePeriodPreset, setFinancePeriodPreset] = useState("all");
+  const [financeStartDate, setFinanceStartDate] = useState("");
+  const [financeEndDate, setFinanceEndDate] = useState("");
   const [financeMsg, setFinanceMsg] = useState("");
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [expenseBranchId, setExpenseBranchId] = useState("");
@@ -804,6 +809,7 @@ export default function App() {
     setLoginTwoFactorCode("");
     setMe(null);
     setMyProfile(null);
+    setMemberPortalSummary(null);
     setLeaderDeptIds(new Set());
     setAssignedDeptIds(new Set());
     setWorkspaceDeptId("");
@@ -1149,11 +1155,15 @@ export default function App() {
 
   async function loadMyProfile() {
     if (!token) return null;
-    const mem = await apiFetch("/api/me/member").catch(() => null);
+    const [mem, mySum] = await Promise.all([
+      apiFetch("/api/me/member").catch(() => null),
+      apiFetch("/api/me/summary").catch(() => null),
+    ]);
     if (mem && !mem.qr_payload && mem.id && mem.qr_token) {
       mem.qr_payload = `VY-MEM:${mem.id}:${mem.qr_token}`;
     }
     setMyProfile(mem);
+    if (mySum) setMemberPortalSummary(mySum);
     return mem;
   }
 
@@ -1691,13 +1701,14 @@ export default function App() {
     if (categoryFilterVal) params.set("category_id", categoryFilterVal);
     const qs = params.toString() ? `?${params.toString()}` : "";
 
-    const [contribRows, catList, myContribRows, myReceiptRows] = await Promise.all([
+    const [contribRows, catList, myContribRows, myReceiptRows, mySum] = await Promise.all([
       canViewAllContributions
         ? apiFetch(`/api/contributions${qs}`).catch(() => [])
         : Promise.resolve([]),
       fetchCategoriesWithFallback(),
       apiFetch("/api/me/contributions").catch(() => []),
       apiFetch("/api/me/receipts").catch(() => []),
+      apiFetch("/api/me/summary").catch(() => null),
     ]);
     const cList = Array.isArray(contribRows) ? contribRows : [];
     setContributions(cList);
@@ -1707,12 +1718,17 @@ export default function App() {
     setCategories(catList);
     setMyContributions(Array.isArray(myContribRows) ? myContribRows : []);
     setMyReceipts(Array.isArray(myReceiptRows) ? myReceiptRows : []);
+    if (mySum) setMemberPortalSummary(mySum);
     if (!contribCategoryId && catList.length > 0) {
       setContribCategoryId(String(catList[0].id));
     }
   }
 
-  async function loadFinanceData(branchOverride = undefined, statusOverride = undefined) {
+  async function loadFinanceData(
+    branchOverride = undefined,
+    statusOverride = undefined,
+    rangeOverride = undefined
+  ) {
     if (!token || !canViewFinance) return;
     const activeBranch =
       branchOverride !== undefined
@@ -1721,11 +1737,22 @@ export default function App() {
         ? financeBranchFilter
         : "";
     const activeStatus = statusOverride !== undefined ? statusOverride : financeStatusFilter;
+    const activeStart =
+      rangeOverride && "startDate" in rangeOverride ? rangeOverride.startDate : financeStartDate;
+    const activeEnd =
+      rangeOverride && "endDate" in rangeOverride ? rangeOverride.endDate : financeEndDate;
 
-    const sumQs = activeBranch ? `?branch_id=${encodeURIComponent(activeBranch)}` : "";
+    const sumParams = new URLSearchParams();
+    if (activeBranch) sumParams.set("branch_id", activeBranch);
+    if (activeStart) sumParams.set("start_date", activeStart);
+    if (activeEnd) sumParams.set("end_date", activeEnd);
+    const sumQs = sumParams.toString() ? `?${sumParams.toString()}` : "";
+
     const listParams = new URLSearchParams();
     if (activeBranch) listParams.set("branch_id", activeBranch);
     if (activeStatus && activeStatus !== "all") listParams.set("status", activeStatus);
+    if (activeStart) listParams.set("start_date", activeStart);
+    if (activeEnd) listParams.set("end_date", activeEnd);
     const listQs = listParams.toString() ? `?${listParams.toString()}` : "";
 
     const [sumData, expRows] = await Promise.all([
@@ -1734,6 +1761,19 @@ export default function App() {
     ]);
     setFinanceSummary(sumData);
     setExpenses(Array.isArray(expRows) ? expRows : []);
+  }
+
+  function handleChangeFinancePeriod({ preset, startDate, endDate }) {
+    const nextPreset = preset || "all";
+    const nextStart = startDate || "";
+    const nextEnd = endDate || "";
+    setFinancePeriodPreset(nextPreset);
+    setFinanceStartDate(nextStart);
+    setFinanceEndDate(nextEnd);
+    loadFinanceData(financeBranchFilter, financeStatusFilter, {
+      startDate: nextStart,
+      endDate: nextEnd,
+    });
   }
 
   async function handleCreateExpense(e) {
@@ -1810,24 +1850,33 @@ export default function App() {
         ? `?branch_id=${encodeURIComponent(effectiveOverviewBranch)}`
         : "";
 
-    const [sumData, mySumData, deptRows, memRows, contribRows, postsData, catList] =
-      await Promise.all([
-        canViewAllContributions
-          ? apiFetch(`/api/reports/contributions-summary${summaryQs}`).catch(() => null)
-          : Promise.resolve(null),
-        !canViewAllContributions
-          ? apiFetch("/api/me/summary").catch(() => null)
-          : Promise.resolve(null),
-        apiFetch("/api/departments").catch(() => []),
-        hasPermission("members.view")
-          ? apiFetch(`/api/members${summaryQs}`).catch(() => [])
-          : Promise.resolve([]),
-        canViewAllContributions
-          ? apiFetch(`/api/contributions${summaryQs}`).catch(() => [])
-          : apiFetch("/api/me/contributions").catch(() => []),
-        apiFetch("/api/announcements?category=all").catch(() => []),
-        fetchCategoriesWithFallback(),
-      ]);
+    const [
+      sumData,
+      finSumData,
+      mySumData,
+      deptRows,
+      memRows,
+      contribRows,
+      postsData,
+      catList,
+    ] = await Promise.all([
+      canViewAllContributions
+        ? apiFetch(`/api/reports/contributions-summary${summaryQs}`).catch(() => null)
+        : Promise.resolve(null),
+      canViewFinance
+        ? apiFetch(`/api/expenses/summary${summaryQs}`).catch(() => null)
+        : Promise.resolve(null),
+      apiFetch("/api/me/summary").catch(() => null),
+      apiFetch("/api/departments").catch(() => []),
+      hasPermission("members.view")
+        ? apiFetch(`/api/members${summaryQs}`).catch(() => [])
+        : Promise.resolve([]),
+      canViewAllContributions
+        ? apiFetch(`/api/contributions${summaryQs}`).catch(() => [])
+        : apiFetch("/api/me/contributions").catch(() => []),
+      apiFetch("/api/announcements?category=all").catch(() => []),
+      fetchCategoriesWithFallback(),
+    ]);
     const rawDeptList = Array.isArray(deptRows) ? deptRows : [];
     const deptList =
       canSwitchDashboardBranches && effectiveOverviewBranch
@@ -1844,6 +1893,8 @@ export default function App() {
             }
           : null)
     );
+    if (finSumData) setFinanceSummary(finSumData);
+    if (mySumData) setMemberPortalSummary(mySumData);
     setDepartments(deptList);
     if (Array.isArray(memRows)) setMembers(sortMembersAlphabetically(memRows));
     const cList = Array.isArray(contribRows) ? contribRows : [];
@@ -1962,7 +2013,7 @@ export default function App() {
         ? String(profile?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || "").trim()
         : "";
 
-      const [rolesData, branchesData, churchData, deptData, postsData, memberSelf] =
+      const [rolesData, branchesData, churchData, deptData, postsData, memberSelf, mySumData] =
         await Promise.all([
           apiFetch("/api/roles").catch(() => []),
           apiFetch("/api/branches").catch(() => []),
@@ -1972,6 +2023,7 @@ export default function App() {
             () => []
           ),
           apiFetch("/api/me/member").catch(() => null),
+          apiFetch("/api/me/summary").catch(() => null),
         ]);
 
       const branchList = Array.isArray(branchesData) ? branchesData : [];
@@ -1981,6 +2033,7 @@ export default function App() {
       setBranches(branchList);
       setDepartments(deptList);
       setAnnouncements(Array.isArray(postsData) ? postsData : []);
+      if (mySumData) setMemberPortalSummary(mySumData);
       if (memberSelf) {
         if (!memberSelf.qr_payload && memberSelf.id && memberSelf.qr_token) {
           memberSelf.qr_payload = `VY-MEM:${memberSelf.id}:${memberSelf.qr_token}`;
@@ -2895,6 +2948,7 @@ export default function App() {
       name: newCategoryName.trim(),
       description: newCategoryDesc.trim() || null,
       is_active: true,
+      show_on_member_dashboard: Boolean(newCategoryShowOnMemberDashboard),
     });
     try {
       let created = null;
@@ -2918,6 +2972,7 @@ export default function App() {
       }
       setNewCategoryName("");
       setNewCategoryDesc("");
+      setNewCategoryShowOnMemberDashboard(true);
       setContribModalMode(null);
       setContribMsg(`Added category "${created?.name || "New Category"}".`);
       await loadContributionsData();
@@ -3274,8 +3329,10 @@ export default function App() {
       { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
       {
         key: "my_contributions",
-        label: "My Contributions",
-        allowed: !canViewAllContributions || roleName === "member",
+        label: memberPortalSummary?.dashboard_label || "My Contributions",
+        allowed:
+          (!canViewAllContributions || roleName === "member") &&
+          memberPortalSummary?.dashboard_label !== null,
       },
       {
         key: "finance",
@@ -3299,6 +3356,7 @@ export default function App() {
     canViewAllContributions,
     canViewFinance,
     roleName,
+    memberPortalSummary,
     canManageRoles,
     canManageBranchesAndChurch,
   ]);
@@ -4366,6 +4424,8 @@ export default function App() {
               branches={branches}
               church={church}
               summary={summary}
+              financeSummary={financeSummary}
+              memberPortalSummary={memberPortalSummary}
               members={members}
               departments={departments}
               announcements={announcements}
@@ -4386,6 +4446,7 @@ export default function App() {
               users={users}
               familyGroups={familyGroups}
               branchNameById={branchNameById}
+              organizationName={organizationName}
               isBranchScopedUser={isBranchScopedUser}
               scopedBranchId={scopedBranchId}
               canWriteMembers={canWriteMembers}
@@ -4578,6 +4639,10 @@ export default function App() {
                 if (canSwitchDashboardBranches) setOverviewBranchFilter(nextBr);
                 loadFinanceData(nextBr, financeStatusFilter);
               }}
+              financePeriodPreset={financePeriodPreset}
+              financeStartDate={financeStartDate}
+              financeEndDate={financeEndDate}
+              onChangeFinancePeriod={handleChangeFinancePeriod}
               financeMsg={financeMsg}
               onNavigateTab={(targetTab) => setActiveTab(targetTab)}
               onOpenExpenseModal={() => {
@@ -4641,9 +4706,17 @@ export default function App() {
                 }}
                 contribMsg={contribMsg}
                 contribModalMode={contribModalMode}
-                onOpenModalMode={(mode) => setContribModalMode(mode)}
+                onOpenModalMode={(mode) => {
+                  if (mode === "category") {
+                    setNewCategoryShowOnMemberDashboard(true);
+                  }
+                  setContribModalMode(mode);
+                }}
                 onCloseModalMode={() => setContribModalMode(null)}
-                onOpenAddCategoryModal={() => setContribModalMode("category")}
+                onOpenAddCategoryModal={() => {
+                  setNewCategoryShowOnMemberDashboard(true);
+                  setContribModalMode("category");
+                }}
                 onCloseContribModal={() => setContribModalMode(null)}
                 onOpenRecordContributionModal={handleOpenRecordContributionModal}
                 onCreateCategory={handleCreateCategory}
@@ -4651,6 +4724,8 @@ export default function App() {
                 onChangeNewCategoryName={setNewCategoryName}
                 newCategoryDesc={newCategoryDesc}
                 onChangeNewCategoryDesc={setNewCategoryDesc}
+                newCategoryShowOnMemberDashboard={newCategoryShowOnMemberDashboard}
+                onChangeNewCategoryShowOnMemberDashboard={setNewCategoryShowOnMemberDashboard}
                 onCreateContribution={handleCreateContribution}
                 contribBranchId={contribBranchId}
                 onChangeContribBranchId={setContribBranchId}

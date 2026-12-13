@@ -1,4 +1,13 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 export default function MembersTab({
   members,
@@ -6,6 +15,7 @@ export default function MembersTab({
   users,
   familyGroups = [],
   branchNameById,
+  organizationName = "The VineYard",
   isBranchScopedUser = false,
   scopedBranchId = "",
   canWriteMembers,
@@ -60,8 +70,29 @@ export default function MembersTab({
   const [newFamilyName, setNewFamilyName] = useState("");
   const [creatingFamily, setCreatingFamily] = useState(false);
 
+  const [bulkPrintModalOpen, setBulkPrintModalOpen] = useState(false);
+  const [cardsPerSheet, setCardsPerSheet] = useState(12); // 12 (3x4) or 15 (3x5)
+  const [bulkActiveOnly, setBulkActiveOnly] = useState(true);
+  const [bulkPrintNotice, setBulkPrintNotice] = useState("");
+
   const familyNameById = Object.fromEntries(
     (familyGroups || []).map((fg) => [String(fg.id), fg.family_name])
+  );
+
+  const printableMembers = useMemo(() => {
+    return (members || []).filter((m) => {
+      const hasQr = Boolean(m?.qr_payload || m?.qr_token);
+      if (!hasQr) return false;
+      if (bulkActiveOnly && String(m?.membership_status || "active").toLowerCase() !== "active") {
+        return false;
+      }
+      return true;
+    });
+  }, [members, bulkActiveOnly]);
+
+  const anyPrintableMember = useMemo(
+    () => (members || []).some((m) => Boolean(m?.qr_payload || m?.qr_token)),
+    [members]
   );
 
   const relatedFamilyMembers = (() => {
@@ -115,6 +146,261 @@ export default function MembersTab({
     }
   }
 
+  function handleLaunchBulkQrSheet() {
+    setBulkPrintNotice("");
+    if (printableMembers.length === 0) {
+      setBulkPrintNotice("No members with QR codes match the selected filter.");
+      return;
+    }
+
+    const perPage = Number(cardsPerSheet) === 15 ? 15 : 12;
+    const rowsPerPage = perPage === 15 ? 5 : 4;
+    const qrSizePx = perPage === 15 ? 92 : 112;
+    const orgSafe = escapeHtml(organizationName || "The VineYard");
+
+    const pages = [];
+    for (let i = 0; i < printableMembers.length; i += perPage) {
+      pages.push(printableMembers.slice(i, i + perPage));
+    }
+
+    const sheetsHtml = pages
+      .map((pageMembers, pageIdx) => {
+        const cardsHtml = pageMembers
+          .map((m) => {
+            const fullName =
+              `${m.first_name || ""} ${m.last_name || ""}`.trim() || "Church Member";
+            const qrPayload =
+              m.qr_payload || (m.qr_token ? `VY-MEM:${m.id}:${m.qr_token}` : "");
+            const branchLabel = branchNameById?.[String(m.branch_id)] || "";
+            const phoneLabel = m.phone || "";
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=2&data=${encodeURIComponent(
+              qrPayload
+            )}`;
+
+            return `
+              <div class="qr-card">
+                <div class="card-org">${orgSafe}</div>
+                <div class="card-name">${escapeHtml(fullName)}</div>
+                <div class="card-meta">${escapeHtml(
+                  [branchLabel, phoneLabel].filter(Boolean).join(" • ") || "Member Pass"
+                )}</div>
+                <img
+                  class="card-qr"
+                  src="${qrUrl}"
+                  alt="QR for ${escapeHtml(fullName)}"
+                  style="width:${qrSizePx}px;height:${qrSizePx}px;"
+                />
+                <div class="card-payload">${escapeHtml(qrPayload)}</div>
+              </div>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="sheet ${pageIdx < pages.length - 1 ? "sheet-break" : ""}">
+            <div class="cards-grid" style="grid-template-rows: repeat(${rowsPerPage}, 1fr);">
+              ${cardsHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    const printWin = window.open("", "_blank", "width=960,height=780");
+    if (!printWin) {
+      setBulkPrintNotice("Pop-up blocked. Please allow pop-ups in your browser to print or save PDF.");
+      return;
+    }
+
+    printWin.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>Bulk Member QR Passes (${printableMembers.length} Members)</title>
+          <style>
+            @page {
+              size: A4 portrait;
+              margin: 8mm;
+            }
+            * {
+              box-sizing: border-box;
+            }
+            body {
+              margin: 0;
+              padding: 12px;
+              font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+              background: #f1f5f9;
+              color: #022c22;
+            }
+            .toolbar {
+              max-width: 194mm;
+              margin: 0 auto 12px;
+              padding: 10px 14px;
+              background: #ffffff;
+              border: 1px solid #a7f3d0;
+              border-radius: 10px;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 12px;
+              font-size: 13px;
+            }
+            .toolbar button {
+              background: #059669;
+              color: #ffffff;
+              border: none;
+              border-radius: 8px;
+              padding: 8px 14px;
+              font-size: 12px;
+              font-weight: 600;
+              cursor: pointer;
+            }
+            .sheet {
+              width: 194mm;
+              height: 280mm;
+              margin: 0 auto 16px;
+              background: #ffffff;
+              padding: 4mm;
+              box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+            }
+            .sheet-break {
+              page-break-after: always;
+              break-after: page;
+            }
+            .cards-grid {
+              width: 100%;
+              height: 100%;
+              display: grid;
+              grid-template-columns: repeat(3, 1fr);
+              gap: 3mm;
+            }
+            .qr-card {
+              border: 1px dashed #6ee7b7;
+              border-radius: 8px;
+              padding: 5px 6px;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: space-between;
+              text-align: center;
+              background: #ffffff;
+              overflow: hidden;
+              page-break-inside: avoid;
+              break-inside: avoid;
+            }
+            .card-org {
+              font-size: 8px;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.05em;
+              color: #047857;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              max-width: 100%;
+            }
+            .card-name {
+              font-size: 11px;
+              font-weight: 700;
+              color: #022c22;
+              line-height: 1.15;
+              max-width: 100%;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .card-meta {
+              font-size: 8.5px;
+              color: #475569;
+              max-width: 100%;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .card-qr {
+              border: 1px solid #d1fae5;
+              border-radius: 6px;
+              padding: 2px;
+              background: #ffffff;
+              object-fit: contain;
+            }
+            .card-payload {
+              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+              font-size: 7.5px;
+              color: #064e3b;
+              background: #ecfdf5;
+              padding: 2px 5px;
+              border-radius: 4px;
+              max-width: 100%;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            @media print {
+              body {
+                background: #ffffff;
+                padding: 0;
+              }
+              .toolbar {
+                display: none !important;
+              }
+              .sheet {
+                margin: 0;
+                padding: 0;
+                box-shadow: none;
+              }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="toolbar">
+            <div>
+              <strong>${printableMembers.length}</strong> member QR passes ready across
+              <strong>${pages.length}</strong> sheet(s) (${perPage} per sheet). Choose
+              <strong>Save as PDF</strong> in the print dialog to export.
+            </div>
+            <button type="button" onclick="window.print()">Print / Save as PDF</button>
+          </div>
+          ${sheetsHtml}
+          <script>
+            (function () {
+              var imgs = Array.prototype.slice.call(document.images || []);
+              if (imgs.length === 0) {
+                window.print();
+                return;
+              }
+              var done = 0;
+              var triggered = false;
+              function triggerPrint() {
+                if (triggered) return;
+                triggered = true;
+                setTimeout(function () { window.print(); }, 250);
+              }
+              imgs.forEach(function (img) {
+                if (img.complete) {
+                  done++;
+                  if (done >= imgs.length) triggerPrint();
+                } else {
+                  img.addEventListener("load", function () {
+                    done++;
+                    if (done >= imgs.length) triggerPrint();
+                  });
+                  img.addEventListener("error", function () {
+                    done++;
+                    if (done >= imgs.length) triggerPrint();
+                  });
+                }
+              });
+              setTimeout(triggerPrint, 4500);
+            })();
+          </script>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
+    setBulkPrintModalOpen(false);
+  }
+
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -125,6 +411,18 @@ export default function MembersTab({
           </p>
         </div>
         <div className="flex flex-col sm:flex-row flex-wrap gap-2 w-full sm:w-auto">
+          {anyPrintableMember && (
+            <button
+              type="button"
+              onClick={() => {
+                setBulkPrintNotice("");
+                setBulkPrintModalOpen(true);
+              }}
+              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-300 bg-white text-emerald-950 text-sm font-medium hover:bg-emerald-50"
+            >
+              Bulk Print QR Passes ({(members || []).length})
+            </button>
+          )}
           {canWriteMembers && (
             <>
               <button
@@ -246,6 +544,88 @@ export default function MembersTab({
             >
               Dismiss
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Print QR Passes Modal */}
+      {bulkPrintModalOpen && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-emerald-950">
+                  Bulk Print Member QR Passes (PDF Sheet)
+                </h3>
+                <p className="text-xs text-emerald-800/80 mt-0.5">
+                  Generates a multi-page printable sheet of member QR badges ready to print or save
+                  as PDF.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkPrintModalOpen(false)}
+                className="text-xs text-emerald-700 underline shrink-0"
+              >
+                Close
+              </button>
+            </div>
+
+            {bulkPrintNotice && (
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                {bulkPrintNotice}
+              </div>
+            )}
+
+            <div className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-medium text-emerald-900">
+                  Cards Per Sheet (A4 / Letter)
+                </label>
+                <select
+                  value={cardsPerSheet}
+                  onChange={(e) => setCardsPerSheet(Number(e.target.value))}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value={12}>12 cards per sheet (3 × 4 — Larger QR & text)</option>
+                  <option value={15}>15 cards per sheet (3 × 5 — Compact / High density)</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-emerald-900">
+                <input
+                  type="checkbox"
+                  checked={bulkActiveOnly}
+                  onChange={(e) => setBulkActiveOnly(e.target.checked)}
+                />
+                <span>Include active members only</span>
+              </label>
+
+              <div className="rounded-lg bg-emerald-50/70 border border-emerald-100 p-3 text-xs text-emerald-950">
+                <strong>{printableMembers.length}</strong> member QR pass(es) from the current
+                directory filter will be packed into{" "}
+                <strong>{Math.max(1, Math.ceil(printableMembers.length / cardsPerSheet))}</strong>{" "}
+                sheet(s).
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setBulkPrintModalOpen(false)}
+                className="w-full sm:w-auto px-3.5 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleLaunchBulkQrSheet}
+                disabled={printableMembers.length === 0}
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
+              >
+                Generate Print / PDF Sheet
+              </button>
+            </div>
           </div>
         </div>
       )}

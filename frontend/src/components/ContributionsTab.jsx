@@ -33,6 +33,8 @@ export default function ContributionsTab({
   onChangeNewCategoryName,
   newCategoryDesc,
   onChangeNewCategoryDesc,
+  newCategoryShowOnMemberDashboard,
+  onChangeNewCategoryShowOnMemberDashboard,
   onCreateContribution,
   contribBranchId,
   onChangeContribBranchId,
@@ -57,7 +59,18 @@ export default function ContributionsTab({
 }) {
   const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
   const [memberDropdownSearch, setMemberDropdownSearch] = useState("");
+  const [localShowOnMemberDashboard, setLocalShowOnMemberDashboard] = useState(true);
   const memberDropdownRef = useRef(null);
+
+  const effectiveShowOnMemberDashboard =
+    newCategoryShowOnMemberDashboard !== undefined
+      ? Boolean(newCategoryShowOnMemberDashboard)
+      : localShowOnMemberDashboard;
+
+  const handleToggleShowOnMemberDashboard = (checked) => {
+    setLocalShowOnMemberDashboard(checked);
+    onChangeNewCategoryShowOnMemberDashboard?.(checked);
+  };
 
   const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
   const lockedBranchObj = useMemo(
@@ -208,14 +221,22 @@ export default function ContributionsTab({
 
       {(categories || []).length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {categories.map((cat) => (
-            <span
-              key={cat.id}
-              className="text-xs font-medium px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-900"
-            >
-              {cat.name}
-            </span>
-          ))}
+          {categories.map((cat) => {
+            const visibleOnMember = cat.show_on_member_dashboard !== false;
+            return (
+              <span
+                key={cat.id}
+                className="text-xs font-medium px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-900 inline-flex items-center gap-1.5"
+              >
+                <span>{cat.name}</span>
+                {!visibleOnMember && (
+                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                    Hidden from members
+                  </span>
+                )}
+              </span>
+            );
+          })}
         </div>
       )}
 
@@ -638,6 +659,14 @@ export default function ContributionsTab({
                 className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
+            <label className="flex items-center gap-2 text-xs text-emerald-900">
+              <input
+                type="checkbox"
+                checked={effectiveShowOnMemberDashboard}
+                onChange={(e) => handleToggleShowOnMemberDashboard(e.target.checked)}
+              />
+              <span>Show this category on member dashboard</span>
+            </label>
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
