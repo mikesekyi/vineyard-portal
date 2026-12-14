@@ -1960,6 +1960,288 @@ export default function App() {
     }
   }
 
+  async function handleLogin(e) {
+    e.preventDefault();
+    setAuthError("");
+    setSessionNotice("");
+    setTwoFactorChallengeToken("");
+    setLoginTwoFactorCode("");
+    setIsLoggingIn(true);
+    try {
+      const data = await fetch(`${API_BASE}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier, password }),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Login failed");
+        return d;
+      });
+      if (data?.requires_2fa && data?.challenge_token) {
+        setTwoFactorChallengeToken(data.challenge_token);
+        return;
+      }
+      applySessionTokens(data);
+    } catch (err) {
+      setAuthError(err.message);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }
+
+  async function handleVerifyLoginTwoFactor(e) {
+    e.preventDefault();
+    if (!twoFactorChallengeToken) return;
+    setAuthError("");
+    setIsLoggingIn(true);
+    try {
+      const data = await fetch(`${API_BASE}/api/auth/2fa/login-verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challenge_token: twoFactorChallengeToken,
+          code: loginTwoFactorCode.trim(),
+        }),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Two-factor verification failed");
+        return d;
+      });
+      applySessionTokens(data);
+    } catch (err) {
+      setAuthError(err.message);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }
+
+  async function handleChurchSignup(e) {
+    e.preventDefault();
+    setAuthError("");
+    setSessionNotice("");
+    try {
+      const payload = {
+        church_name: signupForm.church_name.trim(),
+        main_branch_name: signupForm.main_branch_name.trim() || "Main Branch",
+        branch_address: signupForm.branch_address.trim() || null,
+        branch_phone: signupForm.branch_phone.trim() || null,
+        admin_full_name: signupForm.admin_full_name.trim(),
+        admin_email: signupForm.admin_email.trim() || null,
+        admin_phone: signupForm.admin_phone.trim() || null,
+        password: signupForm.password,
+      };
+      const data = await fetch(`${API_BASE}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Church signup failed");
+        return d;
+      });
+      applySessionTokens(data);
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleRequestPasswordReset(e) {
+    e.preventDefault();
+    setAuthError("");
+    setForgotMsg("");
+    try {
+      const data = await fetch(`${API_BASE}/api/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: forgotIdentifier.trim() }),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Could not request password reset");
+        return d;
+      });
+      if (data.reset_token) {
+        setResetTokenInput(data.reset_token);
+      }
+      setForgotMsg(
+        data.message ||
+          "If an active account matches that email or phone, a reset token has been generated."
+      );
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleResetPassword(e) {
+    e.preventDefault();
+    setAuthError("");
+    setForgotMsg("");
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: resetTokenInput.trim(),
+          new_password: resetNewPassword,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.detail || "Password reset failed");
+      }
+      setResetTokenInput("");
+      setResetNewPassword("");
+      setForgotIdentifier("");
+      setAuthMode("login");
+      setAuthError("");
+      setForgotMsg("");
+      setMemberMsg("Password reset complete. You can now sign in with your new password.");
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleSecurityChangePassword({ current_password, new_password }) {
+    await apiFetch("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        current_password,
+        new_password,
+      }),
+    });
+    setMe((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+  }
+
+  async function handleStartTotpSetup() {
+    return apiFetch("/api/auth/2fa/setup", {
+      method: "POST",
+    });
+  }
+
+  async function handleVerifyTotpSetup(code) {
+    const res = await apiFetch("/api/auth/2fa/verify", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    setMe((prev) => (prev ? { ...prev, totp_enabled: Boolean(res?.enabled) } : prev));
+    return res;
+  }
+
+  async function handleDisableTotp(code) {
+    const res = await apiFetch("/api/auth/2fa/disable", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    setMe((prev) => (prev ? { ...prev, totp_enabled: Boolean(res?.enabled) } : prev));
+    return res;
+  }
+
+  async function handleCopyText(text, label = "Link") {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setMemberMsg(`${label} copied to clipboard.`);
+    } catch {
+      setMemberMsg(`Copy manually: ${text}`);
+    }
+  }
+
+  function handlePrintMemberPass(member) {
+    if (!member) return;
+    const qrPayload =
+      member.qr_payload || (member.qr_token ? `VY-MEM:${member.id}:${member.qr_token}` : "");
+    if (!qrPayload) {
+      setMemberMsg("No QR pass payload available for this member.");
+      return;
+    }
+
+    const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+    const branchLabel = branchNameById[String(member.branch_id)] || "";
+    const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+      qrPayload
+    )}`;
+
+    const printWin = window.open("", "_blank", "width=420,height=560");
+    if (!printWin) {
+      setMemberMsg("Pop-up blocked. Allow pop-ups to print the member QR pass.");
+      return;
+    }
+
+    printWin.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>Member QR Pass - ${fullName}</title>
+          <style>
+            body {
+              font-family: system-ui, -apple-system, sans-serif;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              min-height: 100vh;
+              margin: 0;
+              background: #f8fafc;
+              color: #064e3b;
+            }
+            .pass-card {
+              width: 320px;
+              background: #ffffff;
+              border: 2px solid #10b981;
+              border-radius: 16px;
+              padding: 24px;
+              text-align: center;
+            }
+            .church {
+              font-size: 12px;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.06em;
+              color: #047857;
+            }
+            .name {
+              font-size: 20px;
+              font-weight: 700;
+              margin: 8px 0 4px;
+              color: #022c22;
+            }
+            .meta {
+              font-size: 12px;
+              color: #475569;
+              margin-bottom: 16px;
+            }
+            img {
+              width: 200px;
+              height: 200px;
+              border: 1px solid #d1fae5;
+              border-radius: 10px;
+              padding: 8px;
+              background: #fff;
+            }
+            .payload {
+              margin-top: 12px;
+              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+              font-size: 11px;
+              word-break: break-all;
+              background: #ecfdf5;
+              padding: 8px;
+              border-radius: 8px;
+              color: #064e3b;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="pass-card">
+            <div class="church">${organizationName}</div>
+            <div class="name">${fullName}</div>
+            <div class="meta">${branchLabel ? `Branch: ${branchLabel}` : "Check-In Pass"}</div>
+            <img src="${qrImgUrl}" alt="QR Code for ${fullName}" onload="window.print();" />
+            <div class="payload">${qrPayload}</div>
+          </div>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
+  }
+
   function handleBulkPrintMemberPasses(memberList = members) {
     const printableMembers = (Array.isArray(memberList) ? memberList : []).filter(
       (m) => m && (m.qr_payload || m.qr_token || m.id)
