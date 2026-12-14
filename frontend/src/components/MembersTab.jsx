@@ -170,33 +170,26 @@ export default function MembersTab({
               `${m.first_name || ""} ${m.last_name || ""}`.trim() || "Church Member";
             const qrPayload =
               m.qr_payload || (m.qr_token ? `VY-MEM:${m.id}:${m.qr_token}` : "");
-            const branchLabel = branchNameById?.[String(m.branch_id)] || "";
-            const statusLabel = String(m.membership_status || "active").toUpperCase();
-            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=2&data=${encodeURIComponent(
+            const branchLabel = branchNameById?.[String(m.branch_id)] || "Main Branch";
+            const statusValue = String(m.membership_status || "active").trim() || "active";
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=3&data=${encodeURIComponent(
               qrPayload
             )}`;
 
             return `
               <div class="qr-card">
-                <div class="card-left">
-                  <div>
-                    <div class="card-org">${orgSafe}</div>
-                    <div class="card-name">${escapeHtml(fullName)}</div>
-                  </div>
-                  <div class="card-details">
-                    <div class="card-meta">Branch: ${escapeHtml(branchLabel || "Main Branch")}</div>
-                    <div class="card-meta">Status: ${escapeHtml(statusLabel)}</div>
-                  </div>
-                  <div class="card-payload">${escapeHtml(qrPayload)}</div>
-                </div>
-                <div class="card-right">
+                <div class="card-org">${orgSafe}</div>
+                <div class="card-branch">(${escapeHtml(branchLabel)})</div>
+                <div class="card-name">${escapeHtml(fullName)}</div>
+                <div class="card-qr-wrap">
                   <img
                     class="card-qr"
                     src="${qrUrl}"
                     alt="QR for ${escapeHtml(fullName)}"
                   />
-                  <span class="scan-hint">SCAN AT CHECK-IN</span>
                 </div>
+                <div class="card-payload">${escapeHtml(qrPayload)}</div>
+                <div class="card-status">status: ${escapeHtml(statusValue)}</div>
               </div>
             `;
           })
@@ -286,97 +279,84 @@ export default function MembersTab({
             .qr-card {
               width: 85.6mm;
               height: 54mm;
-              padding: 3.2mm;
+              padding: 2mm 3mm;
               border: 0.35mm dashed #10b981;
-              border-radius: 3mm;
+              border-radius: 2.5mm;
               display: flex;
-              flex-direction: row;
+              flex-direction: column;
               align-items: center;
               justify-content: space-between;
-              gap: 2.5mm;
+              text-align: center;
               background: #ffffff;
               overflow: hidden;
               page-break-inside: avoid;
               break-inside: avoid;
             }
-            .card-left {
-              flex: 1;
-              min-width: 0;
-              height: 100%;
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-              text-align: left;
-            }
             .card-org {
-              font-size: 7.5pt;
+              font-size: 6.5pt;
               font-weight: 800;
               text-transform: uppercase;
-              letter-spacing: 0.05em;
+              letter-spacing: 0.04em;
               color: #047857;
+              line-height: 1.1;
+              max-width: 100%;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .card-branch {
+              font-size: 6pt;
+              font-weight: 600;
+              color: #475569;
+              line-height: 1.1;
+              max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-name {
-              font-size: 11.5pt;
+              font-size: 8.8pt;
               font-weight: 700;
               color: #022c22;
               line-height: 1.15;
-              margin-top: 1mm;
-              overflow: hidden;
-              display: -webkit-box;
-              -webkit-line-clamp: 2;
-              -webkit-box-orient: vertical;
-            }
-            .card-details {
-              display: flex;
-              flex-direction: column;
-              gap: 0.6mm;
-            }
-            .card-meta {
-              font-size: 7.5pt;
-              color: #334155;
+              max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
-            .card-payload {
-              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-              font-size: 6pt;
-              color: #064e3b;
-              background: #ecfdf5;
-              padding: 1mm 1.5mm;
-              border-radius: 1.5mm;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .card-right {
-              width: 28mm;
-              height: 100%;
+            .card-qr-wrap {
               display: flex;
-              flex-direction: column;
               align-items: center;
               justify-content: center;
-              gap: 1mm;
               flex-shrink: 0;
             }
             .card-qr {
-              width: 26.5mm;
-              height: 26.5mm;
+              width: 18.5mm;
+              height: 18.5mm;
               border: 0.25mm solid #d1fae5;
-              border-radius: 1.5mm;
-              padding: 0.8mm;
+              border-radius: 1.2mm;
+              padding: 0.5mm;
               background: #ffffff;
               object-fit: contain;
             }
-            .scan-hint {
+            .card-payload {
+              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+              font-size: 5.2pt;
+              line-height: 1.15;
+              max-width: 100%;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              color: #064e3b;
+              background: #ecfdf5;
+              padding: 0.8mm 1.5mm;
+              border-radius: 1mm;
+            }
+            .card-status {
               font-size: 5.8pt;
               font-weight: 700;
-              letter-spacing: 0.04em;
               color: #047857;
-              white-space: nowrap;
+              line-height: 1.1;
             }
             @media print {
               body {
