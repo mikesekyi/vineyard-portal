@@ -172,15 +172,17 @@ export default function MembersTab({
               m.qr_payload || (m.qr_token ? `VY-MEM:${m.id}:${m.qr_token}` : "");
             const branchLabel = branchNameById?.[String(m.branch_id)] || "Main Branch";
             const statusValue = String(m.membership_status || "active").trim() || "active";
-            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=3&data=${encodeURIComponent(
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=2&data=${encodeURIComponent(
               qrPayload
             )}`;
 
             return `
               <div class="qr-card">
-                <div class="card-org">${orgSafe}</div>
-                <div class="card-branch">(${escapeHtml(branchLabel)})</div>
-                <div class="card-name">${escapeHtml(fullName)}</div>
+                <div class="card-header">
+                  <div class="card-org">${orgSafe}</div>
+                  <div class="card-branch">(${escapeHtml(branchLabel)})</div>
+                  <div class="card-name">${escapeHtml(fullName)}</div>
+                </div>
                 <div class="card-qr-wrap">
                   <img
                     class="card-qr"
@@ -188,8 +190,10 @@ export default function MembersTab({
                     alt="QR for ${escapeHtml(fullName)}"
                   />
                 </div>
-                <div class="card-payload">${escapeHtml(qrPayload)}</div>
-                <div class="card-status">status: ${escapeHtml(statusValue)}</div>
+                <div class="card-footer">
+                  <div class="card-payload">${escapeHtml(qrPayload)}</div>
+                  <div class="card-status">status: ${escapeHtml(statusValue)}</div>
+                </div>
               </div>
             `;
           })
@@ -279,7 +283,7 @@ export default function MembersTab({
             .qr-card {
               width: 85.6mm;
               height: 54mm;
-              padding: 2mm 3mm;
+              padding: 1.5mm 2.5mm;
               border: 0.35mm dashed #10b981;
               border-radius: 2.5mm;
               display: flex;
@@ -292,71 +296,92 @@ export default function MembersTab({
               page-break-inside: avoid;
               break-inside: avoid;
             }
+            .card-header {
+              width: 100%;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              gap: 0.25mm;
+              flex-shrink: 0;
+            }
             .card-org {
-              font-size: 6.5pt;
+              font-size: 5.5pt;
               font-weight: 800;
               text-transform: uppercase;
               letter-spacing: 0.04em;
               color: #047857;
-              line-height: 1.1;
+              line-height: 1.05;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-branch {
-              font-size: 6pt;
+              font-size: 5.2pt;
               font-weight: 600;
               color: #475569;
-              line-height: 1.1;
+              line-height: 1.05;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-name {
-              font-size: 8.8pt;
+              font-size: 7.6pt;
               font-weight: 700;
               color: #022c22;
-              line-height: 1.15;
+              line-height: 1.08;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-qr-wrap {
+              flex: 1;
+              min-height: 0;
+              width: 100%;
               display: flex;
               align-items: center;
               justify-content: center;
-              flex-shrink: 0;
+              padding: 0.4mm 0;
             }
             .card-qr {
-              width: 18.5mm;
-              height: 18.5mm;
+              width: 25mm;
+              height: 25mm;
+              max-width: 100%;
+              max-height: 100%;
               border: 0.25mm solid #d1fae5;
               border-radius: 1.2mm;
-              padding: 0.5mm;
+              padding: 0.4mm;
               background: #ffffff;
               object-fit: contain;
             }
+            .card-footer {
+              width: 100%;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              gap: 0.35mm;
+              flex-shrink: 0;
+            }
             .card-payload {
               font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-              font-size: 5.2pt;
-              line-height: 1.15;
+              font-size: 5pt;
+              line-height: 1.1;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
               color: #064e3b;
               background: #ecfdf5;
-              padding: 0.8mm 1.5mm;
+              padding: 0.6mm 1.2mm;
               border-radius: 1mm;
             }
             .card-status {
-              font-size: 5.8pt;
+              font-size: 5.4pt;
               font-weight: 700;
               color: #047857;
-              line-height: 1.1;
+              line-height: 1.05;
             }
             @media print {
               body {
