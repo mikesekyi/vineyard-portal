@@ -71,15 +71,39 @@ def _enforce_user_branch_access(db: Session, user: User, target_branch_id: UUID 
         )
 
 
-def _is_dept_leader_for_report(db: Session, user: User, report: WelfareReport) -> bool:
-    if not getattr(report, "department_id", None):
-        return False
-    linked_member = db.scalar(
+def _get_linked_member(db: Session, user: User) -> Member | None:
+    return db.scalar(
         select(Member).where(
             Member.user_id == user.id,
             Member.church_id == user.church_id,
         )
     )
+
+
+def _get_led_department_ids(db: Session, user: User) -> set[UUID]:
+    linked_member = _get_linked_member(db, user)
+    if linked_member is None:
+        return set()
+    rows = list(
+        db.scalars(
+            select(MemberDepartment).where(
+                MemberDepartment.member_id == linked_member.id,
+                MemberDepartment.church_id == user.church_id,
+            )
+        ).all()
+    )
+    return {
+        r.department_id
+        for r in rows
+        if r.department_id is not None
+        and str(r.role or "").strip().lower() in DEPT_LEADER_ROLES
+    }
+
+
+def _is_dept_leader_for_report(db: Session, user: User, report: WelfareReport) -> bool:
+    if not getattr(report, "department_id", None):
+        return False
+    linked_member = _get_linked_member(db, user)
     if linked_member is None:
         return False
     if report.branch_id is not None and linked_member.branch_id != report.branch_id:
@@ -194,6 +218,24 @@ def list_welfare_reports(
 
     if target_branch is not None:
         q = q.filter(WelfareReport.branch_id == target_branch)
+
+    role_name = _get_user_role_name(db, current_user)
+    if role_name not in WELFARE_OFFICER_ROLES:
+        led_dept_ids = _get_led_department_ids(db, current_user)
+        linked_member = _get_linked_member(db, current_user)
+
+        if led_dept_ids:
+            if linked_member is not None:
+                q = q.filter(
+                    (WelfareReport.department_id.in_(led_dept_ids))
+                    | (WelfareReport.member_id == linked_member.id)
+                )
+            else:
+                q = q.filter(WelfareReport.department_id.in_(led_dept_ids))
+        elif linked_member is not None:
+            q = q.filter(WelfareReport.member_id == linked_member.id)
+        else:
+            return []
 
     if stage:
         q = q.filter(WelfareReport.stage == stage.strip().lower())

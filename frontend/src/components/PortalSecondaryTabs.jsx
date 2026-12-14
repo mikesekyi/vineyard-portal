@@ -290,7 +290,11 @@ export function WelfareTab({
   authToken,
   apiBaseUrl = "",
   onFetchMemberById,
+  canManageWelfareCases = true,
+  isMemberOnly = false,
 }) {
+  const showOfficerCaseControls = Boolean(canManageWelfareCases && !isMemberOnly);
+
   const [feedbackReport, setFeedbackReport] = useState(null);
   const [feedbackInput, setFeedbackInput] = useState("");
   const [feedbackStatusInput, setFeedbackStatusInput] = useState("open");
@@ -354,6 +358,7 @@ export function WelfareTab({
 
   const branchScopedReports = useMemo(() => {
     const list = Array.isArray(welfareReports) ? welfareReports : [];
+    if (!showOfficerCaseControls) return list;
     if (!effectiveBranchFilter) return list;
     return list.filter((w) => {
       const reportBranch = String(w?.branch_id || "");
@@ -363,9 +368,10 @@ export function WelfareTab({
       const linked = w?.member_id ? memberById[String(w.member_id)] : null;
       return linked ? String(linked.branch_id || "") === effectiveBranchFilter : false;
     });
-  }, [welfareReports, effectiveBranchFilter, memberById]);
+  }, [welfareReports, showOfficerCaseControls, effectiveBranchFilter, memberById]);
 
   const filteredReports = useMemo(() => {
+    if (!showOfficerCaseControls) return branchScopedReports;
     const q = searchQuery.trim().toLowerCase();
     return branchScopedReports.filter((w) => {
       const norm = normalizeStatusValue(w.status);
@@ -391,9 +397,10 @@ export function WelfareTab({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [branchScopedReports, statusFilter, searchQuery, memberById]);
+  }, [branchScopedReports, showOfficerCaseControls, statusFilter, searchQuery, memberById]);
 
   const handleOpenContactModal = async (report) => {
+    if (!showOfficerCaseControls) return;
     setContactError("");
     const fallbackName = report?.member_name || "Member";
 
@@ -482,6 +489,7 @@ export function WelfareTab({
   };
 
   const openFeedbackModal = (report) => {
+    if (!showOfficerCaseControls) return;
     setFeedbackReport(report);
     setFeedbackInput("");
     setFeedbackStatusInput(normalizeStatusValue(report?.status));
@@ -493,6 +501,7 @@ export function WelfareTab({
   };
 
   const handleTakeUpClick = async (report) => {
+    if (!showOfficerCaseControls) return;
     if (typeof onTakeUpWelfareCase === "function") {
       await onTakeUpWelfareCase(report);
     } else if (typeof onUpdateWelfareCase === "function") {
@@ -501,6 +510,7 @@ export function WelfareTab({
   };
 
   const handleStatusChangeClick = async (report, nextStatus) => {
+    if (!showOfficerCaseControls) return;
     const normalized = normalizeStatusValue(nextStatus);
     if (typeof onChangeWelfareStatus === "function") {
       await onChangeWelfareStatus(report, normalized);
@@ -511,7 +521,7 @@ export function WelfareTab({
 
   const handleSubmitFeedback = async (e) => {
     e.preventDefault();
-    if (!feedbackReport) return;
+    if (!showOfficerCaseControls || !feedbackReport) return;
     const trimmed = feedbackInput.trim();
     const normalized = normalizeStatusValue(feedbackStatusInput);
     if (typeof onLogWelfareFeedback === "function") {
@@ -530,10 +540,13 @@ export function WelfareTab({
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">Welfare & Care</h2>
+          <h2 className="text-xl font-bold text-emerald-950">
+            {showOfficerCaseControls ? "Welfare & Care" : "My Welfare Reports"}
+          </h2>
           <p className="text-sm text-emerald-800/80">
-            Manage welfare cases and truancy follow-ups, view member contact info, and log
-            follow-up notes.
+            {showOfficerCaseControls
+              ? "Manage welfare cases and truancy follow-ups, view member contact info, and log follow-up notes."
+              : "Submit a wellbeing or care report and view updates on your own submissions."}
           </p>
         </div>
         <button
@@ -551,47 +564,51 @@ export function WelfareTab({
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {[
-            { key: "all", label: "All" },
-            { key: "open", label: "Open" },
-            { key: "no_response", label: "No Response" },
-            { key: "closed", label: "Closed" },
-          ].map((tab) => {
-            const active = statusFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setStatusFilter(tab.key)}
-                className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                  active
-                    ? "bg-emerald-700 text-white"
-                    : "bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+      {showOfficerCaseControls && (
+        <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { key: "all", label: "All" },
+              { key: "open", label: "Open" },
+              { key: "no_response", label: "No Response" },
+              { key: "closed", label: "Closed" },
+            ].map((tab) => {
+              const active = statusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.key)}
+                  className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                    active
+                      ? "bg-emerald-700 text-white"
+                      : "bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
 
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search member, summary, phone, or department..."
-          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-emerald-950"
-        />
-      </div>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search member, summary, phone, or department..."
+            className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-emerald-950"
+          />
+        </div>
+      )}
 
       <div className="space-y-3">
         {filteredReports.length === 0 ? (
           <div className="bg-white rounded-xl border border-emerald-100 p-8 text-center text-sm text-emerald-800/70">
-            {branchScopedReports.length === 0
-              ? "No welfare reports recorded yet."
-              : "No welfare cases match your current filter."}
+            {showOfficerCaseControls
+              ? branchScopedReports.length === 0
+                ? "No welfare reports recorded yet."
+                : "No welfare cases match your current filter."
+              : "You have not submitted any welfare reports yet."}
           </div>
         ) : (
           filteredReports.map((w) => {
@@ -613,15 +630,21 @@ export function WelfareTab({
                       {w.summary}
                     </h3>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-emerald-800/80">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenContactModal(w)}
-                        className="font-medium text-emerald-700 hover:text-emerald-900 underline underline-offset-2"
-                      >
-                        {displayMemberName}
-                      </button>
-                      {linkedMember?.phone && (
-                        <span className="text-emerald-700/90">• {linkedMember.phone}</span>
+                      {showOfficerCaseControls ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenContactModal(w)}
+                            className="font-medium text-emerald-700 hover:text-emerald-900 underline underline-offset-2"
+                          >
+                            {displayMemberName}
+                          </button>
+                          {linkedMember?.phone && (
+                            <span className="text-emerald-700/90">• {linkedMember.phone}</span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="font-medium text-emerald-900">{displayMemberName}</span>
                       )}
                       {w.department_name && <span>• {w.department_name}</span>}
                     </div>
@@ -662,55 +685,57 @@ export function WelfareTab({
                   </div>
                 )}
 
-                <div className="pt-2.5 border-t border-emerald-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenContactModal(w)}
-                    className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-emerald-900 text-xs font-medium hover:bg-emerald-100/70"
-                  >
-                    View Contact
-                  </button>
-
-                  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
+                {showOfficerCaseControls && (
+                  <div className="pt-2.5 border-t border-emerald-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => handleTakeUpClick(w)}
-                      className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-xs font-medium ${
-                        isTakenUp
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/60"
-                          : "border-emerald-300 bg-white text-emerald-950 hover:bg-emerald-50"
-                      }`}
+                      onClick={() => handleOpenContactModal(w)}
+                      className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-emerald-900 text-xs font-medium hover:bg-emerald-100/70"
                     >
-                      {isTakenUp ? "Case Taken Up" : "Take Up Case"}
+                      View Contact
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => openFeedbackModal(w)}
-                      className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                    >
-                      Log Feedback
-                    </button>
+                    <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleTakeUpClick(w)}
+                        className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                          isTakenUp
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/60"
+                            : "border-emerald-300 bg-white text-emerald-950 hover:bg-emerald-50"
+                        }`}
+                      >
+                        {isTakenUp ? "Case Taken Up" : "Take Up Case"}
+                      </button>
 
-                    <select
-                      aria-label={`Status for ${w.summary}`}
-                      value={currentStatus}
-                      onChange={(e) => handleStatusChangeClick(w, e.target.value)}
-                      className="w-full sm:w-auto border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-emerald-950 font-medium"
-                    >
-                      <option value="open">Open</option>
-                      <option value="no_response">No Response</option>
-                      <option value="closed">Closed</option>
-                    </select>
+                      <button
+                        type="button"
+                        onClick={() => openFeedbackModal(w)}
+                        className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        Log Feedback
+                      </button>
+
+                      <select
+                        aria-label={`Status for ${w.summary}`}
+                        value={currentStatus}
+                        onChange={(e) => handleStatusChangeClick(w, e.target.value)}
+                        className="w-full sm:w-auto border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-emerald-950 font-medium"
+                      >
+                        <option value="open">Open</option>
+                        <option value="no_response">No Response</option>
+                        <option value="closed">Closed</option>
+                      </select>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             );
           })
         )}
       </div>
 
-      {contactModalData && (
+      {showOfficerCaseControls && contactModalData && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
@@ -811,7 +836,7 @@ export function WelfareTab({
         </div>
       )}
 
-      {feedbackReport && (
+      {showOfficerCaseControls && feedbackReport && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={handleSubmitFeedback}
@@ -1211,7 +1236,7 @@ export function BranchesTab({
               <span className="font-semibold uppercase">
                 {church?.is_exempt ? "Exempt" : church?.billing_status || "active"}
               </span>{" "}
-- Plan: <span className="font-semibold">{church?.plan_name || "pilot"}</span>
+              • Plan: <span className="font-semibold">{church?.plan_name || "pilot"}</span>
             </p>
           </div>
           {church?.is_exempt && (
