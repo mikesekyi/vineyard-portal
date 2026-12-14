@@ -283,13 +283,14 @@ export default function MembersTab({
             .qr-card {
               width: 85.6mm;
               height: 54mm;
-              padding: 1.5mm 2.5mm;
+              padding: 1.8mm 2.5mm;
               border: 0.35mm dashed #10b981;
               border-radius: 2.5mm;
               display: flex;
               flex-direction: column;
               align-items: center;
-              justify-content: space-between;
+              justify-content: center;
+              gap: 1.2mm;
               text-align: center;
               background: #ffffff;
               overflow: hidden;
@@ -301,55 +302,50 @@ export default function MembersTab({
               display: flex;
               flex-direction: column;
               align-items: center;
-              gap: 0.25mm;
+              gap: 0.3mm;
               flex-shrink: 0;
             }
             .card-org {
-              font-size: 5.5pt;
+              font-size: 6.2pt;
               font-weight: 800;
               text-transform: uppercase;
               letter-spacing: 0.04em;
               color: #047857;
-              line-height: 1.05;
+              line-height: 1.1;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-branch {
-              font-size: 5.2pt;
+              font-size: 5.8pt;
               font-weight: 600;
               color: #475569;
-              line-height: 1.05;
+              line-height: 1.1;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-name {
-              font-size: 7.6pt;
+              font-size: 8.5pt;
               font-weight: 700;
               color: #022c22;
-              line-height: 1.08;
+              line-height: 1.15;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-qr-wrap {
-              flex: 1;
-              min-height: 0;
-              width: 100%;
               display: flex;
               align-items: center;
               justify-content: center;
-              padding: 0.4mm 0;
+              flex-shrink: 0;
             }
             .card-qr {
-              width: 25mm;
-              height: 25mm;
-              max-width: 100%;
-              max-height: 100%;
+              width: 24.5mm;
+              height: 24.5mm;
               border: 0.25mm solid #d1fae5;
               border-radius: 1.2mm;
               padding: 0.4mm;
@@ -361,13 +357,13 @@ export default function MembersTab({
               display: flex;
               flex-direction: column;
               align-items: center;
-              gap: 0.35mm;
+              gap: 0.4mm;
               flex-shrink: 0;
             }
             .card-payload {
               font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-              font-size: 5pt;
-              line-height: 1.1;
+              font-size: 5.2pt;
+              line-height: 1.15;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
@@ -378,10 +374,10 @@ export default function MembersTab({
               border-radius: 1mm;
             }
             .card-status {
-              font-size: 5.4pt;
+              font-size: 5.8pt;
               font-weight: 700;
               color: #047857;
-              line-height: 1.05;
+              line-height: 1.1;
             }
             @media print {
               body {
