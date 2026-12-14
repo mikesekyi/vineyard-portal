@@ -2513,6 +2513,183 @@ export default function App() {
     }
   }
 
+  function buildQrPassCardHtml(member, { bulk = false } = {}) {
+    const qrPayload =
+      member?.qr_payload || (member?.qr_token ? `VY-MEM:${member.id}:${member.qr_token}` : "");
+    if (!qrPayload) return "";
+
+    const fullName =
+      `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+    const branchLabel = branchNameById[String(member.branch_id)] || "";
+    const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=4&data=${encodeURIComponent(
+      qrPayload
+    )}`;
+
+    return `
+      <div class="pass-card${bulk ? " bulk-card" : ""}">
+        <div class="pass-left">
+          <div class="church">${organizationName}</div>
+          <div class="name">${fullName}</div>
+          <div class="meta">${branchLabel ? `Branch: ${branchLabel}` : "Check-In Pass"}</div>
+          <div class="payload">${qrPayload}</div>
+        </div>
+        <div class="pass-right">
+          <img src="${qrImgUrl}" alt="QR Code for ${fullName}" />
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCr80LandscapePrintDocument({ title, cardsHtml, autoPrint = true }) {
+    return `
+      <!doctype html>
+      <html>
+        <head>
+          <title>${title}</title>
+          <style>
+            @page {
+              size: 85.6mm 54mm landscape;
+              margin: 0;
+            }
+            * {
+              box-sizing: border-box;
+            }
+            body {
+              font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+              margin: 0;
+              padding: 0;
+              background: #ffffff;
+              color: #064e3b;
+            }
+            .pass-card {
+              width: 85.6mm;
+              height: 54mm;
+              padding: 3.5mm;
+              background: #ffffff;
+              border: 0.4mm solid #10b981;
+              border-radius: 2.5mm;
+              display: flex;
+              flex-direction: row;
+              align-items: center;
+              justify-content: space-between;
+              gap: 3mm;
+              overflow: hidden;
+              page-break-inside: avoid;
+              break-inside: avoid;
+            }
+            .pass-left {
+              flex: 1;
+              min-width: 0;
+              height: 100%;
+              display: flex;
+              flex-direction: column;
+              justify-content: center;
+            }
+            .church {
+              font-size: 7pt;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.05em;
+              color: #047857;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .name {
+              font-size: 11pt;
+              font-weight: 700;
+              line-height: 1.2;
+              margin: 1.2mm 0 0.8mm;
+              color: #022c22;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .meta {
+              font-size: 7.5pt;
+              color: #475569;
+              margin-bottom: 1.5mm;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .pass-right {
+              width: 28mm;
+              height: 28mm;
+              flex-shrink: 0;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+            }
+            img {
+              width: 27mm;
+              height: 27mm;
+              border: 0.3mm solid #d1fae5;
+              border-radius: 1.5mm;
+              padding: 0.8mm;
+              background: #fff;
+              object-fit: contain;
+            }
+            .payload {
+              margin-top: auto;
+              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+              font-size: 5.5pt;
+              line-height: 1.25;
+              word-break: break-all;
+              background: #ecfdf5;
+              padding: 1.2mm 1.5mm;
+              border-radius: 1.2mm;
+              color: #064e3b;
+            }
+            .bulk-card {
+              page-break-after: always;
+              break-after: page;
+            }
+            .bulk-card:last-child {
+              page-break-after: auto;
+              break-after: auto;
+            }
+          </style>
+        </head>
+        <body>
+          ${cardsHtml}
+          <script>
+            (function () {
+              ${autoPrint ? "" : "return;"}
+              var imgs = Array.prototype.slice.call(document.querySelectorAll("img"));
+              var done = false;
+              function triggerPrint() {
+                if (done) return;
+                done = true;
+                setTimeout(function () { window.print(); }, 180);
+              }
+              if (imgs.length === 0) {
+                triggerPrint();
+                return;
+              }
+              var remaining = imgs.length;
+              imgs.forEach(function (img) {
+                if (img.complete) {
+                  remaining -= 1;
+                  if (remaining <= 0) triggerPrint();
+                } else {
+                  img.addEventListener("load", function () {
+                    remaining -= 1;
+                    if (remaining <= 0) triggerPrint();
+                  });
+                  img.addEventListener("error", function () {
+                    remaining -= 1;
+                    if (remaining <= 0) triggerPrint();
+                  });
+                }
+              });
+              setTimeout(triggerPrint, 2500);
+            })();
+          </script>
+        </body>
+      </html>
+    `;
+  }
+
   function handlePrintMemberPass(member) {
     if (!member) return;
     const qrPayload =
@@ -2523,90 +2700,46 @@ export default function App() {
     }
 
     const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
-    const branchLabel = branchNameById[String(member.branch_id)] || "";
-    const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-      qrPayload
-    )}`;
-
-    const printWin = window.open("", "_blank", "width=420,height=560");
+    const printWin = window.open("", "_blank", "width=460,height=340");
     if (!printWin) {
       setMemberMsg("Pop-up blocked. Allow pop-ups to print the member QR pass.");
       return;
     }
 
-    printWin.document.write(`
-      <!doctype html>
-      <html>
-        <head>
-          <title>Member QR Pass - ${fullName}</title>
-          <style>
-            body {
-              font-family: system-ui, -apple-system, sans-serif;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              min-height: 100vh;
-              margin: 0;
-              background: #f8fafc;
-              color: #064e3b;
-            }
-            .pass-card {
-              width: 320px;
-              background: #ffffff;
-              border: 2px solid #10b981;
-              border-radius: 16px;
-              padding: 24px;
-              text-align: center;
-            }
-            .church {
-              font-size: 12px;
-              font-weight: 700;
-              text-transform: uppercase;
-              letter-spacing: 0.06em;
-              color: #047857;
-            }
-            .name {
-              font-size: 20px;
-              font-weight: 700;
-              margin: 8px 0 4px;
-              color: #022c22;
-            }
-            .meta {
-              font-size: 12px;
-              color: #475569;
-              margin-bottom: 16px;
-            }
-            img {
-              width: 200px;
-              height: 200px;
-              border: 1px solid #d1fae5;
-              border-radius: 10px;
-              padding: 8px;
-              background: #fff;
-            }
-            .payload {
-              margin-top: 12px;
-              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-              font-size: 11px;
-              word-break: break-all;
-              background: #ecfdf5;
-              padding: 8px;
-              border-radius: 8px;
-              color: #064e3b;
-            }
-          </style>
-        </head>
-        <body>
-          <div class="pass-card">
-            <div class="church">${organizationName}</div>
-            <div class="name">${fullName}</div>
-            <div class="meta">${branchLabel ? `Branch: ${branchLabel}` : "Check-In Pass"}</div>
-            <img src="${qrImgUrl}" alt="QR Code for ${fullName}" onload="window.print();" />
-            <div class="payload">${qrPayload}</div>
-          </div>
-        </body>
-      </html>
-    `);
+    printWin.document.write(
+      renderCr80LandscapePrintDocument({
+        title: `Member QR Pass - ${fullName}`,
+        cardsHtml: buildQrPassCardHtml(member, { bulk: false }),
+      })
+    );
+    printWin.document.close();
+  }
+
+  function handleBulkPrintMemberPasses(targetMembers = members) {
+    const printableMembers = (Array.isArray(targetMembers) ? targetMembers : []).filter(
+      (m) => m && (m.qr_payload || (m.id && m.qr_token))
+    );
+    if (printableMembers.length === 0) {
+      setMemberMsg("No members with QR passes available to print.");
+      return;
+    }
+
+    const cardsHtml = printableMembers
+      .map((m) => buildQrPassCardHtml(m, { bulk: true }))
+      .join("");
+
+    const printWin = window.open("", "_blank", "width=520,height=420");
+    if (!printWin) {
+      setMemberMsg("Pop-up blocked. Allow pop-ups to bulk print member QR passes.");
+      return;
+    }
+
+    printWin.document.write(
+      renderCr80LandscapePrintDocument({
+        title: `Bulk Member QR Passes (${printableMembers.length})`,
+        cardsHtml,
+      })
+    );
     printWin.document.close();
   }
 
@@ -4784,6 +4917,7 @@ export default function App() {
               onCloseViewedMember={() => setViewedMember(null)}
               onViewMemberContributions={handleViewMemberContributions}
               onPrintMemberPass={handlePrintMemberPass}
+              onBulkPrintMemberPasses={handleBulkPrintMemberPasses}
               onGenerateInviteLink={handleGenerateInviteLink}
               onCopyText={handleCopyText}
               onCopyMemberSignupLink={handleCopyMemberSignupLink}
