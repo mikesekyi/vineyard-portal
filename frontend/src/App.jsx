@@ -1847,118 +1847,486 @@ export default function App() {
     }
   }
 
-  function handleOpenRecordContributionModal() {
+  async function handleToggleCategoryMemberVisibility(cat) {
+    if (!cat?.id) return;
     setContribMsg("");
-    setContribMemberId("");
-    setContributorName("");
-    if (isBranchScopedUser && scopedBranchId) {
-      setContribBranchId(scopedBranchId);
-    } else if (!contribBranchId && branches[0]) {
-      setContribBranchId(String(branches[0].id));
-    }
-    setContribModalMode("record");
-  }
-
-  async function handleCreateContribution(e) {
-    e.preventDefault();
-    setContribMsg("");
-    const contributorType = contribMemberId ? "member" : "anonymous";
-    const matchedMember = members.find((m) => String(m.id) === String(contribMemberId)) || null;
-    const resolvedContributorName = contribMemberId
-      ? contributorName.trim() ||
-        (matchedMember
-          ? `${matchedMember.first_name} ${matchedMember.last_name}`.trim()
-          : null)
-      : contributorName.trim() || "Whole Church";
-    const targetBranch =
-      (isBranchScopedUser && scopedBranchId) || contribBranchId || getDefaultBranchForCreate();
+    const currentVisible = cat.show_on_member_dashboard !== false;
+    const nextVisible = !currentVisible;
+    const bodyPayload = JSON.stringify({
+      show_on_member_dashboard: nextVisible,
+    });
 
     try {
-      await apiFetch("/api/contributions", {
+      try {
+        await apiFetch(`/api/contribution-categories/${cat.id}`, {
+          method: "PATCH",
+          body: bodyPayload,
+        });
+      } catch (primaryErr) {
+        if (
+          String(primaryErr.message).includes("404") ||
+          String(primaryErr.message).toLowerCase().includes("not found")
+        ) {
+          await apiFetch(`/api/categories/${cat.id}`, {
+            method: "PATCH",
+            body: bodyPayload,
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      setContribMsg(
+        `"${cat.name}" is now ${nextVisible ? "shown to" : "hidden from"} members.`
+      );
+      await loadContributionsData();
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  async function loadFinanceData(
+    branchOverride = undefined,
+    statusOverride = undefined,
+    rangeOverride = undefined
+  ) {
+    if (!token || !canViewFinance) return;
+    const activeBranch =
+      branchOverride !== undefined
+        ? branchOverride
+        : canSwitchDashboardBranches
+        ? financeBranchFilter
+        : "";
+    const activeStatus = statusOverride !== undefined ? statusOverride : financeStatusFilter;
+    const activeStart =
+      rangeOverride && "startDate" in rangeOverride ? rangeOverride.startDate : financeStartDate;
+    const activeEnd =
+      rangeOverride && "endDate" in rangeOverride ? rangeOverride.endDate : financeEndDate;
+
+    const sumParams = new URLSearchParams();
+    if (activeBranch) sumParams.set("branch_id", activeBranch);
+    if (activeStart) sumParams.set("start_date", activeStart);
+    if (activeEnd) sumParams.set("end_date", activeEnd);
+    const sumQs = sumParams.toString() ? `?${sumParams.toString()}` : "";
+
+    const listParams = new URLSearchParams();
+    if (activeBranch) listParams.set("branch_id", activeBranch);
+    if (activeStatus && activeStatus !== "all") listParams.set("status", activeStatus);
+    if (activeStart) listParams.set("start_date", activeStart);
+    if (activeEnd) listParams.set("end_date", activeEnd);
+    const listQs = listParams.toString() ? `?${listParams.toString()}` : "";
+
+    const [sumData, expRows] = await Promise.all([
+      apiFetch(`/api/expenses/summary${sumQs}`).catch(() => null),
+      apiFetch(`/api/expenses${listQs}`).catch(() => []),
+    ]);
+    setFinanceSummary(sumData);
+    setExpenses(Array.isArray(expRows) ? expRows : []);
+  }
+
+  function handleChangeFinancePeriod({ preset, startDate, endDate }) {
+    const nextPreset = preset || "all";
+    const nextStart = startDate || "";
+    const nextEnd = endDate || "";
+    setFinancePeriodPreset(nextPreset);
+    setFinanceStartDate(nextStart);
+    setFinanceEndDate(nextEnd);
+    loadFinanceData(financeBranchFilter, financeStatusFilter, {
+      startDate: nextStart,
+      endDate: nextEnd,
+    });
+  }
+
+  async function handleCreateExpense(e) {
+    e.preventDefault();
+    setFinanceMsg("");
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) ||
+      expenseBranchId ||
+      (branches[0] ? String(branches[0].id) : null);
+    try {
+      await apiFetch("/api/expenses", {
         method: "POST",
         body: JSON.stringify({
           branch_id: targetBranch,
-          category_id: contribCategoryId,
-          contributor_type: contributorType,
-          member_id: contribMemberId || null,
-          contributor_name: resolvedContributorName,
-          amount: Number(contribAmount),
-          payment_method: paymentMethod,
-          transaction_date: transactionDate,
-          reference_number: referenceNumber.trim() || null,
-          notes: contribNotes.trim() || null,
+          department_id: expenseDepartmentId || null,
+          title: expenseTitle.trim(),
+          payee_name: expensePayeeName.trim() || null,
+          amount: Number(expenseAmount),
+          payment_method: expensePaymentMethod,
+          expense_date: expenseDate,
+          reference_number: expenseReference.trim() || null,
+          notes: expenseNotes.trim() || null,
         }),
       });
-      setContribAmount("");
-      setContribMemberId("");
-      setContributorName("");
-      setReferenceNumber("");
-      setContribNotes("");
-      setContribModalMode(null);
-      setContribMsg("Contribution recorded.");
-      await loadContributionsData();
+      setExpenseTitle("");
+      setExpensePayeeName("");
+      setExpenseAmount("");
+      setExpenseReference("");
+      setExpenseNotes("");
+      setExpenseModalOpen(false);
+      setFinanceMsg("Expense recorded.");
+      await loadFinanceData();
     } catch (err) {
-      setContribMsg(err.message);
+      setFinanceMsg(err.message);
     }
   }
 
-  async function handleVoidContribution(item) {
-    const reason = window.prompt("Enter reason for voiding this contribution:");
+  async function handleVoidExpense(exp) {
+    const reason = window.prompt("Enter reason for voiding this expense:");
     if (!reason || !reason.trim()) return;
-    setContribMsg("");
+    setFinanceMsg("");
     try {
-      await apiFetch(`/api/contributions/${item.id}/void`, {
+      await apiFetch(`/api/expenses/${exp.id}/void`, {
         method: "POST",
         body: JSON.stringify({ reason: reason.trim() }),
       });
-      setContribMsg("Contribution voided.");
-      await loadContributionsData();
+      setFinanceMsg("Expense voided.");
+      await loadFinanceData();
     } catch (err) {
-      setContribMsg(err.message);
+      setFinanceMsg(err.message);
     }
   }
 
-  async function handleOpenPrintableReceipt(contrib, knownReceipt = null) {
-    setContribMsg("");
+  async function handleViewMemberContributions(member) {
+    if (!member?.id) return;
+    const mId = String(member.id);
+    setViewedMember(null);
+    setContribMemberFilter(mId);
+    setContribCategoryFilter("");
+    setActiveTab("contributions");
+    await loadContributionsData({ memberId: mId, categoryId: "" });
+  }
+
+  async function loadOverviewData(branchIdOverride = undefined) {
+    if (!token) return;
+    const effectiveOverviewBranch =
+      branchIdOverride !== undefined
+        ? branchIdOverride
+        : canSwitchDashboardBranches
+        ? overviewBranchFilter
+        : "";
+    const summaryQs =
+      canSwitchDashboardBranches && effectiveOverviewBranch
+        ? `?branch_id=${encodeURIComponent(effectiveOverviewBranch)}`
+        : "";
+
+    const [
+      sumData,
+      finSumData,
+      mySumData,
+      deptRows,
+      memRows,
+      contribRows,
+      postsData,
+      catList,
+    ] = await Promise.all([
+      canViewAllContributions
+        ? apiFetch(`/api/reports/contributions-summary${summaryQs}`).catch(() => null)
+        : Promise.resolve(null),
+      canViewFinance
+        ? apiFetch(`/api/expenses/summary${summaryQs}`).catch(() => null)
+        : Promise.resolve(null),
+      apiFetch("/api/me/summary").catch(() => null),
+      apiFetch("/api/departments").catch(() => []),
+      hasPermission("members.view")
+        ? apiFetch(`/api/members${summaryQs}`).catch(() => [])
+        : Promise.resolve([]),
+      canViewAllContributions
+        ? apiFetch(`/api/contributions${summaryQs}`).catch(() => [])
+        : apiFetch("/api/me/contributions").catch(() => []),
+      apiFetch("/api/announcements?category=all").catch(() => []),
+      fetchCategoriesWithFallback(),
+    ]);
+    const rawDeptList = Array.isArray(deptRows) ? deptRows : [];
+    const deptList =
+      canSwitchDashboardBranches && effectiveOverviewBranch
+        ? rawDeptList.filter(
+            (d) => !d.branch_id || String(d.branch_id) === String(effectiveOverviewBranch)
+          )
+        : rawDeptList;
+    setSummary(
+      sumData ||
+        (mySumData
+          ? {
+              posted_total: mySumData.posted_total,
+              currency: church?.currency || "GHS",
+            }
+          : null)
+    );
+    if (finSumData) setFinanceSummary(finSumData);
+    if (mySumData) setMemberPortalSummary(mySumData);
+    setDepartments(deptList);
+    if (Array.isArray(memRows)) setMembers(sortMembersAlphabetically(memRows));
+    const cList = Array.isArray(contribRows) ? contribRows : [];
+    setContributions(cList);
+    setRecentContributions(cList.slice(0, 8));
+    setCategories(catList);
+    if (Array.isArray(postsData)) setAnnouncements(postsData);
+    const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
+    await detectDepartmentAccess(deptList, userId, roleName);
+  }
+
+  async function applyDashboardBranchFilter(nextBranchId) {
+    const cleanBranch = normalizeIdArg(nextBranchId);
+    setOverviewBranchFilter(cleanBranch);
+    if (canSwitchDashboardBranches) {
+      setMemberBranchFilter(cleanBranch);
+      setFinanceBranchFilter(cleanBranch);
+      setReportBranchFilter(cleanBranch);
+      if (cleanBranch) {
+        setEventBranchId(cleanBranch);
+        setNewDeptBranchId(cleanBranch);
+        setProjectBranchId(cleanBranch);
+        setWelfareBranchId(cleanBranch);
+        setContribBranchId(cleanBranch);
+        setExpenseBranchId(cleanBranch);
+      }
+    }
+
+    const tasks = [loadTruancyMembers(null, cleanBranch)];
+    if (activeTab === "overview") {
+      tasks.push(loadOverviewData(cleanBranch));
+    } else if (activeTab === "members") {
+      tasks.push(loadMembers(cleanBranch));
+    } else if (activeTab === "departments") {
+      tasks.push(loadDepartmentsAndWorkspace(null, false, cleanBranch));
+    } else if (activeTab === "events") {
+      tasks.push(loadEventsAndAttendance(null, cleanBranch));
+    } else if (activeTab === "welfare") {
+      tasks.push(loadWelfare(cleanBranch));
+    } else if (activeTab === "finance" || activeTab === "expenses") {
+      tasks.push(loadFinanceData(cleanBranch, financeStatusFilter));
+    } else if (activeTab === "reports") {
+      tasks.push(loadReportsAndAudits(cleanBranch, reportType));
+    }
+    await Promise.all(tasks);
+  }
+
+  async function loadReportsAndAudits(branchIdOverride = undefined, typeOverride = undefined) {
+    if (!token) return;
+    const activeRepBranch =
+      branchIdOverride !== undefined ? branchIdOverride : reportBranchFilter;
+    const activeRepType = typeOverride !== undefined ? typeOverride : reportType;
+    const branchParam = activeRepBranch
+      ? `${
+          activeRepType === "departments" || activeRepType === "voided" ? "&" : "?"
+        }branch_id=${encodeURIComponent(activeRepBranch)}`
+      : "";
+    const endpointMap = {
+      daily: `/api/reports/daily${branchParam}`,
+      weekly: `/api/reports/weekly${branchParam}`,
+      monthly: `/api/reports/monthly${branchParam}`,
+      yearly: `/api/reports/yearly${branchParam}`,
+      categories: `/api/reports/contributions-summary${branchParam}`,
+      departments: `/api/reports/departments${branchParam}`,
+      voided: `/api/reports/voided${branchParam}`,
+    };
+    const qs = auditFilter.trim() ? `?action=${encodeURIComponent(auditFilter.trim())}` : "";
+    const [repData, logsData] = await Promise.all([
+      apiFetch(endpointMap[activeRepType] || `/api/reports/monthly${branchParam}`).catch(
+        () => null
+      ),
+      apiFetch(`/api/audit-logs${qs}`).catch(() => []),
+    ]);
+    setReportResult(repData);
+    setAuditLogs(Array.isArray(logsData) ? logsData : []);
+  }
+
+  async function loadUsers() {
+    if (!token || !canManageRoles) return;
+    const rows = await apiFetch("/api/users").catch(() => []);
+    const list = Array.isArray(rows) ? rows : [];
+    setUsers(list);
+    if (list.length > 0) {
+      const target = list.find((u) => String(u.id) === String(selectedUserId)) || list[0];
+      setSelectedUserId(String(target.id));
+      setSelectedUserRoleId(String(target.role_id || (roles[0]?.id ?? "")));
+    }
+  }
+
+  function onSelectUserToAssign(userIdStr) {
+    setSelectedUserId(userIdStr);
+    const u = users.find((item) => String(item.id) === String(userIdStr));
+    if (u?.role_id) {
+      setSelectedUserRoleId(String(u.role_id));
+    }
+  }
+
+  async function handleAssignUserRole(e) {
+    e.preventDefault();
+    if (!selectedUserId || !selectedUserRoleId) return;
+    setRoleStatusMsg("");
     try {
-      let detail = null;
-      try {
-        detail = await apiFetch(`/api/contributions/${contrib.id}/receipt`);
-      } catch {
-        const allReceipts = await apiFetch("/api/receipts").catch(() => []);
-        detail =
-          (Array.isArray(allReceipts)
-            ? allReceipts.find((r) => String(r.contribution_id) === String(contrib.id))
-            : null) || knownReceipt;
-      }
-
-      if (!detail) {
-        setContribMsg("No receipt record found for this contribution yet.");
-        return;
-      }
-
-      setReceiptModalData({
-        receiptNumber: detail.receipt_number || knownReceipt?.receipt_number || "Receipt",
-        issuedDate: detail.issued_date || contrib.transaction_date,
-        transactionDate: contrib.transaction_date,
-        branchName: branchNameById[String(contrib.branch_id)] || "",
-        currency: getBranchCurrency(contrib.branch_id, contrib.currency),
-        categoryName:
-          contrib.category_name || categoryNameById[String(contrib.category_id)] || "Contribution",
-        contributorName:
-          contrib.contributor_name ||
-          contrib.member_name ||
-          (myProfile ? `${myProfile.first_name} ${myProfile.last_name}`.trim() : "Member"),
-        paymentMethod: contrib.payment_method,
-        amount: contrib.amount,
-        status: contrib.status,
-        referenceNumber: contrib.reference_number || "",
-        notes: contrib.notes || "",
+      const updated = await apiFetch(`/api/users/${selectedUserId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ role_id: selectedUserRoleId }),
       });
+      const roleObj = roles.find((r) => String(r.id) === String(selectedUserRoleId));
+      setRoleStatusMsg(
+        `Updated ${updated?.full_name || "user"} to role "${roleObj?.name || "selected role"}".`
+      );
+      await loadUsers();
+      const currentUserId = me?.id || me?.user_id;
+      if (currentUserId && String(currentUserId) === String(selectedUserId)) {
+        await loadSessionAndData();
+      }
     } catch (err) {
-      setContribMsg(err.message);
+      setRoleStatusMsg(err.message);
     }
   }
+
+  async function loadSessionAndData() {
+    if (!token) return;
+    try {
+      const profile = await apiFetch("/api/auth/me");
+      setMe(profile);
+
+      const resolvedRole = (profile?.role_name || profile?.role || "")
+        .toString()
+        .trim()
+        .toLowerCase();
+
+      const resolvedScopedBranch = !CHURCH_WIDE_ROLES.has(resolvedRole)
+        ? String(profile?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || "").trim()
+        : "";
+
+      const [rolesData, branchesData, churchData, deptData, postsData, memberSelf, mySumData] =
+        await Promise.all([
+          apiFetch("/api/roles").catch(() => []),
+          apiFetch("/api/branches").catch(() => []),
+          apiFetch("/api/church").catch(() => null),
+          apiFetch("/api/departments").catch(() => []),
+          apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(
+            () => []
+          ),
+          apiFetch("/api/me/member").catch(() => null),
+          apiFetch("/api/me/summary").catch(() => null),
+        ]);
+
+      const branchList = Array.isArray(branchesData) ? branchesData : [];
+      const deptList = Array.isArray(deptData) ? deptData : [];
+      const roleList = Array.isArray(rolesData) ? rolesData : [];
+      setRoles(roleList);
+      setBranches(branchList);
+      setDepartments(deptList);
+      setAnnouncements(Array.isArray(postsData) ? postsData : []);
+      if (mySumData) setMemberPortalSummary(mySumData);
+      if (memberSelf) {
+        if (!memberSelf.qr_payload && memberSelf.id && memberSelf.qr_token) {
+          memberSelf.qr_payload = `VY-MEM:${memberSelf.id}:${memberSelf.qr_token}`;
+        }
+        setMyProfile(memberSelf);
+      }
+
+      const userId = profile?.id || profile?.user_id || jwtClaims.sub || jwtClaims.user_id;
+      await detectDepartmentAccess(deptList, userId, resolvedRole);
+
+      if (churchData) {
+        setChurch(churchData);
+        setChurchNameInput(churchData.name || "");
+        setChurchCurrencyInput(churchData.currency || "GHS");
+        setChurchTimezoneInput(churchData.timezone || "Africa/Accra");
+        setChurchAddressInput(churchData.address || "");
+        setChurchPhoneInput(churchData.phone || "");
+        setPlanNameInput(churchData.plan_name || "pilot");
+        setBillingStatusInput(
+          churchData.billing_status === "exempt" ? "active" : churchData.billing_status || "active"
+        );
+      }
+
+      const defaultBranch =
+        resolvedScopedBranch || (branchList.length > 0 ? String(branchList[0].id) : "");
+
+      if (defaultBranch) {
+        setMemberForm((prev) => ({
+          ...prev,
+          branch_id: resolvedScopedBranch || prev.branch_id || defaultBranch,
+        }));
+        setNewDeptBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setProjectBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setEventBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setWelfareBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setContribBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        setExpenseBranchId((prev) => resolvedScopedBranch || prev || defaultBranch);
+        if (resolvedScopedBranch) {
+          setPostBranchId(resolvedScopedBranch);
+        }
+      }
+
+      if (roleList.length > 0) {
+        const currentSel = selectedRoleId || String(roleList[0].id);
+        const found = roleList.find((r) => String(r.id) === String(currentSel)) || roleList[0];
+        setSelectedRoleId(String(found.id));
+        setEditRolePerms(Array.isArray(found.permissions) ? found.permissions : []);
+        setEditRoleDesc(found.description || "");
+        if (!selectedUserRoleId) {
+          setSelectedUserRoleId(String(found.id));
+        }
+      }
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  useEffect(() => {
+    loadSessionAndData();
+  }, [token, categoryFilter]);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    async function runTabLoad() {
+      setIsTabLoading(true);
+      try {
+        const activeBr = isBranchScopedUser
+          ? scopedBranchId
+          : canSwitchDashboardBranches
+          ? overviewBranchFilter
+          : "";
+        if (activeTab === "my_profile") await loadMyProfile();
+        else if (activeTab === "members") {
+          await loadMembers(activeBr);
+          if (canManageRoles || isGlobalAdmin) await loadUsers();
+        } else if (activeTab === "departments") {
+          if (hasPermission("members.view")) await loadMembers(activeBr);
+          await loadDepartmentsAndWorkspace(null, false, activeBr);
+        } else if (activeTab === "events") {
+          if (hasPermission("members.view")) await loadMembers(activeBr);
+          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          await loadEventsAndAttendance(null, activeBr);
+        } else if (activeTab === "welfare") {
+          if (hasPermission("members.view")) await loadMembers(activeBr);
+          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          await loadWelfare(activeBr);
+        } else if (activeTab === "branches") {
+          await loadBranchesAndChurch();
+        } else if (activeTab === "contributions" || activeTab === "my_contributions") {
+          if (hasPermission("members.view")) await loadMembers(activeBr);
+          await loadContributionsData();
+        } else if (activeTab === "finance" || activeTab === "expenses") {
+          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          await loadFinanceData(activeBr, financeStatusFilter);
+        } else if (activeTab === "overview") await loadOverviewData(activeBr);
+        else if (activeTab === "reports") await loadReportsAndAudits(activeBr, reportType);
+        else if (activeTab === "roles") await loadUsers();
+      } finally {
+        if (!cancelled) setIsTabLoading(false);
+      }
+    }
+    runTabLoad();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    token,
+    activeTab,
+    me,
+    memberBranchFilter,
+    memberStatusFilter,
+    reportType,
+    overviewBranchFilter,
+  ]);
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -2242,226 +2610,762 @@ export default function App() {
     printWin.document.close();
   }
 
-  function handleBulkPrintMemberPasses(memberList = members) {
-    const printableMembers = (Array.isArray(memberList) ? memberList : []).filter(
-      (m) => m && (m.qr_payload || m.qr_token || m.id)
-    );
+  function closeMemberModal() {
+    setMemberModalMode(null);
+    setEditingMemberId(null);
+    setMemberForm({
+      ...EMPTY_MEMBER_FORM,
+      branch_id: getDefaultBranchForCreate(),
+    });
+  }
 
-    if (printableMembers.length === 0) {
-      setMemberMsg("No members with QR passes available to print.");
+  function handleOpenCreateMember() {
+    setMemberMsg("");
+    setEditingMemberId(null);
+    setMemberForm({
+      ...EMPTY_MEMBER_FORM,
+      branch_id: getDefaultBranchForCreate(),
+    });
+    setMemberModalMode("create");
+  }
+
+  function handleStartEditMember(member) {
+    setMemberMsg("");
+    setViewedMember(null);
+    setEditingMemberId(member.id);
+    setMemberForm({
+      branch_id:
+        (isBranchScopedUser && scopedBranchId) ||
+        (member.branch_id ? String(member.branch_id) : ""),
+      user_id: member.user_id ? String(member.user_id) : "",
+      family_id: member.family_id ? String(member.family_id) : "",
+      family_role: member.family_role || "",
+      first_name: member.first_name || "",
+      last_name: member.last_name || "",
+      phone: member.phone || "",
+      email: member.email || "",
+      gender: member.gender || "",
+      date_of_birth: member.date_of_birth ? String(member.date_of_birth).slice(0, 10) : "",
+      address: member.address || "",
+      membership_status: member.membership_status || "active",
+      inactive_reason: member.inactive_reason || inactiveReasons[String(member.id)] || "",
+    });
+    setMemberModalMode("edit");
+  }
+
+  async function handleViewMemberDetails(member) {
+    setMemberMsg("");
+    setViewedMember(member);
+    setViewedMemberDepts([]);
+    try {
+      const [detail, depts] = await Promise.all([
+        apiFetch(`/api/members/${member.id}`).catch(() => member),
+        apiFetch(`/api/members/${member.id}/departments`).catch(() => []),
+      ]);
+      const merged = { ...(member || {}), ...(detail || {}) };
+      if (!merged.qr_payload && merged.id && merged.qr_token) {
+        merged.qr_payload = `VY-MEM:${merged.id}:${merged.qr_token}`;
+      }
+      setViewedMember(merged);
+      setViewedMemberDepts(Array.isArray(depts) ? depts : []);
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
+  async function handleGenerateInviteLink(member) {
+    if (!member?.id) return;
+    setMemberMsg("");
+    try {
+      const res = await apiFetch(`/api/members/${member.id}/invite`, {
+        method: "POST",
+      });
+      const inviteLink = res?.invite_url || "";
+      const fullName =
+        `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+      if (inviteLink) {
+        setMemberInviteLinks((prev) => ({ ...prev, [String(member.id)]: inviteLink }));
+        setLatestCreatedInvite({ memberName: fullName, inviteUrl: inviteLink });
+        if (viewedMember && String(viewedMember.id) === String(member.id)) {
+          setViewedMember((prev) => (prev ? { ...prev, invite_url: inviteLink } : prev));
+        }
+        setMemberMsg(`Generated new invite link for ${fullName}.`);
+      } else {
+        setMemberMsg(`Invite sent for ${fullName}.`);
+      }
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
+  function openMarkInactiveModal(member) {
+    setInactiveTargetMember(member);
+    setInactiveReasonInput(member.inactive_reason || inactiveReasons[String(member.id)] || "");
+    setInactiveError("");
+  }
+
+  async function handleConfirmMarkInactive(e) {
+    e.preventDefault();
+    if (!inactiveTargetMember) return;
+    const reason = inactiveReasonInput.trim();
+    if (!reason) {
+      setInactiveError("Please provide a reason for marking this member as inactive.");
       return;
     }
+    setInactiveError("");
+    setMemberMsg("");
+    try {
+      const updated = await apiFetch(`/api/members/${inactiveTargetMember.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          membership_status: "inactive",
+          inactive_reason: reason,
+        }),
+      });
+      const memberIdStr = String(inactiveTargetMember.id);
+      setInactiveReasons((prev) => ({ ...prev, [memberIdStr]: reason }));
+      if (viewedMember && String(viewedMember.id) === memberIdStr) {
+        setViewedMember({
+          ...(updated || inactiveTargetMember),
+          membership_status: "inactive",
+          inactive_reason: reason,
+        });
+      }
+      setMemberMsg(
+        `Marked ${inactiveTargetMember.first_name} ${inactiveTargetMember.last_name} as inactive (${reason}).`
+      );
+      setInactiveTargetMember(null);
+      setInactiveReasonInput("");
+      await loadMembers();
+    } catch (err) {
+      setInactiveError(err.message);
+    }
+  }
 
-    const escapeHtml = (val) =>
-      String(val ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
+  async function handleSaveMember(e) {
+    e.preventDefault();
+    setMemberMsg("");
+    const normalizedFamilyRole = (memberForm.family_role || "").trim().toLowerCase() || null;
+    const isDependentChild =
+      memberModalMode === "create" &&
+      ["child", "dependent"].includes(normalizedFamilyRole || "") &&
+      !memberForm.user_id;
 
-    const cardsHtml = printableMembers
-      .map((m) => {
-        const payload =
-          m.qr_payload || (m.qr_token ? `VY-MEM:${m.id}:${m.qr_token}` : String(m.id));
+    const targetBranchId =
+      (isBranchScopedUser && scopedBranchId) ||
+      memberForm.branch_id ||
+      getDefaultBranchForCreate() ||
+      null;
+
+    const payload = {
+      branch_id: targetBranchId,
+      user_id: isDependentChild ? null : memberForm.user_id || null,
+      family_id: memberForm.family_id || null,
+      family_role: normalizedFamilyRole,
+      first_name: memberForm.first_name.trim(),
+      last_name: memberForm.last_name.trim(),
+      phone: memberForm.phone.trim(),
+      email: memberForm.email.trim() || null,
+      gender: memberForm.gender.trim() || null,
+      date_of_birth: memberForm.date_of_birth || null,
+      address: memberForm.address.trim() || null,
+      membership_status: memberForm.membership_status || "active",
+      ...(memberForm.membership_status === "inactive" && memberForm.inactive_reason.trim()
+        ? { inactive_reason: memberForm.inactive_reason.trim() }
+        : {}),
+    };
+    try {
+      if (memberModalMode === "edit" && editingMemberId) {
+        const updated = await apiFetch(`/api/members/${editingMemberId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        if (memberForm.membership_status === "inactive" && memberForm.inactive_reason.trim()) {
+          setInactiveReasons((prev) => ({
+            ...prev,
+            [String(editingMemberId)]: memberForm.inactive_reason.trim(),
+          }));
+        }
+        setMemberMsg("Member information updated.");
+        setViewedMember(updated);
+      } else {
+        const created = await apiFetch("/api/members", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        const inviteLink = created?.invite_url || "";
         const fullName =
-          `${m.first_name || ""} ${m.last_name || ""}`.trim() || m.full_name || "Member";
-        const branchLabel = branchNameById[String(m.branch_id)] || "Main Branch";
-        const statusLabel = (m.membership_status || "active").toUpperCase();
-        const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-          payload
-        )}`;
+          `${created?.first_name || payload.first_name} ${created?.last_name || payload.last_name}`.trim();
+        if (created?.id && inviteLink) {
+          setMemberInviteLinks((prev) => ({ ...prev, [String(created.id)]: inviteLink }));
+          setLatestCreatedInvite({
+            memberName: fullName,
+            inviteUrl: inviteLink,
+          });
+          setMemberMsg(`Member "${fullName}" created. Login invite link ready below.`);
+        } else if (isDependentChild) {
+          setMemberMsg(
+            `Dependent member "${fullName}" created without a login account.`
+          );
+        } else {
+          setMemberMsg(`Member "${fullName}" created.`);
+        }
+      }
+      closeMemberModal();
+      await loadMembers();
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
 
-        return `
-          <div class="id-card">
-            <div class="card-left">
-              <div class="church-name">${escapeHtml(organizationName)}</div>
-              <div class="member-name">${escapeHtml(fullName)}</div>
-              <div class="member-meta">Branch: ${escapeHtml(branchLabel)}</div>
-              <div class="member-meta">Status: ${escapeHtml(statusLabel)}</div>
-              <div class="qr-payload">${escapeHtml(payload)}</div>
-            </div>
-            <div class="card-right">
-              <img src="${escapeHtml(qrImgUrl)}" alt="QR pass for ${escapeHtml(fullName)}" />
-              <span class="scan-hint">SCAN AT CHECK-IN</span>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
+  async function handleCreateDepartment(e) {
+    e.preventDefault();
+    setDeptMsg("");
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || newDeptBranchId || getDefaultBranchForCreate();
+    try {
+      const created = await apiFetch("/api/departments", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: targetBranch,
+          name: newDeptName.trim(),
+          description: newDeptDesc.trim() || null,
+        }),
+      });
+      setNewDeptName("");
+      setNewDeptDesc("");
+      setDeptModalMode(null);
+      setDeptMsg(`Created department "${created.name}".`);
+      await loadDepartmentsAndWorkspace(String(created.id));
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
 
-    const printWin = window.open("", "_blank", "width=920,height=720");
-    if (!printWin) {
-      setMemberMsg("Pop-up blocked. Allow pop-ups to open the bulk QR pass print sheet.");
+  async function handleAssignDeptRole(e) {
+    e.preventDefault();
+    const targetDeptId = assignDeptId || workspaceDeptId;
+    if (!assignMemberId || !targetDeptId) return;
+    setDeptMsg("");
+    try {
+      await apiFetch(`/api/members/${assignMemberId}/departments`, {
+        method: "POST",
+        body: JSON.stringify({
+          department_id: targetDeptId,
+          role: assignDeptRole,
+          is_primary: assignPrimary,
+        }),
+      });
+      setDeptModalMode(null);
+      setDeptMsg(`Assigned ${assignDeptRole} role.`);
+      await loadDepartmentsAndWorkspace(targetDeptId, Boolean(workspaceDeptId));
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleCreateDepartmentProject(e) {
+    e.preventDefault();
+    const targetDeptId = projectDeptId || workspaceDeptId;
+    if (!targetDeptId) return;
+    const activeDept = departments.find((d) => String(d.id) === String(targetDeptId));
+    const targetBranchId =
+      (isBranchScopedUser && scopedBranchId) ||
+      projectBranchId ||
+      activeDept?.branch_id ||
+      deptWorkspace?.department?.branch_id ||
+      getDefaultBranchForCreate();
+    setDeptMsg("");
+    try {
+      await apiFetch("/api/department-finance/causes", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: targetBranchId,
+          department_id: targetDeptId,
+          title: projectTitle.trim(),
+          description: projectDesc.trim() || null,
+          target_amount: Number(projectTarget || 0),
+          currency: getBranchCurrency(targetBranchId),
+        }),
+      });
+      setProjectTitle("");
+      setProjectDesc("");
+      setProjectTarget("0.00");
+      setDeptModalMode(null);
+      setDeptMsg("Department project created.");
+      await loadDepartmentsAndWorkspace(targetDeptId, Boolean(workspaceDeptId));
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleRecordDeptContribution(payload) {
+    setDeptMsg("");
+    try {
+      await apiFetch("/api/department-finance/contributions", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setDeptMsg("Department project contribution recorded.");
+      await loadDepartmentsAndWorkspace(
+        payload.department_id || workspaceDeptId,
+        Boolean(workspaceDeptId)
+      );
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  function openCreateEventModal(lockedDeptId = "", lockedBranchId = "") {
+    setEventLockedDeptId(lockedDeptId ? String(lockedDeptId) : "");
+    setEventDeptId(lockedDeptId ? String(lockedDeptId) : "");
+    if (isBranchScopedUser && scopedBranchId) {
+      setEventBranchId(scopedBranchId);
+    } else if (lockedBranchId) {
+      setEventBranchId(String(lockedBranchId));
+    } else if (canSwitchDashboardBranches && overviewBranchFilter) {
+      setEventBranchId(String(overviewBranchFilter));
+    } else if (branches[0] && !eventBranchId) {
+      setEventBranchId(String(branches[0].id));
+    }
+    setEventModalOpen(true);
+  }
+
+  async function handleCreateEvent(e) {
+    e.preventDefault();
+    setAttendanceMsg("");
+    setDeptMsg("");
+    const effectiveDeptId = eventLockedDeptId || eventDeptId || null;
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || eventBranchId || getDefaultBranchForCreate();
+    try {
+      const created = await apiFetch("/api/events", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: targetBranch,
+          title: eventTitle.trim(),
+          event_type: eventType.trim() || "service",
+          department_id: effectiveDeptId,
+          event_date: eventDate,
+          start_time: eventStartTime.trim() || null,
+          notes: eventNotes.trim() || null,
+        }),
+      });
+      setEventTitle("");
+      setEventStartTime("");
+      setEventNotes("");
+      setEventLockedDeptId("");
+      setEventModalOpen(false);
+      if (effectiveDeptId && workspaceDeptId) {
+        setDeptMsg(`Created department event "${created.title}".`);
+        await loadDepartmentsAndWorkspace(String(effectiveDeptId), true);
+      } else {
+        setAttendanceMsg(`Created event "${created.title}".`);
+        await loadEventsAndAttendance(String(created.id));
+      }
+    } catch (err) {
+      if (effectiveDeptId && workspaceDeptId) setDeptMsg(err.message);
+      else setAttendanceMsg(err.message);
+    }
+  }
+
+  async function handleRecordManualAttendance(e, overridePayload = null) {
+    e.preventDefault();
+    if (!selectedEventId) return;
+    const isGuest = overridePayload?.attendee_type === "guest";
+    const targetMemberId = isGuest ? null : overridePayload?.member_id || manualMemberId;
+    if (!isGuest && !targetMemberId) return;
+    if (isGuest && !String(overridePayload?.guest_name || "").trim()) return;
+
+    setAttendanceMsg("");
+    try {
+      const body = isGuest
+        ? {
+            attendee_type: "guest",
+            guest_name: String(overridePayload.guest_name).trim(),
+            guest_phone: overridePayload.guest_phone
+              ? String(overridePayload.guest_phone).trim()
+              : null,
+            status: overridePayload.status || manualStatus,
+          }
+        : {
+            attendee_type: "member",
+            member_id: targetMemberId,
+            status: overridePayload?.status || manualStatus,
+          };
+
+      await apiFetch(`/api/events/${selectedEventId}/attendance`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      setAttendanceMsg(
+        isGuest
+          ? `Guest "${body.guest_name}" attendance recorded.`
+          : "Manual attendance recorded."
+      );
+      await loadEventsAndAttendance(selectedEventId);
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
+  }
+
+  async function submitScannedQrPayload(rawPayload) {
+    if (!selectedEventId || !rawPayload.trim()) return;
+    setAttendanceMsg("");
+    try {
+      const res = await apiFetch("/api/attendance/scan-member", {
+        method: "POST",
+        body: JSON.stringify({
+          event_id: selectedEventId,
+          member_qr_payload: rawPayload.trim(),
+          status: scanStatus,
+        }),
+      });
+      setMemberQrPayloadInput("");
+      setAttendanceMsg(`Checked in ${res.member_name} (${res.status}) via QR.`);
+      await loadEventsAndAttendance(selectedEventId);
+    } catch (err) {
+      setAttendanceMsg(err.message);
+    }
+  }
+
+  async function handleScanMemberQr(e) {
+    e.preventDefault();
+    if (!selectedEventId || !memberQrPayloadInput.trim()) return;
+    await submitScannedQrPayload(memberQrPayloadInput.trim());
+  }
+
+  async function handleCreateWelfareReport(e) {
+    e.preventDefault();
+    setWelfareMsg("");
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || welfareBranchId || getDefaultBranchForCreate();
+    try {
+      await apiFetch("/api/welfare/reports", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: targetBranch,
+          department_id: welfareDeptId || null,
+          member_id: welfareMemberId || null,
+          summary: welfareSummary.trim(),
+          category: welfareCategory,
+          wellbeing_status: wellbeingStatus,
+          details: welfareDetails.trim() || null,
+        }),
+      });
+      setWelfareSummary("");
+      setWelfareDetails("");
+      setWelfareModalOpen(false);
+      setWelfareMsg("Welfare report submitted.");
+      await loadWelfare(effectiveSelectedBranchId);
+    } catch (err) {
+      setWelfareMsg(err.message);
+    }
+  }
+
+  async function handleCreateBranch(e) {
+    e.preventDefault();
+    setBranchSettingsMsg("");
+    try {
+      await apiFetch("/api/branches", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newBranchName.trim(),
+          address: newBranchAddress.trim() || null,
+          phone: newBranchPhone.trim() || null,
+          currency: (newBranchCurrency || churchCurrencyInput || "GHS").trim().toUpperCase(),
+          timezone: newBranchTimezone ? newBranchTimezone.trim() : null,
+          is_main: newBranchIsMain,
+        }),
+      });
+      setNewBranchName("");
+      setNewBranchAddress("");
+      setNewBranchPhone("");
+      setNewBranchTimezone("");
+      setNewBranchIsMain(false);
+      setBranchSettingsMsg("Branch created.");
+      await loadBranchesAndChurch();
+    } catch (err) {
+      setBranchSettingsMsg(err.message);
+    }
+  }
+
+  async function handleSaveChurchSettings(e) {
+    e.preventDefault();
+    setBranchSettingsMsg("");
+    const trimmedName = churchNameInput.trim();
+    if (!trimmedName) {
+      setBranchSettingsMsg("Church name is required.");
       return;
     }
+    try {
+      const updated = await apiFetch("/api/church", {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: trimmedName,
+          currency: churchCurrencyInput.trim().toUpperCase(),
+          timezone: churchTimezoneInput.trim(),
+          address: churchAddressInput.trim() || null,
+          phone: churchPhoneInput.trim() || null,
+        }),
+      });
+      if (updated) {
+        setChurch(updated);
+      }
+      setBranchSettingsMsg("Organization settings saved.");
+      await loadBranchesAndChurch();
+    } catch (err) {
+      setBranchSettingsMsg(err.message);
+    }
+  }
 
-    printWin.document.write(`
-      <!doctype html>
-      <html>
-        <head>
-          <title>Bulk Member QR Passes - ${escapeHtml(organizationName)}</title>
-          <style>
-            @page {
-              size: A4 portrait;
-              margin: 10mm;
-            }
-            * {
-              box-sizing: border-box;
-            }
-            body {
-              margin: 0;
-              padding: 16px;
-              font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-              background: #f8fafc;
-              color: #064e3b;
-            }
-            .toolbar {
-              max-width: 780px;
-              margin: 0 auto 16px;
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              gap: 12px;
-            }
-            .toolbar-title {
-              font-size: 14px;
-              font-weight: 700;
-              color: #064e3b;
-            }
-            .print-btn {
-              background: #059669;
-              color: #ffffff;
-              border: none;
-              border-radius: 8px;
-              padding: 8px 16px;
-              font-size: 13px;
-              font-weight: 600;
-              cursor: pointer;
-            }
-            .cards-grid {
-              max-width: 780px;
-              margin: 0 auto;
-              display: flex;
-              flex-wrap: wrap;
-              gap: 6mm;
-              justify-content: flex-start;
-            }
-            .id-card {
-              width: 85.6mm;
-              height: 54mm;
-              padding: 3.2mm;
-              border: 0.35mm solid #059669;
-              border-radius: 3mm;
-              background: #ffffff;
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              gap: 2.5mm;
-              break-inside: avoid;
-              page-break-inside: avoid;
-            }
-            .card-left {
-              flex: 1;
-              min-width: 0;
-              height: 100%;
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-            }
-            .church-name {
-              font-size: 7.5pt;
-              font-weight: 800;
-              text-transform: uppercase;
-              letter-spacing: 0.05em;
-              color: #047857;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .member-name {
-              font-size: 11.5pt;
-              font-weight: 700;
-              line-height: 1.15;
-              color: #022c22;
-              margin-top: 1mm;
-              overflow: hidden;
-              display: -webkit-box;
-              -webkit-line-clamp: 2;
-              -webkit-box-orient: vertical;
-            }
-            .member-meta {
-              font-size: 7.5pt;
-              color: #334155;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .qr-payload {
-              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-              font-size: 6pt;
-              color: #065f46;
-              background: #ecfdf5;
-              border-radius: 1.5mm;
-              padding: 1mm 1.5mm;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .card-right {
-              width: 28mm;
-              height: 100%;
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: center;
-              gap: 1mm;
-              flex-shrink: 0;
-            }
-            .card-right img {
-              width: 26.5mm;
-              height: 26.5mm;
-              object-fit: contain;
-              border: 0.25mm solid #d1fae5;
-              border-radius: 1.5mm;
-              padding: 0.8mm;
-              background: #ffffff;
-            }
-            .scan-hint {
-              font-size: 6pt;
-              font-weight: 700;
-              letter-spacing: 0.04em;
-              color: #047857;
-            }
-            @media print {
-              body {
-                background: #ffffff;
-                padding: 0;
-              }
-              .toolbar {
-                display: none !important;
-              }
-              .cards-grid {
-                max-width: none;
-                margin: 0;
-              }
-            }
-          </style>
-        </head>
-        <body>
-          <div class="toolbar">
-            <div class="toolbar-title">
-              ${escapeHtml(organizationName)} — ${printableMembers.length} Landscape ID Pass(es) (85.6mm × 54mm)
-            </div>
-            <button type="button" class="print-btn" onclick="window.print()">Print / Save as PDF</button>
-          </div>
-          <div class="cards-grid">
-            ${cardsHtml}
-          </div>
-        </body>
-      </html>
-    `);
-    printWin.document.close();
+  async function fetchCategoriesWithFallback() {
+    const primary = await apiFetch("/api/contribution-categories").catch(() => null);
+    if (Array.isArray(primary)) return primary;
+    const fallback = await apiFetch("/api/categories").catch(() => []);
+    return Array.isArray(fallback) ? fallback : [];
+  }
+
+  async function loadContributionsData(overrides = {}) {
+    if (!token) return;
+    const memberFilterVal =
+      overrides.memberId !== undefined ? overrides.memberId : contribMemberFilter;
+    const categoryFilterVal =
+      overrides.categoryId !== undefined ? overrides.categoryId : contribCategoryFilter;
+
+    const params = new URLSearchParams();
+    if (memberFilterVal) params.set("member_id", memberFilterVal);
+    if (categoryFilterVal) params.set("category_id", categoryFilterVal);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+
+    const [contribRows, catList, myContribRows, myReceiptRows, mySum] = await Promise.all([
+      canViewAllContributions
+        ? apiFetch(`/api/contributions${qs}`).catch(() => [])
+        : Promise.resolve([]),
+      fetchCategoriesWithFallback(),
+      apiFetch("/api/me/contributions").catch(() => []),
+      apiFetch("/api/me/receipts").catch(() => []),
+      apiFetch("/api/me/summary").catch(() => null),
+    ]);
+    const cList = Array.isArray(contribRows) ? contribRows : [];
+    setContributions(cList);
+    if (!memberFilterVal && !categoryFilterVal) {
+      setRecentContributions(cList.slice(0, 8));
+    }
+    setCategories(catList);
+    setMyContributions(Array.isArray(myContribRows) ? myContribRows : []);
+    setMyReceipts(Array.isArray(myReceiptRows) ? myReceiptRows : []);
+    if (mySum) setMemberPortalSummary(mySum);
+    if (!contribCategoryId && catList.length > 0) {
+      setContribCategoryId(String(catList[0].id));
+    }
+  }
+
+  async function handleCreateCategory(e) {
+    e.preventDefault();
+    setContribMsg("");
+    const bodyPayload = JSON.stringify({
+      name: newCategoryName.trim(),
+      description: newCategoryDesc.trim() || null,
+      is_active: true,
+      show_on_member_dashboard: Boolean(newCategoryShowOnMemberDashboard),
+    });
+    try {
+      let created = null;
+      try {
+        created = await apiFetch("/api/contribution-categories", {
+          method: "POST",
+          body: bodyPayload,
+        });
+      } catch (primaryErr) {
+        if (
+          String(primaryErr.message).includes("404") ||
+          String(primaryErr.message).toLowerCase().includes("not found")
+        ) {
+          created = await apiFetch("/api/categories", {
+            method: "POST",
+            body: bodyPayload,
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
+      setEditingCategoryId(null);
+      setNewCategoryName("");
+      setNewCategoryDesc("");
+      setNewCategoryShowOnMemberDashboard(true);
+      setContribModalMode(null);
+      setContribMsg(`Added category "${created?.name || "New Category"}".`);
+      await loadContributionsData();
+      if (created?.id) setContribCategoryId(String(created.id));
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  function handleStartEditCategory(cat) {
+    if (!cat?.id) return;
+    setContribMsg("");
+    setEditingCategoryId(String(cat.id));
+    setNewCategoryName(cat.name || "");
+    setNewCategoryDesc(cat.description || "");
+    setNewCategoryShowOnMemberDashboard(cat.show_on_member_dashboard !== false);
+    setContribModalMode("edit_category");
+  }
+
+  async function handleUpdateCategory(e) {
+    e.preventDefault();
+    if (!editingCategoryId) return;
+    setContribMsg("");
+    const bodyPayload = JSON.stringify({
+      name: newCategoryName.trim(),
+      description: newCategoryDesc.trim() || null,
+      show_on_member_dashboard: Boolean(newCategoryShowOnMemberDashboard),
+    });
+
+    try {
+      try {
+        await apiFetch(`/api/contribution-categories/${editingCategoryId}`, {
+          method: "PATCH",
+          body: bodyPayload,
+        });
+      } catch (primaryErr) {
+        if (
+          String(primaryErr.message).includes("404") ||
+          String(primaryErr.message).toLowerCase().includes("not found")
+        ) {
+          await apiFetch(`/api/categories/${editingCategoryId}`, {
+            method: "PATCH",
+            body: bodyPayload,
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      setEditingCategoryId(null);
+      setNewCategoryName("");
+      setNewCategoryDesc("");
+      setNewCategoryShowOnMemberDashboard(true);
+      setContribModalMode(null);
+      setContribMsg("Category updated.");
+      await loadContributionsData();
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  function handleOpenRecordContributionModal() {
+    setContribMsg("");
+    setContribMemberId("");
+    setContributorName("");
+    if (isBranchScopedUser && scopedBranchId) {
+      setContribBranchId(scopedBranchId);
+    } else if (!contribBranchId && branches[0]) {
+      setContribBranchId(String(branches[0].id));
+    }
+    setContribModalMode("record");
+  }
+
+  async function handleCreateContribution(e) {
+    e.preventDefault();
+    setContribMsg("");
+    const contributorType = contribMemberId ? "member" : "anonymous";
+    const matchedMember = members.find((m) => String(m.id) === String(contribMemberId)) || null;
+    const resolvedContributorName = contribMemberId
+      ? contributorName.trim() ||
+        (matchedMember
+          ? `${matchedMember.first_name} ${matchedMember.last_name}`.trim()
+          : null)
+      : contributorName.trim() || "Whole Church";
+    const targetBranch =
+      (isBranchScopedUser && scopedBranchId) || contribBranchId || getDefaultBranchForCreate();
+
+    try {
+      await apiFetch("/api/contributions", {
+        method: "POST",
+        body: JSON.stringify({
+          branch_id: targetBranch,
+          category_id: contribCategoryId,
+          contributor_type: contributorType,
+          member_id: contribMemberId || null,
+          contributor_name: resolvedContributorName,
+          amount: Number(contribAmount),
+          payment_method: paymentMethod,
+          transaction_date: transactionDate,
+          reference_number: referenceNumber.trim() || null,
+          notes: contribNotes.trim() || null,
+        }),
+      });
+      setContribAmount("");
+      setContribMemberId("");
+      setContributorName("");
+      setReferenceNumber("");
+      setContribNotes("");
+      setContribModalMode(null);
+      setContribMsg("Contribution recorded.");
+      await loadContributionsData();
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  async function handleVoidContribution(item) {
+    const reason = window.prompt("Enter reason for voiding this contribution:");
+    if (!reason || !reason.trim()) return;
+    setContribMsg("");
+    try {
+      await apiFetch(`/api/contributions/${item.id}/void`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      setContribMsg("Contribution voided.");
+      await loadContributionsData();
+    } catch (err) {
+      setContribMsg(err.message);
+    }
+  }
+
+  async function handleOpenPrintableReceipt(contrib, knownReceipt = null) {
+    setContribMsg("");
+    try {
+      let detail = null;
+      try {
+        detail = await apiFetch(`/api/contributions/${contrib.id}/receipt`);
+      } catch {
+        const allReceipts = await apiFetch("/api/receipts").catch(() => []);
+        detail =
+          (Array.isArray(allReceipts)
+            ? allReceipts.find((r) => String(r.contribution_id) === String(contrib.id))
+            : null) || knownReceipt;
+      }
+
+      if (!detail) {
+        setContribMsg("No receipt record found for this contribution yet.");
+        return;
+      }
+
+      setReceiptModalData({
+        receiptNumber: detail.receipt_number || knownReceipt?.receipt_number || "Receipt",
+        issuedDate: detail.issued_date || contrib.transaction_date,
+        transactionDate: contrib.transaction_date,
+        branchName: branchNameById[String(contrib.branch_id)] || "",
+        currency: getBranchCurrency(contrib.branch_id, contrib.currency),
+        categoryName:
+          contrib.category_name || categoryNameById[String(contrib.category_id)] || "Contribution",
+        contributorName:
+          contrib.contributor_name ||
+          contrib.member_name ||
+          (myProfile ? `${myProfile.first_name} ${myProfile.last_name}`.trim() : "Member"),
+        paymentMethod: contrib.payment_method,
+        amount: contrib.amount,
+        status: contrib.status,
+        referenceNumber: contrib.reference_number || "",
+        notes: contrib.notes || "",
+      });
+    } catch (err) {
+      setContribMsg(err.message);
+    }
   }
 
   async function handleDownloadCsv(path, filename) {
@@ -3880,7 +4784,6 @@ export default function App() {
               onCloseViewedMember={() => setViewedMember(null)}
               onViewMemberContributions={handleViewMemberContributions}
               onPrintMemberPass={handlePrintMemberPass}
-              onBulkPrintMemberPasses={handleBulkPrintMemberPasses}
               onGenerateInviteLink={handleGenerateInviteLink}
               onCopyText={handleCopyText}
               onCopyMemberSignupLink={handleCopyMemberSignupLink}
