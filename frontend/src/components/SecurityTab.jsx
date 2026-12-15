@@ -1,4 +1,7 @@
 import React, { useState } from "react";
+import PasswordInput from "./PasswordInput";
+import PasswordStrengthChecklist from "./PasswordStrengthChecklist";
+import { evaluatePasswordPolicy } from "../utils/passwordPolicy";
 
 export default function SecurityTab({
   userEmail,
@@ -29,6 +32,15 @@ export default function SecurityTab({
     e.preventDefault();
     setPasswordMsg("");
     setPasswordErr("");
+
+    const policy = evaluatePasswordPolicy(newPassword, [userEmail]);
+    if (!policy.valid) {
+      setPasswordErr(
+        policy.message ||
+          "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
+      );
+      return;
+    }
 
     if (newPassword !== confirmPassword) {
       setPasswordErr("New password and confirmation do not match.");
@@ -129,7 +141,7 @@ export default function SecurityTab({
             Change Password
           </h3>
           <p className="text-xs text-emerald-800/80">
-            Enter your current password and choose a new password.
+            Enter your current password and choose a strong new password.
           </p>
         </div>
 
@@ -149,38 +161,42 @@ export default function SecurityTab({
             <label className="block text-xs font-medium text-emerald-900 mb-1">
               Current Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               required
+              disabled={savingPassword}
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+              autoComplete="current-password"
+              inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50/50"
             />
           </div>
           <div>
             <label className="block text-xs font-medium text-emerald-900 mb-1">
               New Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               required
+              disabled={savingPassword}
               minLength={8}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+              autoComplete="new-password"
+              inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50/50"
             />
+            <PasswordStrengthChecklist password={newPassword} hints={[userEmail]} />
           </div>
           <div>
             <label className="block text-xs font-medium text-emerald-900 mb-1">
               Confirm New Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               required
+              disabled={savingPassword}
               minLength={8}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+              autoComplete="new-password"
+              inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50/50"
             />
           </div>
           <button

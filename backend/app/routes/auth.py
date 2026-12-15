@@ -30,6 +30,7 @@ from app.schemas.auth import (
 from app.security.dependencies import get_current_user
 from app.security.jwt import create_access_token, generate_opaque_token, hash_opaque_token
 from app.security.password import hash_password, verify_password
+from app.security.password_policy import validate_strong_password
 from app.security.permissions import get_user_permissions
 from app.services.brevo_invites import send_member_invite_via_brevo
 
@@ -364,6 +365,17 @@ def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Either admin email or phone number is required",
         )
+
+    validate_strong_password(
+        payload.password,
+        hints=[
+            payload.church_name,
+            payload.main_branch_name,
+            payload.admin_full_name,
+            clean_email,
+            clean_phone,
+        ],
+    )
 
     existing_user_conditions = []
     if clean_email:
@@ -710,6 +722,11 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
             detail="User account is inactive or not found",
         )
 
+    validate_strong_password(
+        payload.new_password,
+        hints=[user.full_name, user.email, user.phone],
+    )
+
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
     stored_token.revoked_at = now
@@ -800,6 +817,11 @@ def accept_member_invite(payload: AcceptInviteRequest, db: Session = Depends(get
             detail="User account is inactive or not found",
         )
 
+    validate_strong_password(
+        payload.new_password,
+        hints=[user.full_name, user.email, user.phone],
+    )
+
     now = datetime.now(timezone.utc)
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
@@ -832,6 +854,11 @@ def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect",
         )
+
+    validate_strong_password(
+        payload.new_password,
+        hints=[current_user.full_name, current_user.email, current_user.phone],
+    )
 
     current_user.password_hash = hash_password(payload.new_password)
     current_user.must_change_password = False

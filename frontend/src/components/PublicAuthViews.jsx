@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
 import CameraQrScanner from "./CameraQrScanner";
+import PasswordInput from "./PasswordInput";
+import PasswordStrengthChecklist from "./PasswordStrengthChecklist";
+import { evaluatePasswordPolicy } from "../utils/passwordPolicy";
 
 const EMPTY_SIGNUP_FORM = {
   church_name: "",
@@ -198,8 +201,12 @@ export default function PublicAuthViews({
       setInviteError("Invite token is missing. Please reopen the invite link.");
       return;
     }
-    if (invitePassword.length < 8) {
-      setInviteError("Password must be at least 8 characters long.");
+    const policy = evaluatePasswordPolicy(invitePassword);
+    if (!policy.valid) {
+      setInviteError(
+        policy.message ||
+          "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
+      );
       return;
     }
     if (invitePassword !== inviteConfirmPassword) {
@@ -300,6 +307,19 @@ export default function PublicAuthViews({
     e.preventDefault();
     setAuthError("");
     onClearSessionNotice?.();
+    const policy = evaluatePasswordPolicy(signupForm.password, [
+      signupForm.church_name,
+      signupForm.admin_full_name,
+      signupForm.admin_email,
+      signupForm.admin_phone,
+    ]);
+    if (!policy.valid) {
+      setAuthError(
+        policy.message ||
+          "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
+      );
+      return;
+    }
     try {
       const data = await fetch(`${apiBaseUrl}/api/auth/signup`, {
         method: "POST",
@@ -355,6 +375,14 @@ export default function PublicAuthViews({
     e.preventDefault();
     setAuthError("");
     setForgotMsg("");
+    const policy = evaluatePasswordPolicy(resetNewPassword, [forgotIdentifier]);
+    if (!policy.valid) {
+      setAuthError(
+        policy.message ||
+          "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
+      );
+      return;
+    }
     try {
       const res = await fetch(`${apiBaseUrl}/api/auth/reset-password`, {
         method: "POST",
@@ -684,33 +712,36 @@ export default function PublicAuthViews({
 
           <form onSubmit={handleAcceptInvite} className="space-y-4">
             <p className="text-xs text-emerald-800">
-              Create a password to activate your member account and access your profile, QR pass, and
-              contributions.
+              Create a strong password to activate your member account and access your profile, QR
+              pass, and contributions.
             </p>
             <div>
               <label className="block text-sm font-medium text-emerald-950">New Password</label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={8}
                 value={invitePassword}
                 onChange={(e) => setInvitePassword(e.target.value)}
                 placeholder="At least 8 characters"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                autoComplete="new-password"
+                className="mt-1"
+                inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
               />
+              <PasswordStrengthChecklist password={invitePassword} />
             </div>
             <div>
               <label className="block text-sm font-medium text-emerald-950">
                 Confirm New Password
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={8}
                 value={inviteConfirmPassword}
                 onChange={(e) => setInviteConfirmPassword(e.target.value)}
                 placeholder="Re-enter your password"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                autoComplete="new-password"
+                className="mt-1"
+                inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
               />
             </div>
             <button
@@ -849,13 +880,14 @@ export default function PublicAuthViews({
                     Forgot Password?
                   </button>
                 </div>
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   disabled={isLoggingIn}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-emerald-50/50"
+                  autoComplete="current-password"
+                  className="mt-1"
+                  inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-emerald-50/50"
                 />
               </div>
               <button
@@ -932,14 +964,19 @@ export default function PublicAuthViews({
               </div>
               <div>
                 <label className="block text-xs font-medium text-emerald-950">New Password</label>
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   minLength={8}
                   value={resetNewPassword}
                   onChange={(e) => setResetNewPassword(e.target.value)}
                   placeholder="At least 8 characters"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  autoComplete="new-password"
+                  className="mt-1"
+                  inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+                <PasswordStrengthChecklist
+                  password={resetNewPassword}
+                  hints={[forgotIdentifier]}
                 />
               </div>
               <div className="flex items-center justify-between gap-2">
@@ -1034,13 +1071,23 @@ export default function PublicAuthViews({
             </div>
             <div>
               <label className="block text-xs font-medium text-emerald-950">Password</label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={8}
                 value={signupForm.password}
                 onChange={(e) => setSignupForm((p) => ({ ...p, password: e.target.value }))}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                autoComplete="new-password"
+                className="mt-1"
+                inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+              />
+              <PasswordStrengthChecklist
+                password={signupForm.password}
+                hints={[
+                  signupForm.church_name,
+                  signupForm.admin_full_name,
+                  signupForm.admin_email,
+                  signupForm.admin_phone,
+                ]}
               />
             </div>
             <button
