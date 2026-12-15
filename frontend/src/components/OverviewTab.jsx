@@ -1,5 +1,6 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { formatMoney } from "./FinanceTab";
+import { filterVisibleEvents, parseEventDateTime } from "../utils/eventFilters";
 
 const CATEGORY_BAR_COLORS = [
   "#059669", // emerald-600
@@ -17,6 +18,23 @@ const BRANCH_BAR_COLORS = [
   "#b45309", // amber-700
   "#4338ca", // indigo-700
 ];
+
+function getEventLifecycleLabel(ev, nowMs = Date.now()) {
+  const dt = parseEventDateTime(ev?.event_date, ev?.start_time);
+  if (!dt) return { label: "Upcoming", badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+  const diffMs = dt.getTime() - nowMs;
+  if (diffMs < 0) {
+    return { label: "Past", badgeClass: "bg-slate-100 text-slate-700 border-slate-200" };
+  }
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todayEnd = new Date();
+  todayEnd.setHours(23, 59, 59, 999);
+  if (dt.getTime() >= todayStart.getTime() && dt.getTime() <= todayEnd.getTime()) {
+    return { label: "Ongoing", badgeClass: "bg-amber-50 text-amber-800 border-amber-200" };
+  }
+  return { label: "Upcoming", badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+}
 
 function CategoryBarGraph({ items, defaultCurrency }) {
   if (!items || items.length === 0) {
@@ -273,6 +291,9 @@ export default function OverviewTab({
   departments = [],
   announcements = [],
   categories = [],
+  events = [],
+  assignedDeptIds = new Set(),
+  leaderDeptIds = new Set(),
   recentContributions = [],
   recentContribCategoryFilter = "",
   onChangeRecentContribCategory,
@@ -280,6 +301,8 @@ export default function OverviewTab({
   categoryNameById = {},
   getBranchCurrency,
 }) {
+  const [showExpiredEvents, setShowExpiredEvents] = useState(false);
+
   const normalizedRole = String(roleName || "").trim().toLowerCase();
   const isMemberUser = normalizedRole === "member";
   const isBranchAdmin = normalizedRole === "branch_admin";
@@ -290,6 +313,35 @@ export default function OverviewTab({
   );
   const isConsolidatedAdminView =
     Boolean(canSwitchDashboardBranches) && !overviewBranchFilter;
+
+  const dashboardEvents = useMemo(() => {
+    const nowMs = Date.now();
+    const scoped = filterVisibleEvents(events, {
+      isGlobalAdmin,
+      assignedDeptIds,
+      leaderDeptIds,
+      forAdminGeneralEventsTab: isGlobalAdmin,
+      includeExpiredOverOneMonth: showExpiredEvents,
+      nowMs,
+    });
+
+    if (isMemberUser) {
+      return scoped.filter((ev) => {
+        if (showExpiredEvents) return true;
+        const dt = parseEventDateTime(ev?.event_date, ev?.start_time);
+        return !dt || dt.getTime() >= nowMs;
+      });
+    }
+
+    return scoped;
+  }, [
+    events,
+    isGlobalAdmin,
+    isMemberUser,
+    assignedDeptIds,
+    leaderDeptIds,
+    showExpiredEvents,
+  ]);
 
   const defaultCurrency = useMemo(() => {
     if (overviewBranchFilter && typeof getBranchCurrency === "function") {
@@ -615,6 +667,66 @@ export default function OverviewTab({
           </div>
           <div className="text-[11px] text-emerald-800/75">Published feed posts</div>
         </div>
+      </div>
+
+      {/* Events Feed on Dashboard (Member Upcoming/Ongoing + General Branch Events; Departmental events stay in workspace) */}
+      <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-semibold text-base text-emerald-950">
+              {isMemberUser ? "Upcoming & Ongoing Events" : "Branch Events"}
+            </h3>
+            <p className="text-xs text-emerald-800/75">
+              {isMemberUser
+                ? "Branch events and your assigned departmental events."
+                : "General branch events. Open a department workspace to manage departmental events."}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowExpiredEvents((v) => !v)}
+            className="px-3 py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+          >
+            {showExpiredEvents
+              ? "Hide Expired Events (> 1 Month)"
+              : "Show Past / Expired Events (> 1 Month)"}
+          </button>
+        </div>
+
+        {dashboardEvents.length === 0 ? (
+          <p className="text-sm text-emerald-800/70">
+            No {isMemberUser && !showExpiredEvents ? "upcoming or ongoing " : ""}events to display.
+          </p>
+        ) : (
+          <div className="divide-y divide-emerald-50 text-sm">
+            {dashboardEvents.slice(0, 6).map((ev) => {
+              const lifecycle = getEventLifecycleLabel(ev);
+              const branchLabel = ev.branch_id
+                ? branchNameById?.[String(ev.branch_id)] || ""
+                : "";
+              return (
+                <div
+                  key={ev.id}
+                  className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5"
+                >
+                  <div className="min-w-0">
+                    <span className="font-medium text-emerald-950">{ev.title}</span>
+                    <span className="text-xs text-emerald-700/80 sm:ml-2">
+                      {ev.event_date}
+                      {ev.start_time ? ` • ${ev.start_time}` : ""}
+                      {branchLabel ? ` • ${branchLabel}` : ""}
+                    </span>
+                  </div>
+                  <span
+                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border w-fit shrink-0 ${lifecycle.badgeClass}`}
+                  >
+                    {lifecycle.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Consolidated Branch Growth Graph (Active Members) */}

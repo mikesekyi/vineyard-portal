@@ -8,6 +8,7 @@ from app import models  # noqa: F401
 from app.database.connection import Base, engine
 from app.routes import (
     announcements as announcements_routes,
+    assets as assets_routes,
     attendance as attendance_routes,
     auth,
     contributions,
@@ -61,6 +62,7 @@ app.include_router(attendance_routes.router)
 app.include_router(welfare_routes.router)
 app.include_router(dept_finance_routes.router)
 app.include_router(announcements_routes.router)
+app.include_router(assets_routes.router)
 app.include_router(platform_routes.router)
 
 

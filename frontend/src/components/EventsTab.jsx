@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
+import { filterVisibleEvents } from "../utils/eventFilters";
 import CameraQrScanner from "./CameraQrScanner";
 
 const RECENT_EVENTS_LIMIT = 8;
@@ -63,6 +64,8 @@ function getPersonalAttendanceBadge(ev, memberAttendanceByEventId) {
 
 export default function EventsTab({
   events,
+  includeExpiredEvents: controlledIncludeExpired,
+  onToggleIncludeExpiredEvents,
   memberAttendanceByEventId,
   isStaffCheckInOperator,
   isAnyDeptLeader = false,
@@ -104,6 +107,21 @@ export default function EventsTab({
   truantMembers,
   onFollowUpTruantMember,
 }) {
+  const [localIncludeExpired, setLocalIncludeExpired] = useState(false);
+  const includeExpired =
+    typeof controlledIncludeExpired === "boolean"
+      ? controlledIncludeExpired
+      : localIncludeExpired;
+
+  function handleToggleExpired() {
+    if (typeof onToggleIncludeExpiredEvents === "function") {
+      onToggleIncludeExpiredEvents(!includeExpired);
+    } else {
+      setLocalIncludeExpired((prev) => !prev);
+    }
+    setEventPage(1);
+  }
+
   const [elapsedSheetEventId, setElapsedSheetEventId] = useState("");
   const [attendeeTypeFilter, setAttendeeTypeFilter] = useState("all"); // "all" | "member" | "guest"
   const [scannerInputOpen, setScannerInputOpen] = useState(false);
@@ -142,16 +160,49 @@ export default function EventsTab({
     return merged;
   }, [leaderDeptIds, assignedDeptIds]);
 
-  const allSortedEvents = useMemo(() => sortEventsNewestFirst(events), [events]);
+  const personalVisibleEvents = useMemo(() => {
+    const filtered = filterVisibleEvents(events, {
+      isGlobalAdmin: false,
+      assignedDeptIds,
+      leaderDeptIds,
+      forAdminGeneralEventsTab: false,
+      includeExpiredOverOneMonth: includeExpired,
+    });
+    return sortEventsNewestFirst(filtered);
+  }, [events, assignedDeptIds, leaderDeptIds, includeExpired]);
 
   const scopedRawEvents = useMemo(() => {
     const list = Array.isArray(events) ? events : [];
-    if (!isDeptOnlyOperator) return list;
-    return list.filter((ev) => {
-      const deptId = ev?.department_id ? String(ev.department_id) : "";
-      return deptId && allowedDeptSet.has(deptId);
+    if (isDeptOnlyOperator) {
+      const deptOnly = list.filter((ev) => {
+        const deptId = ev?.department_id ? String(ev.department_id) : "";
+        return deptId && allowedDeptSet.has(deptId);
+      });
+      return filterVisibleEvents(deptOnly, {
+        isGlobalAdmin: false,
+        assignedDeptIds,
+        leaderDeptIds,
+        forAdminGeneralEventsTab: false,
+        includeExpiredOverOneMonth: includeExpired,
+      });
+    }
+
+    return filterVisibleEvents(list, {
+      isGlobalAdmin: Boolean(isGlobalAdmin),
+      assignedDeptIds,
+      leaderDeptIds,
+      forAdminGeneralEventsTab: Boolean(isGlobalAdmin),
+      includeExpiredOverOneMonth: includeExpired,
     });
-  }, [events, isDeptOnlyOperator, allowedDeptSet]);
+  }, [
+    events,
+    isDeptOnlyOperator,
+    allowedDeptSet,
+    isGlobalAdmin,
+    assignedDeptIds,
+    leaderDeptIds,
+    includeExpired,
+  ]);
 
   const showQrInputBar =
     qrCameraOpen || scannerInputOpen || Boolean((memberQrPayloadInput || "").trim());
@@ -226,10 +277,10 @@ export default function EventsTab({
       return selectedEventObj;
     }
     return (
-      allSortedEvents.find((ev) => String(ev.id) === String(elapsedSheetEventId)) ||
+      sortedEvents.find((ev) => String(ev.id) === String(elapsedSheetEventId)) ||
       null
     );
-  }, [elapsedSheetEventId, selectedEventObj, allSortedEvents]);
+  }, [elapsedSheetEventId, selectedEventObj, sortedEvents]);
 
   const filteredAttendees = useMemo(() => {
     return (eventAttendance || []).filter((rec) => {
@@ -385,25 +436,42 @@ export default function EventsTab({
     window.print();
   }
 
+  function renderExpiredToggleButton() {
+    return (
+      <button
+        type="button"
+        onClick={handleToggleExpired}
+        className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 shrink-0"
+      >
+        {includeExpired
+          ? "Hide Expired Events (> 1 Month)"
+          : "Show Past / Expired Events (> 1 Month)"}
+      </button>
+    );
+  }
+
   function renderPersonalAttendanceSection(title = "My Attendance", subtitle = "") {
     return (
       <div className="space-y-3">
-        <div>
-          <h3 className="text-lg font-bold text-emerald-950">{title}</h3>
-          <p className="text-sm text-emerald-800/80">
-            {subtitle ||
-              "Upcoming and past church events. Your attendance updates automatically to Attended or Missed once an event's date and time pass."}
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-bold text-emerald-950">{title}</h3>
+            <p className="text-sm text-emerald-800/80">
+              {subtitle ||
+                "Branch events and your department events (expired events over 1 month are hidden by default). Your attendance updates automatically to Attended or Missed once an event's date and time pass."}
+            </p>
+          </div>
+          {!isStaffCheckInOperator && renderExpiredToggleButton()}
         </div>
 
         {/* Mobile Personal Attendance Cards */}
         <div className="md:hidden space-y-2.5">
-          {allSortedEvents.length === 0 ? (
+          {personalVisibleEvents.length === 0 ? (
             <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
-              No events scheduled yet.
+              No events to display.
             </div>
           ) : (
-            allSortedEvents.map((ev) => {
+            personalVisibleEvents.map((ev) => {
               const { badgeLabel, badgeClass } = getPersonalAttendanceBadge(
                 ev,
                 memberAttendanceByEventId
@@ -418,6 +486,11 @@ export default function EventsTab({
                     <div className="min-w-0">
                       <div className="font-semibold text-sm text-emerald-950">
                         {ev.title}
+                        {ev.department_id && (
+                          <span className="ml-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                            Department
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-emerald-800 mt-0.5">
                         {ev.event_date}
@@ -455,17 +528,17 @@ export default function EventsTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-emerald-50">
-              {allSortedEvents.length === 0 ? (
+              {personalVisibleEvents.length === 0 ? (
                 <tr>
                   <td
                     colSpan={5}
                     className="py-6 px-4 text-center text-emerald-800/70"
                   >
-                    No events scheduled yet.
+                    No events to display.
                   </td>
                 </tr>
               ) : (
-                allSortedEvents.map((ev) => {
+                personalVisibleEvents.map((ev) => {
                   const { badgeLabel, badgeClass } = getPersonalAttendanceBadge(
                     ev,
                     memberAttendanceByEventId
@@ -474,7 +547,12 @@ export default function EventsTab({
                   return (
                     <tr key={ev.id} className="hover:bg-emerald-50/40">
                       <td className="py-3 px-4 font-medium whitespace-nowrap">
-                        {ev.title}
+                        <span>{ev.title}</span>
+                        {ev.department_id && (
+                          <span className="ml-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                            Department
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         {ev.event_date}
@@ -512,7 +590,7 @@ export default function EventsTab({
         </div>
         {renderPersonalAttendanceSection(
           "My Attendance",
-          "Upcoming and past church events. Your attendance updates automatically to Attended or Missed once an event's date and time pass."
+          "Branch events and your department events (expired events over 1 month are hidden by default). Your attendance updates automatically to Attended or Missed once an event's date and time pass."
         )}
       </section>
     );
@@ -788,18 +866,21 @@ export default function EventsTab({
           <p className="text-sm text-emerald-800/80">
             {isDeptOnlyOperator
               ? "Events and attendance for your assigned department(s), plus your personal attendance below."
-              : "View scheduled events (newest first), scan member QR codes with front/back camera, share usher check-in links, and follow up on truant members."}
+              : "General branch events and attendance (departmental events are managed inside each department workspace). Events older than 1 month are hidden unless you show past events."}
           </p>
         </div>
-        {canWriteEvents && (
-          <button
-            type="button"
-            onClick={() => onOpenCreateEventModal("", lockedBranchId || "")}
-            className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
-          >
-            Create Event
-          </button>
-        )}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+          {renderExpiredToggleButton()}
+          {canWriteEvents && (
+            <button
+              type="button"
+              onClick={() => onOpenCreateEventModal("", lockedBranchId || "")}
+              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
+            >
+              Create Event
+            </button>
+          )}
+        </div>
       </div>
 
       {lockedBranchId && (
@@ -903,7 +984,7 @@ export default function EventsTab({
             {sortedEvents.length === 0
               ? isDeptOnlyOperator
                 ? "No department events scheduled for your department yet."
-                : "No events scheduled yet."
+                : "No branch events to display."
               : "No events match your current filter."}
           </div>
         ) : (
@@ -1007,7 +1088,7 @@ export default function EventsTab({
                   {sortedEvents.length === 0
                     ? isDeptOnlyOperator
                       ? "No department events scheduled for your department yet."
-                      : "No events scheduled yet."
+                      : "No branch events to display."
                     : "No events match your current filter."}
                 </td>
               </tr>

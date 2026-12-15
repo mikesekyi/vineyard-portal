@@ -34,6 +34,7 @@ STAFF_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer")
 STAFF_READ_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 ADMIN_ROLES = ("super_admin", "church_admin", "branch_admin")
 DEPT_LEADER_ROLES = ("hod", "assistant_hod")
+ONE_MONTH_DELTA = timedelta(days=30)
 
 
 class EventCreate(BaseModel):
@@ -193,6 +194,13 @@ def _is_event_checkin_expired(db: Session, ev: ChurchEvent) -> bool:
     now_local = datetime.now(tz)
     cutoff_local = _get_event_checkin_cutoff_local(db, ev)
     return now_local > cutoff_local
+
+
+def _is_event_expired_over_one_month(db: Session, ev: ChurchEvent) -> bool:
+    tz = _get_event_timezone(db, ev)
+    now_local = datetime.now(tz)
+    cutoff_local = _get_event_checkin_cutoff_local(db, ev)
+    return (now_local - cutoff_local) > ONE_MONTH_DELTA
 
 
 def _get_user_role_name(db: Session, current_user) -> str:
@@ -488,7 +496,11 @@ def list_truant_members(
 ):
     target_branch = _resolve_branch_filter(db, current_user, branch_id)
 
-    ev_q = db.query(ChurchEvent).filter(ChurchEvent.church_id == current_user.church_id)
+    # General branch events only so departmental rehearsals/events do not skew branch truancy
+    ev_q = db.query(ChurchEvent).filter(
+        ChurchEvent.church_id == current_user.church_id,
+        ChurchEvent.department_id.is_(None),
+    )
     if target_branch:
         ev_q = ev_q.filter(ChurchEvent.branch_id == target_branch)
     events_desc = ev_q.order_by(ChurchEvent.event_date.desc(), ChurchEvent.created_at.desc()).all()
@@ -911,6 +923,7 @@ def get_department_workspace(
 def list_events(
     branch_id: UUID | None = Query(default=None),
     department_id: UUID | None = Query(default=None),
+    include_expired: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -920,7 +933,16 @@ def list_events(
         q = q.filter(ChurchEvent.branch_id == target_branch)
 
     role_name = _get_user_role_name(db, current_user)
-    if role_name not in STAFF_READ_ROLES:
+    if department_id:
+        if role_name not in ADMIN_ROLES:
+            allowed_dept_ids = _get_user_department_ids(db, current_user)
+            if department_id not in allowed_dept_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You are not assigned to this department.",
+                )
+        q = q.filter(ChurchEvent.department_id == department_id)
+    elif role_name not in STAFF_READ_ROLES:
         allowed_dept_ids = _get_user_department_ids(db, current_user)
         if allowed_dept_ids:
             q = q.filter(
@@ -932,9 +954,9 @@ def list_events(
         else:
             q = q.filter(ChurchEvent.department_id.is_(None))
 
-    if department_id:
-        q = q.filter(ChurchEvent.department_id == department_id)
     events = q.order_by(ChurchEvent.event_date.desc(), ChurchEvent.created_at.desc()).all()
+    if not include_expired:
+        events = [ev for ev in events if not _is_event_expired_over_one_month(db, ev)]
 
     my_member = (
         db.query(Member)

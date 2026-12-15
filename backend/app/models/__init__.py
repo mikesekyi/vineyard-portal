@@ -3,6 +3,11 @@ from app.models.announcement import (  # noqa: F401
     AnnouncementComment,
     AnnouncementLike,
 )
+from app.models.asset import (  # noqa: F401
+    Asset,
+    AssetCategory,
+    AssetLog,
+)
 from app.models.attendance import AttendanceRecord, ChurchEvent  # noqa: F401
 from app.models.audit import AuditLog  # noqa: F401
 from app.models.church import Branch, Church, Role  # noqa: F401
