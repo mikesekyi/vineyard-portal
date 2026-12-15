@@ -3408,8 +3408,8 @@ export default function App() {
 
       <div className="flex">
         {drawerOpen && (
-          <aside className="no-print w-64 bg-white border-r border-emerald-100 min-h-[calc(100vh-57px)] p-3 flex flex-col justify-between">
-            <div className="space-y-1">
+          <aside className="no-print sticky top-0 h-screen w-64 bg-white border-r border-emerald-100 p-3 flex flex-col justify-between overflow-hidden shrink-0">
+            <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1">
               {navItems.map((item) => (
                 <button
                   key={item.key}
@@ -3429,7 +3429,7 @@ export default function App() {
               ))}
             </div>
 
-            <div className="pt-3 border-t border-emerald-100 space-y-2">
+            <div className="pt-3 border-t border-emerald-100 space-y-2 shrink-0 bg-white">
               <div className="px-3 py-1 text-xs font-medium text-emerald-900 truncate">
                 {me?.full_name || "User"} ({roleName || "role"})
               </div>
