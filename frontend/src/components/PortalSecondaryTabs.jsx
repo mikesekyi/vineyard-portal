@@ -42,6 +42,16 @@ function getTimezoneOptions(currentValue = "") {
   return merged;
 }
 
+function formatBillingDate(value) {
+  if (!value) return "—";
+  const str = String(value).trim();
+  const dateOnlyMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (dateOnlyMatch) return dateOnlyMatch[1];
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return str;
+  return parsed.toISOString().slice(0, 10);
+}
+
 export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
   return (
     <section className="space-y-6">
@@ -1203,6 +1213,19 @@ export function BranchesTab({
     [effectiveEditTz, churchTimezoneInput]
   );
 
+  const planLabel = church?.plan_name || "pilot";
+  const statusLabel = church?.is_exempt
+    ? "exempt"
+    : church?.billing_status || "active";
+  const cycleLabel =
+    church?.billing_cycle || church?.billing_interval || church?.cycle || "—";
+  const cycleStartLabel = formatBillingDate(
+    church?.billing_cycle_start || church?.cycle_start || church?.current_period_start
+  );
+  const cycleEndLabel = formatBillingDate(
+    church?.billing_cycle_end || church?.cycle_end || church?.current_period_end
+  );
+
   return (
     <section className="space-y-6">
       <div>
@@ -1210,6 +1233,47 @@ export function BranchesTab({
         <p className="text-sm text-emerald-800/80">
           Manage church branches, currencies, and branch timezones, plus your organization profile.
         </p>
+      </div>
+
+      {/* Read-Only Subscription Summary */}
+      <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-semibold text-base text-emerald-950">Subscription Status</h3>
+            <p className="text-xs text-emerald-800/80">
+              Read-only overview of your organization plan and billing cycle.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 capitalize">
+              Plan: {planLabel}
+            </span>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-950 border border-emerald-200 capitalize">
+              Status: {statusLabel}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-emerald-50 text-xs">
+          <div className="rounded-lg bg-emerald-50/40 border border-emerald-100/80 px-3 py-2">
+            <span className="text-emerald-700 block">Billing Cycle</span>
+            <span className="font-semibold text-sm text-emerald-950 capitalize mt-0.5 block">
+              {cycleLabel}
+            </span>
+          </div>
+          <div className="rounded-lg bg-emerald-50/40 border border-emerald-100/80 px-3 py-2">
+            <span className="text-emerald-700 block">Cycle Start</span>
+            <span className="font-semibold text-sm text-emerald-950 mt-0.5 block">
+              {cycleStartLabel}
+            </span>
+          </div>
+          <div className="rounded-lg bg-emerald-50/40 border border-emerald-100/80 px-3 py-2">
+            <span className="text-emerald-700 block">Cycle End</span>
+            <span className="font-semibold text-sm text-emerald-950 mt-0.5 block">
+              {cycleEndLabel}
+            </span>
+          </div>
+        </div>
       </div>
 
       {branchSettingsMsg && (
