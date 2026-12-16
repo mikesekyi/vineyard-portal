@@ -22,14 +22,19 @@ router = APIRouter(
 )
 
 
-def _get_linked_member(db: Session, user: User) -> Member:
+def _get_linked_member(
+    db: Session,
+    user: User,
+    *,
+    required: bool = True,
+) -> Member | None:
     member = db.scalar(
         select(Member).where(
             Member.user_id == user.id,
             Member.church_id == user.church_id,
         )
     )
-    if member is None:
+    if member is None and required:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No member profile is linked to this user account",
@@ -68,12 +73,12 @@ def _format_member_dashboard_label(visible_categories: list[ContributionCategory
     return f"My {cat_name} Contribution"
 
 
-@router.get("/member", response_model=MemberResponse)
+@router.get("/member", response_model=MemberResponse | None)
 def get_my_member_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> Member:
-    return _get_linked_member(db, current_user)
+) -> Member | None:
+    return _get_linked_member(db, current_user, required=False)
 
 
 @router.get("/summary")
@@ -81,21 +86,26 @@ def get_my_portal_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    member = _get_linked_member(db, current_user)
+    member = _get_linked_member(db, current_user, required=False)
     visible_categories = _get_visible_member_categories(db, current_user.church_id)
     visible_cat_ids = [cat.id for cat in visible_categories]
     dashboard_label = _format_member_dashboard_label(visible_categories)
 
-    if not visible_cat_ids:
-        payload = MyPortalSummaryResponse(
-            member=MemberResponse.model_validate(member),
-            posted_total=Decimal("0.00"),
-            posted_count=0,
-            receipt_count=0,
-        ).model_dump(mode="json")
-        payload["dashboard_label"] = None
-        payload["visible_categories"] = []
-        return payload
+    if member is None or not visible_cat_ids:
+        return {
+            "member": MemberResponse.model_validate(member).model_dump(mode="json")
+            if member is not None
+            else None,
+            "posted_total": "0.00",
+            "posted_count": 0,
+            "receipt_count": 0,
+            "dashboard_label": dashboard_label if member is not None else None,
+            "visible_categories": [
+                {"id": str(cat.id), "name": cat.name} for cat in visible_categories
+            ]
+            if member is not None
+            else [],
+        }
 
     posted_total = db.scalar(
         select(func.coalesce(func.sum(Contribution.amount), Decimal("0.00"))).where(

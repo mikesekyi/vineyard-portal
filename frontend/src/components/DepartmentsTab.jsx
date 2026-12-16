@@ -156,15 +156,18 @@ export default function DepartmentsTab({
   const wsAnnouncements = useMemo(() => {
     if (!wsDept?.id) return [];
     const targetId = String(wsDept.id);
-    if (
-      Array.isArray(deptWorkspace?.announcements) &&
-      deptWorkspace.announcements.length > 0
-    ) {
-      return deptWorkspace.announcements;
+    const mergedById = new Map();
+    if (Array.isArray(deptWorkspace?.announcements)) {
+      for (const a of deptWorkspace.announcements) {
+        if (a?.id) mergedById.set(String(a.id), a);
+      }
     }
-    return (announcements || []).filter(
-      (a) => String(a.department_id || "") === targetId
-    );
+    for (const a of announcements || []) {
+      if (String(a?.department_id || "") === targetId && a?.id) {
+        mergedById.set(String(a.id), a);
+      }
+    }
+    return Array.from(mergedById.values());
   }, [wsDept, deptWorkspace, announcements]);
 
   const wsCauses = useMemo(() => {
@@ -220,6 +223,14 @@ export default function DepartmentsTab({
     }
   }
 
+  function triggerDeptAnnouncementModal() {
+    if (!wsDept?.id || typeof onOpenCreateAnnouncementModal !== "function") return;
+    onOpenCreateAnnouncementModal(
+      String(wsDept.id),
+      lockedBranchId || (wsDept.branch_id ? String(wsDept.branch_id) : "")
+    );
+  }
+
   // Dedicated Department Workspace View
   if (workspaceDeptId && wsDept) {
     const branchLabel = wsDept.branch_id
@@ -252,12 +263,7 @@ export default function DepartmentsTab({
             {canManageActiveWs && typeof onOpenCreateAnnouncementModal === "function" && (
               <button
                 type="button"
-                onClick={() =>
-                  onOpenCreateAnnouncementModal(
-                    String(wsDept.id),
-                    lockedBranchId || wsDept.branch_id || ""
-                  )
-                }
+                onClick={triggerDeptAnnouncementModal}
                 className="w-full sm:w-auto px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
               >
                 Post Announcement
@@ -563,12 +569,7 @@ export default function DepartmentsTab({
             {canManageActiveWs && typeof onOpenCreateAnnouncementModal === "function" && (
               <button
                 type="button"
-                onClick={() =>
-                  onOpenCreateAnnouncementModal(
-                    String(wsDept.id),
-                    lockedBranchId || wsDept.branch_id || ""
-                  )
-                }
+                onClick={triggerDeptAnnouncementModal}
                 className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
               >
                 + Post Announcement

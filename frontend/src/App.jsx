@@ -370,6 +370,7 @@ export default function App() {
   const [eventStartTime, setEventStartTime] = useState("");
   const [eventNotes, setEventNotes] = useState("");
   const [selectedEventId, setSelectedEventId] = useState("");
+  const [openAttendanceSheetEventId, setOpenAttendanceSheetEventId] = useState("");
   const [eventAttendance, setEventAttendance] = useState([]);
   const [attendeeSearch, setAttendeeSearch] = useState("");
   const [attendeeStatusFilter, setAttendeeStatusFilter] = useState("");
@@ -562,7 +563,11 @@ export default function App() {
   const canWriteAssets =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("assets.write");
 
-  const canEditAnnouncements = isGlobalAdmin || hasPermission("announcements.write");
+  const canEditAnnouncements =
+    isGlobalAdmin ||
+    hasPermission("announcements.write") ||
+    isAnyDeptLeader ||
+    canManageDeptWorkspace(workspaceDeptId || postDeptId);
   const canWriteMembers = isGlobalAdmin || hasPermission("members.write");
   const canWriteDepartments = isGlobalAdmin || hasPermission("departments.write");
   const canAssignDeptRoles =
@@ -2868,8 +2873,21 @@ export default function App() {
   function openNewPostModal(lockedDeptId = "", lockedBranchId = "") {
     const cleanDeptId = normalizeIdArg(lockedDeptId);
     const cleanBranchId = normalizeIdArg(lockedBranchId);
+    const fallbackBranch =
+      (isBranchScopedUser && scopedBranchId) ||
+      cleanBranchId ||
+      (cleanDeptId
+        ? normalizeIdArg(
+            departments.find((d) => String(d.id) === cleanDeptId)?.branch_id ||
+              deptWorkspace?.department?.branch_id ||
+              ""
+          )
+        : "") ||
+      getDefaultBranchForCreate();
+    setFeedMsg("");
+    setDeptMsg("");
     setEditingPostId(null);
-    setPostBranchId((isBranchScopedUser && scopedBranchId) || cleanBranchId || "");
+    setPostBranchId(fallbackBranch);
     setPostDeptId(cleanDeptId);
     setPostCategory("announcement");
     setPostTitle("");
@@ -2881,6 +2899,8 @@ export default function App() {
   }
 
   function startEditingPost(post) {
+    setFeedMsg("");
+    setDeptMsg("");
     setEditingPostId(post.id);
     setPostBranchId(
       (isBranchScopedUser && scopedBranchId) || normalizeIdArg(post.branch_id) || ""
@@ -2913,21 +2933,22 @@ export default function App() {
       branch_id: targetBranch,
       department_id: effectiveDeptId,
       category: postCategory,
-      title: postTitle,
-      scripture_reference: scriptureRef || null,
-      scripture_text: scriptureText || null,
+      title: postTitle.trim(),
+      scripture_reference: scriptureRef.trim() || null,
+      scripture_text: scriptureText.trim() || null,
       flier_url: flierUrl || null,
-      body: postBody,
+      body: postBody.trim(),
     };
     try {
+      let savedPost = null;
       if (editingPostId) {
-        await apiFetch(`/api/announcements/${editingPostId}`, {
+        savedPost = await apiFetch(`/api/announcements/${editingPostId}`, {
           method: "PATCH",
           body: JSON.stringify(payload),
         });
         setFeedMsg("Announcement updated.");
       } else {
-        await apiFetch("/api/announcements", {
+        savedPost = await apiFetch("/api/announcements", {
           method: "POST",
           body: JSON.stringify(payload),
         });
@@ -2936,8 +2957,23 @@ export default function App() {
       closePostModal();
       await loadSessionAndData();
       if (effectiveDeptId && workspaceDeptId) {
-        setDeptMsg("Department announcement published.");
+        setDeptMsg(
+          editingPostId ? "Department announcement updated." : "Department announcement published."
+        );
         await loadDepartmentsAndWorkspace(String(effectiveDeptId), true);
+        if (savedPost) {
+          setDeptWorkspace((prev) => {
+            if (!prev) return prev;
+            const prevList = Array.isArray(prev.announcements) ? prev.announcements : [];
+            const exists = prevList.some((p) => String(p.id) === String(savedPost.id));
+            return {
+              ...prev,
+              announcements: exists
+                ? prevList.map((p) => (String(p.id) === String(savedPost.id) ? savedPost : p))
+                : [savedPost, ...prevList],
+            };
+          });
+        }
       }
     } catch (err) {
       if (effectiveDeptId && workspaceDeptId) setDeptMsg(err.message);
@@ -3177,6 +3213,163 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {postModalOpen && canEditAnnouncements && (
+        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+          <form
+            onSubmit={handleSaveAnnouncement}
+            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-lg w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-base text-emerald-950">
+                {editingPostId
+                  ? "Edit Post"
+                  : postDeptId
+                  ? `Post Department Announcement • ${
+                      departments.find((d) => String(d.id) === String(postDeptId))?.name ||
+                      "Department"
+                    }`
+                  : "New Post"}
+              </h3>
+              <button
+                type="button"
+                onClick={closePostModal}
+                className="text-xs text-emerald-700 underline"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Category</label>
+                <select
+                  value={postCategory}
+                  onChange={(e) => setPostCategory(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="announcement">Announcement</option>
+                  <option value="newsletter">Newsletter</option>
+                  <option value="devotional">Devotional</option>
+                  <option value="flier">Flier</option>
+                </select>
+              </div>
+              {isBranchScopedUser ? (
+                renderLockedBranchField(postBranchId || scopedBranchId, "Branch")
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-800">
+                    Branch (Optional)
+                  </label>
+                  <select
+                    value={postBranchId}
+                    onChange={(e) => setPostBranchId(e.target.value)}
+                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">All Branches</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {postDeptId && (
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">Department</label>
+                <input
+                  type="text"
+                  readOnly
+                  value={
+                    departments.find((d) => String(d.id) === String(postDeptId))?.name ||
+                    "Assigned Department"
+                  }
+                  className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">Title</label>
+              <input
+                type="text"
+                required
+                value={postTitle}
+                onChange={(e) => setPostTitle(e.target.value)}
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Scripture Reference (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={scriptureRef}
+                  onChange={(e) => setScriptureRef(e.target.value)}
+                  placeholder="e.g., Psalm 23:1"
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-emerald-800">
+                  Flier Image (Optional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFlierFileChange}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">
+                Scripture Text (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={scriptureText}
+                onChange={(e) => setScriptureText(e.target.value)}
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-800">Message</label>
+              <textarea
+                rows={4}
+                required
+                value={postBody}
+                onChange={(e) => setPostBody(e.target.value)}
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+              <button
+                type="button"
+                onClick={closePostModal}
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                {editingPostId ? "Save Changes" : "Publish"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {receiptModalData && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
@@ -3577,10 +3770,16 @@ export default function App() {
               onExitWorkspace={handleExitDepartmentWorkspace}
               onOpenCreateEventModal={openCreateEventModal}
               onOpenCreateAnnouncementModal={openNewPostModal}
-              onOpenEventInAttendance={(ev) => {
+              onOpenEventInAttendance={async (ev) => {
                 if (!ev?.id) return;
+                const evIdStr = String(ev.id);
+                setSelectedEventId(evIdStr);
+                setOpenAttendanceSheetEventId(evIdStr);
                 setActiveTab("events");
-                loadEventsAndAttendance(String(ev.id), effectiveSelectedBranchId);
+                await loadEventsAndAttendance(
+                  evIdStr,
+                  ev.branch_id || effectiveSelectedBranchId
+                );
               }}
               onCopyUsherCheckInLink={handleCopyUsherCheckInLink}
               onRecordDeptContribution={handleRecordDeptContribution}
@@ -3645,6 +3844,8 @@ export default function App() {
                 memberAttendanceByEventId={memberAttendanceByEventId}
                 attendanceMsg={attendanceMsg}
                 selectedEventId={selectedEventId}
+                openAttendanceSheetEventId={openAttendanceSheetEventId}
+                onClearOpenAttendanceSheet={() => setOpenAttendanceSheetEventId("")}
                 selectedEventObj={selectedEventObj}
                 eventAttendance={eventAttendance}
                 filteredAttendees={filteredAttendees}

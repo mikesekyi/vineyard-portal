@@ -297,7 +297,7 @@ def _can_manage_department(db: Session, current_user, dept: Department) -> bool:
 
 
 def _resolve_followup_department_id(db: Session, church_id: UUID, member: Member) -> UUID | None:
-    primary_link = (
+    assigned_link = (
         db.query(MemberDepartment)
         .join(Department, Department.id == MemberDepartment.department_id)
         .filter(
@@ -308,19 +308,19 @@ def _resolve_followup_department_id(db: Session, church_id: UUID, member: Member
         .order_by(MemberDepartment.is_primary.desc())
         .first()
     )
-    if primary_link and primary_link.department_id:
-        return primary_link.department_id
+    if assigned_link and assigned_link.department_id:
+        return assigned_link.department_id
 
-    branch_dept = (
-        db.query(Department)
+    any_church_link = (
+        db.query(MemberDepartment)
         .filter(
-            Department.church_id == church_id,
-            Department.branch_id == member.branch_id,
+            MemberDepartment.church_id == church_id,
+            MemberDepartment.member_id == member.id,
         )
-        .order_by(Department.name.asc())
+        .order_by(MemberDepartment.is_primary.desc())
         .first()
     )
-    return branch_dept.id if branch_dept else None
+    return any_church_link.department_id if any_church_link else None
 
 
 def _serialize_event(
@@ -553,17 +553,35 @@ def list_truant_members(
         if mem.id in pending_followup_member_ids:
             continue
 
-        streak = 0
+        member_created_date = (
+            mem.created_at.date()
+            if getattr(mem, "created_at", None) is not None
+            else None
+        )
+
         last_attended: date | None = None
         for ev in events_desc:
+            if member_created_date and ev.event_date < member_created_date:
+                continue
             if (mem.id, ev.id) in attended_map:
                 if last_attended is None or ev.event_date > last_attended:
                     last_attended = ev.event_date
+
+        # Only evaluate members who have at least one prior attendance record
+        if last_attended is None:
+            continue
+
+        streak = 0
+        for ev in events_desc:
+            if member_created_date and ev.event_date < member_created_date:
+                continue
+            if ev.event_date <= last_attended:
                 break
-            streak += 1
+            if (mem.id, ev.id) not in attended_map:
+                streak += 1
 
         if streak >= missed_streak:
-            days_since = (today - last_attended).days if last_attended else None
+            days_since = (today - last_attended).days
             truant_list.append(
                 {
                     "member_id": str(mem.id),
@@ -572,7 +590,7 @@ def list_truant_members(
                     "phone": mem.phone,
                     "email": mem.email,
                     "missed_streak": streak,
-                    "last_attended_date": last_attended.isoformat() if last_attended else None,
+                    "last_attended_date": last_attended.isoformat(),
                     "days_since_last_attendance": days_since,
                 }
             )
@@ -600,11 +618,19 @@ def create_truancy_follow_up(
         raise HTTPException(status_code=404, detail="Member not found.")
 
     department_id = _resolve_followup_department_id(db, current_user.church_id, mem)
-    if not department_id:
-        raise HTTPException(
-            status_code=400,
-            detail="No department is configured in this member's branch to receive welfare follow-up reports.",
+
+    existing_open = (
+        db.query(WelfareReport)
+        .filter(
+            WelfareReport.church_id == current_user.church_id,
+            WelfareReport.branch_id == mem.branch_id,
+            WelfareReport.member_id == mem.id,
+            WelfareReport.category == "truancy_followup",
+            WelfareReport.status != "closed",
         )
+        .order_by(WelfareReport.created_at.desc())
+        .first()
+    )
 
     missed_count = payload.missed_streak or 0
     streak_label = f" ({missed_count} missed)" if missed_count else ""
@@ -614,6 +640,27 @@ def create_truancy_follow_up(
         if missed_count
         else "Missed consecutive service(s)/event(s)."
     )
+
+    if existing_open:
+        existing_open.summary = summary[:250]
+        if payload.notes and payload.notes.strip():
+            existing_open.details = payload.notes.strip()
+        elif not existing_open.details:
+            existing_open.details = default_notes
+        db.commit()
+        db.refresh(existing_open)
+        return {
+            "id": str(existing_open.id),
+            "member_id": str(mem.id),
+            "branch_id": str(mem.branch_id),
+            "department_id": str(existing_open.department_id) if existing_open.department_id else None,
+            "missed_streak": missed_count,
+            "summary": existing_open.summary,
+            "stage": existing_open.stage,
+            "status": existing_open.status,
+            "deduplicated": True,
+        }
+
     report = WelfareReport(
         church_id=current_user.church_id,
         branch_id=mem.branch_id,
@@ -637,7 +684,7 @@ def create_truancy_follow_up(
             record_id=report.id,
             new_value={
                 "member_id": str(mem.id),
-                "department_id": str(department_id),
+                "department_id": str(department_id) if department_id else None,
                 "welfare_report_id": str(report.id),
                 "missed_streak": missed_count,
                 "stage": "welfare_officer",
@@ -650,7 +697,7 @@ def create_truancy_follow_up(
         "id": str(report.id),
         "member_id": str(mem.id),
         "branch_id": str(mem.branch_id),
-        "department_id": str(department_id),
+        "department_id": str(department_id) if department_id else None,
         "missed_streak": missed_count,
         "summary": report.summary,
         "stage": report.stage,
