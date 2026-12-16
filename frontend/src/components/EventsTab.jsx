@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
+import {
+  getEventElapsedCutoff,
+  hasEventElapsed,
+  sortEventsNewestFirst,
+} from "../utils/formatters";
 import { filterVisibleEvents } from "../utils/eventFilters";
 import CameraQrScanner from "./CameraQrScanner";
 
@@ -35,7 +39,27 @@ function isGuestRecord(rec) {
   return false;
 }
 
-function getPersonalAttendanceBadge(ev, memberAttendanceByEventId) {
+function isEventBeforeMemberJoined(ev, memberJoinedAt) {
+  if (!memberJoinedAt || !ev?.event_date) return false;
+  const joinedParsed = new Date(memberJoinedAt);
+  if (Number.isNaN(joinedParsed.getTime())) return false;
+
+  // Compare using local calendar day of member creation so events on the join date still count
+  const joinedDayStart = new Date(
+    joinedParsed.getFullYear(),
+    joinedParsed.getMonth(),
+    joinedParsed.getDate(),
+    0,
+    0,
+    0,
+    0
+  );
+  const cutoff = getEventElapsedCutoff(ev);
+  if (!cutoff) return false;
+  return cutoff.getTime() < joinedDayStart.getTime();
+}
+
+function getPersonalAttendanceBadge(ev, memberAttendanceByEventId, memberJoinedAt = "") {
   const recordedStatus = (
     memberAttendanceByEventId?.[String(ev.id)] || ""
   ).toLowerCase();
@@ -55,8 +79,13 @@ function getPersonalAttendanceBadge(ev, memberAttendanceByEventId) {
     badgeLabel = "Excused";
     badgeClass = "bg-amber-50 text-amber-800";
   } else if (elapsed) {
-    badgeLabel = "Missed";
-    badgeClass = "bg-rose-50 text-rose-700";
+    if (isEventBeforeMemberJoined(ev, memberJoinedAt)) {
+      badgeLabel = "—";
+      badgeClass = "bg-slate-100 text-slate-600";
+    } else {
+      badgeLabel = "Missed";
+      badgeClass = "bg-rose-50 text-rose-700";
+    }
   }
 
   return { badgeLabel, badgeClass };
@@ -67,6 +96,7 @@ export default function EventsTab({
   includeExpiredEvents: controlledIncludeExpired,
   onToggleIncludeExpiredEvents,
   memberAttendanceByEventId,
+  memberJoinedAt = "",
   isStaffCheckInOperator,
   isAnyDeptLeader = false,
   leaderDeptIds = new Set(),
@@ -498,7 +528,8 @@ export default function EventsTab({
             personalVisibleEvents.map((ev) => {
               const { badgeLabel, badgeClass } = getPersonalAttendanceBadge(
                 ev,
-                memberAttendanceByEventId
+                memberAttendanceByEventId,
+                memberJoinedAt
               );
               const branchLabel = branchNameById[String(ev.branch_id)] || "—";
               return (
@@ -565,7 +596,8 @@ export default function EventsTab({
                 personalVisibleEvents.map((ev) => {
                   const { badgeLabel, badgeClass } = getPersonalAttendanceBadge(
                     ev,
-                    memberAttendanceByEventId
+                    memberAttendanceByEventId,
+                    memberJoinedAt
                   );
 
                   return (

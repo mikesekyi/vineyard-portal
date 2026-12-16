@@ -3865,6 +3865,7 @@ export default function App() {
               scopedBranchId={scopedBranchId}
               canWriteEvents={canWriteEvents}
               memberAttendanceByEventId={memberAttendanceByEventId}
+              memberJoinedAt={myProfile?.created_at || me?.created_at || ""}
               attendanceMsg={attendanceMsg}
               selectedEventId={selectedEventId}
               openAttendanceSheetEventId={openAttendanceSheetEventId}
