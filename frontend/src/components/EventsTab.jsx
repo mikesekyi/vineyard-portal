@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
 import { filterVisibleEvents } from "../utils/eventFilters";
 import CameraQrScanner from "./CameraQrScanner";
@@ -80,6 +80,9 @@ export default function EventsTab({
   attendanceMsg,
   onOpenCreateEventModal,
   selectedEventId,
+  openAttendanceSheetEventId = "",
+  onClearOpenAttendanceSheet,
+  sheetTargetEvent = null,
   onSelectEvent,
   selectedEventObj,
   onCopyUsherCheckInLink,
@@ -122,7 +125,16 @@ export default function EventsTab({
     setEventPage(1);
   }
 
-  const [elapsedSheetEventId, setElapsedSheetEventId] = useState("");
+  const [elapsedSheetEventId, setElapsedSheetEventId] = useState(
+    openAttendanceSheetEventId ? String(openAttendanceSheetEventId) : ""
+  );
+
+  useEffect(() => {
+    if (openAttendanceSheetEventId) {
+      setElapsedSheetEventId(String(openAttendanceSheetEventId));
+    }
+  }, [openAttendanceSheetEventId]);
+
   const [attendeeTypeFilter, setAttendeeTypeFilter] = useState("all"); // "all" | "member" | "guest"
   const [scannerInputOpen, setScannerInputOpen] = useState(false);
 
@@ -271,6 +283,12 @@ export default function EventsTab({
   const activeSheetEvent = useMemo(() => {
     if (!elapsedSheetEventId) return null;
     if (
+      sheetTargetEvent &&
+      String(sheetTargetEvent.id) === String(elapsedSheetEventId)
+    ) {
+      return sheetTargetEvent;
+    }
+    if (
       selectedEventObj &&
       String(selectedEventObj.id) === String(elapsedSheetEventId)
     ) {
@@ -278,9 +296,12 @@ export default function EventsTab({
     }
     return (
       sortedEvents.find((ev) => String(ev.id) === String(elapsedSheetEventId)) ||
+      (Array.isArray(events)
+        ? events.find((ev) => String(ev.id) === String(elapsedSheetEventId))
+        : null) ||
       null
     );
-  }, [elapsedSheetEventId, selectedEventObj, sortedEvents]);
+  }, [elapsedSheetEventId, sheetTargetEvent, selectedEventObj, sortedEvents, events]);
 
   const filteredAttendees = useMemo(() => {
     return (eventAttendance || []).filter((rec) => {
@@ -347,6 +368,7 @@ export default function EventsTab({
       setElapsedSheetEventId(idStr);
     } else {
       setElapsedSheetEventId("");
+      onClearOpenAttendanceSheet?.();
     }
   }
 
@@ -596,9 +618,9 @@ export default function EventsTab({
     );
   }
 
-  // Dedicated Attendance Sheet Page for an Elapsed Event
+  // Dedicated Attendance Sheet Page for an Event
   if (elapsedSheetEventId) {
-    const sheetTitle = activeSheetEvent?.title || "Elapsed Event";
+    const sheetTitle = activeSheetEvent?.title || "Event Attendance Sheet";
     const sheetDate = activeSheetEvent?.event_date || "";
     const sheetTime = activeSheetEvent?.start_time || "";
     const sheetBranch = activeSheetEvent?.branch_id
@@ -632,7 +654,10 @@ export default function EventsTab({
         <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <button
             type="button"
-            onClick={() => setElapsedSheetEventId("")}
+            onClick={() => {
+              setElapsedSheetEventId("");
+              onClearOpenAttendanceSheet?.();
+            }}
             className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
           >
             ← Back to Events & Attendance
@@ -662,8 +687,8 @@ export default function EventsTab({
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-emerald-100 pb-4">
             <div className="space-y-1">
-              <span className="inline-block text-[11px] font-semibold uppercase px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
-                Elapsed Event Attendance Sheet
+              <span className="inline-block text-[11px] font-semibold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200">
+                Event Attendance Sheet
               </span>
               <h2 className="text-xl font-bold text-emerald-950">
                 {sheetTitle}
@@ -1209,6 +1234,7 @@ export default function EventsTab({
                     setElapsedSheetEventId(String(found.id));
                   } else {
                     setElapsedSheetEventId("");
+                    onClearOpenAttendanceSheet?.();
                   }
                 }}
                 className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"

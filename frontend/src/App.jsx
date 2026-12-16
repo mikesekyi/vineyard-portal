@@ -388,6 +388,7 @@ export default function App() {
   const [eventNotes, setEventNotes] = useState("");
   const [selectedEventId, setSelectedEventId] = useState("");
   const [openAttendanceSheetEventId, setOpenAttendanceSheetEventId] = useState("");
+  const [sheetTargetEvent, setSheetTargetEvent] = useState(null);
   const [eventAttendance, setEventAttendance] = useState([]);
   const [attendeeSearch, setAttendeeSearch] = useState("");
   const [attendeeStatusFilter, setAttendeeStatusFilter] = useState("");
@@ -801,6 +802,8 @@ export default function App() {
     setLeaderDeptIds(new Set());
     setAssignedDeptIds(new Set());
     setWorkspaceDeptId("");
+    setOpenAttendanceSheetEventId("");
+    setSheetTargetEvent(null);
     setOverviewBranchFilter("");
     setFinanceBranchFilter("");
     setActiveTab("overview");
@@ -2271,7 +2274,7 @@ export default function App() {
         } else if (activeTab === "events") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
           await loadDepartmentsAndWorkspace(null, false, activeBr);
-          await loadEventsAndAttendance(null, activeBr);
+          await loadEventsAndAttendance(selectedEventId || null, activeBr);
         } else if (activeTab === "welfare") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
           await loadDepartmentsAndWorkspace(null, false, activeBr);
@@ -3798,13 +3801,14 @@ export default function App() {
               onOpenEventInAttendance={async (ev) => {
                 if (!ev?.id) return;
                 const evIdStr = String(ev.id);
+                setSheetTargetEvent(ev);
                 setSelectedEventId(evIdStr);
                 setOpenAttendanceSheetEventId(evIdStr);
                 setActiveTab("events");
-                await loadEventsAndAttendance(
-                  evIdStr,
-                  ev.branch_id || effectiveSelectedBranchId
+                const attRows = await apiFetch(`/api/events/${evIdStr}/attendance`).catch(
+                  () => []
                 );
+                setEventAttendance(Array.isArray(attRows) ? attRows : []);
               }}
               onCopyUsherCheckInLink={handleCopyUsherCheckInLink}
               onRecordDeptContribution={handleRecordDeptContribution}
@@ -3842,69 +3846,62 @@ export default function App() {
           )}
 
           {activeTab === "events" && (
-            <div className="space-y-3">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setIncludeExpiredEvents((v) => !v)}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
-                >
-                  {includeExpiredEvents
-                    ? "Hide Expired Events (> 1 Month)"
-                    : "Show Past / Expired Events (> 1 Month)"}
-                </button>
-              </div>
-              <EventsTab
-                events={sortedEvents}
-                members={members}
-                branchNameById={branchNameById}
-                isStaffCheckInOperator={isStaffCheckInOperator}
-                isGlobalAdmin={isGlobalAdmin}
-                isAnyDeptLeader={isAnyDeptLeader}
-                leaderDeptIds={leaderDeptIds}
-                assignedDeptIds={assignedDeptIds}
-                isBranchScopedUser={isBranchScopedUser}
-                scopedBranchId={scopedBranchId}
-                canWriteEvents={canWriteEvents}
-                memberAttendanceByEventId={memberAttendanceByEventId}
-                attendanceMsg={attendanceMsg}
-                selectedEventId={selectedEventId}
-                openAttendanceSheetEventId={openAttendanceSheetEventId}
-                onClearOpenAttendanceSheet={() => setOpenAttendanceSheetEventId("")}
-                selectedEventObj={selectedEventObj}
-                eventAttendance={eventAttendance}
-                filteredAttendees={filteredAttendees}
-                attendeeSearch={attendeeSearch}
-                onChangeAttendeeSearch={setAttendeeSearch}
-                attendeeStatusFilter={attendeeStatusFilter}
-                onChangeAttendeeStatusFilter={setAttendeeStatusFilter}
-                manualMemberId={manualMemberId}
-                onChangeManualMemberId={setManualMemberId}
-                manualStatus={manualStatus}
-                onChangeManualStatus={setManualStatus}
-                qrCameraOpen={qrCameraOpen}
-                onToggleQrCamera={(nextVal) =>
-                  setQrCameraOpen((prev) => (typeof nextVal === "boolean" ? nextVal : !prev))
-                }
-                memberQrPayloadInput={memberQrPayloadInput}
-                onChangeMemberQrPayloadInput={setMemberQrPayloadInput}
-                scanStatus={scanStatus}
-                onChangeScanStatus={setScanStatus}
-                truancyStreakFilter={truancyStreakFilter}
-                truantMembers={truantMembers}
-                onOpenCreateEventModal={openCreateEventModal}
-                onSelectEvent={(evId) => loadEventsAndAttendance(evId, effectiveSelectedBranchId)}
-                onCopyUsherCheckInLink={handleCopyUsherCheckInLink}
-                onScanMemberQr={handleScanMemberQr}
-                onSubmitScannedQrPayload={submitScannedQrPayload}
-                onRecordManualAttendance={handleRecordManualAttendance}
-                onChangeTruancyStreakFilter={(nextStreak) => {
-                  setTruancyStreakFilter(nextStreak);
-                  loadTruancyMembers(nextStreak, effectiveSelectedBranchId);
-                }}
-                onFollowUpTruantMember={handleFollowUpTruantMember}
-              />
-            </div>
+            <EventsTab
+              events={sortedEvents}
+              includeExpiredEvents={includeExpiredEvents}
+              onToggleIncludeExpiredEvents={setIncludeExpiredEvents}
+              members={members}
+              branchNameById={branchNameById}
+              isStaffCheckInOperator={isStaffCheckInOperator}
+              isGlobalAdmin={isGlobalAdmin}
+              isAnyDeptLeader={isAnyDeptLeader}
+              leaderDeptIds={leaderDeptIds}
+              assignedDeptIds={assignedDeptIds}
+              isBranchScopedUser={isBranchScopedUser}
+              scopedBranchId={scopedBranchId}
+              canWriteEvents={canWriteEvents}
+              memberAttendanceByEventId={memberAttendanceByEventId}
+              attendanceMsg={attendanceMsg}
+              selectedEventId={selectedEventId}
+              openAttendanceSheetEventId={openAttendanceSheetEventId}
+              onClearOpenAttendanceSheet={() => {
+                setOpenAttendanceSheetEventId("");
+                setSheetTargetEvent(null);
+              }}
+              sheetTargetEvent={sheetTargetEvent}
+              selectedEventObj={selectedEventObj}
+              eventAttendance={eventAttendance}
+              filteredAttendees={filteredAttendees}
+              attendeeSearch={attendeeSearch}
+              onChangeAttendeeSearch={setAttendeeSearch}
+              attendeeStatusFilter={attendeeStatusFilter}
+              onChangeAttendeeStatusFilter={setAttendeeStatusFilter}
+              manualMemberId={manualMemberId}
+              onChangeManualMemberId={setManualMemberId}
+              manualStatus={manualStatus}
+              onChangeManualStatus={setManualStatus}
+              qrCameraOpen={qrCameraOpen}
+              onToggleQrCamera={(nextVal) =>
+                setQrCameraOpen((prev) => (typeof nextVal === "boolean" ? nextVal : !prev))
+              }
+              memberQrPayloadInput={memberQrPayloadInput}
+              onChangeMemberQrPayloadInput={setMemberQrPayloadInput}
+              scanStatus={scanStatus}
+              onChangeScanStatus={setScanStatus}
+              truancyStreakFilter={truancyStreakFilter}
+              truantMembers={truantMembers}
+              onOpenCreateEventModal={openCreateEventModal}
+              onSelectEvent={(evId) => loadEventsAndAttendance(evId, effectiveSelectedBranchId)}
+              onCopyUsherCheckInLink={handleCopyUsherCheckInLink}
+              onScanMemberQr={handleScanMemberQr}
+              onSubmitScannedQrPayload={submitScannedQrPayload}
+              onRecordManualAttendance={handleRecordManualAttendance}
+              onChangeTruancyStreakFilter={(nextStreak) => {
+                setTruancyStreakFilter(nextStreak);
+                loadTruancyMembers(nextStreak, effectiveSelectedBranchId);
+              }}
+              onFollowUpTruantMember={handleFollowUpTruantMember}
+            />
           )}
 
           {activeTab === "finance" && canViewFinance && (
