@@ -44,6 +44,22 @@ function normalizeIdArg(val) {
   return "";
 }
 
+function pickFirstCreatedBranch(branchList) {
+  if (!Array.isArray(branchList) || branchList.length === 0) return "";
+  const sorted = [...branchList].sort((a, b) => {
+    if (Boolean(a?.is_main) !== Boolean(b?.is_main)) {
+      return a?.is_main ? -1 : 1;
+    }
+    const timeA = a?.created_at ? new Date(a.created_at).getTime() : Number.MAX_SAFE_INTEGER;
+    const timeB = b?.created_at ? new Date(b.created_at).getTime() : Number.MAX_SAFE_INTEGER;
+    if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) {
+      return timeA - timeB;
+    }
+    return String(a?.name || "").localeCompare(String(b?.name || ""));
+  });
+  return sorted[0]?.id ? String(sorted[0].id) : "";
+}
+
 const ALL_PERMISSIONS = [
   "dashboard.view",
   "reports.view",
@@ -281,6 +297,7 @@ export default function App() {
     Number(localStorage.getItem("vy_last_activity")) || Date.now()
   );
   const refreshPromiseRef = useRef(null);
+  const initialBranchInitializedRef = useRef(false);
 
   const recordUserActivity = useCallback(() => {
     const now = Date.now();
@@ -778,6 +795,7 @@ export default function App() {
     localStorage.removeItem("vy_refresh_token");
     localStorage.removeItem("vy_active_tab");
     localStorage.removeItem("vy_last_activity");
+    initialBranchInitializedRef.current = false;
     setToken("");
     setRefreshToken("");
     setMe(null);
@@ -925,6 +943,7 @@ export default function App() {
   function applySessionTokens(data) {
     setSessionNotice("");
     setInviteToken("");
+    initialBranchInitializedRef.current = false;
     recordUserActivity();
     localStorage.setItem("vy_access_token", data.access_token);
     if (data.refresh_token) localStorage.setItem("vy_refresh_token", data.refresh_token);
@@ -2020,6 +2039,7 @@ export default function App() {
   }
 
   async function applyDashboardBranchFilter(nextBranchId) {
+    initialBranchInitializedRef.current = true;
     const cleanBranch = normalizeIdArg(nextBranchId);
     setOverviewBranchFilter(cleanBranch);
     if (canSwitchDashboardBranches) {
@@ -2169,6 +2189,14 @@ export default function App() {
           memberSelf.qr_payload = `VY-MEM:${memberSelf.id}:${memberSelf.qr_token}`;
         }
         setMyProfile(memberSelf);
+      }
+
+      if (!initialBranchInitializedRef.current && branchList.length > 0) {
+        initialBranchInitializedRef.current = true;
+        const firstBranchId = pickFirstCreatedBranch(branchList);
+        if (firstBranchId && !overviewBranchFilter) {
+          setOverviewBranchFilter(firstBranchId);
+        }
       }
 
       const userId = profile?.id || profile?.user_id || jwtClaims.sub || jwtClaims.user_id;

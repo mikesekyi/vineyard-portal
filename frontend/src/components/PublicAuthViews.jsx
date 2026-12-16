@@ -67,6 +67,8 @@ export default function PublicAuthViews({
   // Member Self-Signup via Membership Link (?join_church=...)
   const [memberSignupForm, setMemberSignupForm] = useState(EMPTY_MEMBER_SIGNUP_FORM);
   const [memberSignupBranchId] = useState(memberJoinParams?.branchId || "");
+  const [memberSignupDeptId, setMemberSignupDeptId] = useState("");
+  const [memberSignupDepartments, setMemberSignupDepartments] = useState([]);
   const [memberSignupResult, setMemberSignupResult] = useState(null);
   const [memberSignupError, setMemberSignupError] = useState("");
 
@@ -97,6 +99,33 @@ export default function PublicAuthViews({
   const [forgotMsg, setForgotMsg] = useState("");
   const [authError, setAuthError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  useEffect(() => {
+    if (!memberJoinParams?.churchId) return;
+    let active = true;
+    async function loadSignupDepartments() {
+      try {
+        const params = new URLSearchParams({ church_id: memberJoinParams.churchId });
+        const scopedBranch = (memberJoinParams.branchId || memberSignupBranchId || "").trim();
+        if (scopedBranch) {
+          params.set("branch_id", scopedBranch);
+        }
+        const res = await fetch(
+          `${apiBaseUrl}/api/auth/public/departments?${params.toString()}`
+        );
+        const data = await res.json().catch(() => []);
+        if (active && Array.isArray(data)) {
+          setMemberSignupDepartments(data);
+        }
+      } catch {
+        if (active) setMemberSignupDepartments([]);
+      }
+    }
+    loadSignupDepartments();
+    return () => {
+      active = false;
+    };
+  }, [apiBaseUrl, memberJoinParams, memberSignupBranchId]);
 
   useEffect(() => {
     if (!usherParams) return;
@@ -158,13 +187,15 @@ export default function PublicAuthViews({
     if (!memberJoinParams?.churchId) return;
     setMemberSignupError("");
     setMemberSignupResult(null);
+    const scopedBranch = (memberJoinParams?.branchId || memberSignupBranchId || "").trim() || null;
     try {
       const data = await fetch(`${apiBaseUrl}/api/auth/member-signup`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           church_id: memberJoinParams.churchId,
-          branch_id: memberSignupBranchId || null,
+          branch_id: scopedBranch,
+          department_id: memberSignupDeptId || null,
           first_name: memberSignupForm.first_name.trim(),
           last_name: memberSignupForm.last_name.trim(),
           phone: memberSignupForm.phone.trim(),
@@ -180,6 +211,7 @@ export default function PublicAuthViews({
       });
       setMemberSignupResult(data);
       setMemberSignupForm(EMPTY_MEMBER_SIGNUP_FORM);
+      setMemberSignupDeptId("");
     } catch (err) {
       setMemberSignupError(err.message);
     }
@@ -410,6 +442,7 @@ export default function PublicAuthViews({
 
   if (memberJoinParams) {
     const joinHeaderTitle = memberJoinParams.churchName || "The VineYard";
+    const scopedBranchDisplay = (memberJoinParams.branchId || memberSignupBranchId || "").trim();
     return (
       <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
         <div
@@ -470,6 +503,21 @@ export default function PublicAuthViews({
             </div>
           ) : (
             <form onSubmit={handleMemberSelfSignup} className="space-y-3">
+              {scopedBranchDisplay && (
+                <div>
+                  <label className="block text-xs font-medium text-emerald-950">
+                    Branch Scope
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={scopedBranchDisplay}
+                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-900 rounded-lg px-3 py-2 text-xs font-mono cursor-not-allowed"
+                  />
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-emerald-950">First Name</label>
@@ -555,6 +603,24 @@ export default function PublicAuthViews({
                     className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-emerald-950">
+                  Department (Optional)
+                </label>
+                <select
+                  value={memberSignupDeptId}
+                  onChange={(e) => setMemberSignupDeptId(e.target.value)}
+                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Select department</option>
+                  {memberSignupDepartments.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

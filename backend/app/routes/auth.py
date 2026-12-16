@@ -6,7 +6,7 @@ import secrets
 from typing import Any, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from jose import JWTError, jwt
 from pydantic import BaseModel, EmailStr, Field
 import pyotp
@@ -18,7 +18,7 @@ from app.database.connection import get_db
 from app.models.audit import AuditLog
 from app.models.church import Branch, Church, Role
 from app.models.contribution import ContributionCategory
-from app.models.member import Member
+from app.models.member import Department, Member, MemberDepartment
 from app.models.member_invite import MemberInvite
 from app.models.user import AuthToken, User
 from app.schemas.auth import (
@@ -133,6 +133,7 @@ def _verify_totp_or_recovery(user: User, code: str) -> bool:
 class MemberSelfSignupRequest(BaseModel):
     church_id: uuid.UUID
     branch_id: Optional[uuid.UUID] = None
+    department_id: Optional[uuid.UUID] = None
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
     phone: str = Field(..., min_length=4, max_length=20)
@@ -221,12 +222,47 @@ def _issue_session_tokens(db: Session, user: User) -> dict:
     }
 
 
+@router.get("/public/departments")
+def list_public_member_signup_departments(
+    church_id: uuid.UUID = Query(...),
+    branch_id: Optional[uuid.UUID] = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    church = db.scalar(select(Church).where(Church.id == church_id, Church.status == "active"))
+    if church is None:
+        return []
+
+    target_branch_id = branch_id
+    if target_branch_id is None:
+        default_branch = db.scalar(
+            select(Branch)
+            .where(Branch.church_id == church.id, Branch.status == "active")
+            .order_by(Branch.is_main.desc(), Branch.created_at.asc(), Branch.name.asc())
+        )
+        if default_branch is not None:
+            target_branch_id = default_branch.id
+
+    stmt = select(Department).where(Department.church_id == church.id)
+    if target_branch_id is not None:
+        stmt = stmt.where(Department.branch_id == target_branch_id)
+    depts = list(db.scalars(stmt.order_by(Department.name.asc())).all())
+    return [
+        {
+            "id": str(d.id),
+            "name": d.name,
+            "branch_id": str(d.branch_id),
+        }
+        for d in depts
+    ]
+
+
 @router.post("/member-signup", status_code=status.HTTP_201_CREATED)
 def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(get_db)) -> dict:
     """Self-registration for members via membership link.
 
-    Forces role to 'member' and never assigns departments or elevated roles.
-    Returns a set-password login link so the member can set their password and access their profile.
+    Scopes to the link's branch (or the church's main/first created branch), forces role
+    to 'member', optionally assigns a department within that branch, and returns a
+    set-password login link.
     """
     church = db.scalar(select(Church).where(Church.id == payload.church_id))
     if church is None or church.status != "active":
@@ -253,12 +289,27 @@ def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(g
         branch = db.scalar(
             select(Branch)
             .where(Branch.church_id == church.id, Branch.status == "active")
-            .order_by(Branch.is_main.desc(), Branch.name.asc())
+            .order_by(Branch.is_main.desc(), Branch.created_at.asc(), Branch.name.asc())
         )
         if branch is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No active branch configured for this church",
+            )
+
+    selected_dept: Optional[Department] = None
+    if payload.department_id is not None:
+        selected_dept = db.scalar(
+            select(Department).where(
+                Department.id == payload.department_id,
+                Department.church_id == church.id,
+                Department.branch_id == branch.id,
+            )
+        )
+        if selected_dept is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected department does not belong to this branch",
             )
 
     clean_email = payload.email.lower().strip() if payload.email else None
@@ -296,6 +347,17 @@ def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(g
     db.add(member)
     db.flush()
 
+    if selected_dept is not None:
+        db.add(
+            MemberDepartment(
+                church_id=church.id,
+                member_id=member.id,
+                department_id=selected_dept.id,
+                role="member",
+                is_primary=True,
+            )
+        )
+
     user = User(
         church_id=church.id,
         branch_id=branch.id,
@@ -331,6 +393,7 @@ def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(g
                 "member_id": str(member.id),
                 "user_id": str(user.id),
                 "branch_id": str(branch.id),
+                "department_id": str(selected_dept.id) if selected_dept else None,
                 "role": "member",
             },
         )
@@ -349,6 +412,7 @@ def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(g
         "member_id": str(member.id),
         "church_id": str(church.id),
         "branch_id": str(branch.id),
+        "department_id": str(selected_dept.id) if selected_dept else None,
         "full_name": f"{member.first_name} {member.last_name}".strip(),
         "invite_url": invite_url,
         "message": "Registration complete. Use the login link below to set your password and access your profile.",
