@@ -448,29 +448,31 @@ export default function DepartmentsTab({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-emerald-900">
-                          {ev.attendance_count ?? 0} checked in
-                        </span>
-                        {ev.qr_token && typeof onCopyUsherCheckInLink === "function" && (
-                          <button
-                            type="button"
-                            onClick={() => onCopyUsherCheckInLink(ev)}
-                            className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
-                          >
-                            Copy Link
-                          </button>
-                        )}
-                        {typeof onOpenEventInAttendance === "function" && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenEventInAttendance(ev)}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                          >
-                            Attendance
-                          </button>
-                        )}
-                      </div>
+                      {canManageCurrentWorkspace && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-emerald-900">
+                            {ev.attendance_count ?? 0} checked in
+                          </span>
+                          {ev.qr_token && typeof onCopyUsherCheckInLink === "function" && (
+                            <button
+                              type="button"
+                              onClick={() => onCopyUsherCheckInLink(ev)}
+                              className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                            >
+                              Copy Link
+                            </button>
+                          )}
+                          {typeof onOpenEventInAttendance === "function" && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenEventInAttendance(ev)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                            >
+                              Attendance
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })
