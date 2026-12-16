@@ -1619,11 +1619,6 @@ export function ReportsTab({
   hasExportsDownload,
   hasReportsView,
   hasAuditView,
-  canSwitchDashboardBranches,
-  branches,
-  church,
-  reportBranchFilter,
-  onChangeReportBranchFilter,
   reportType,
   onChangeReportType,
   reportResult,
@@ -1640,8 +1635,7 @@ export function ReportsTab({
         <div>
           <h2 className="text-xl font-bold text-emerald-950">Reports & Audits</h2>
           <p className="text-sm text-emerald-800/80">
-            Run contribution reports by branch and period, download CSV exports, and inspect audit
-            logs.
+            Run contribution reports by period, download CSV exports, and inspect audit logs.
           </p>
         </div>
         {hasExportsDownload && (
@@ -1672,35 +1666,19 @@ export function ReportsTab({
         <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h3 className="font-semibold text-base text-emerald-950">Contribution Report</h3>
-            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-              {canSwitchDashboardBranches && (
-                <select
-                  value={reportBranchFilter}
-                  onChange={(e) => onChangeReportBranchFilter(e.target.value)}
-                  className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
-                >
-                  <option value="">All Branches</option>
-                  {(branches || []).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.currency || church?.currency || "GHS"})
-                    </option>
-                  ))}
-                </select>
-              )}
-              <select
-                value={reportType}
-                onChange={(e) => onChangeReportType(e.target.value)}
-                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
-              >
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly (Sun–Sat)</option>
-                <option value="monthly">Monthly</option>
-                <option value="yearly">Yearly</option>
-                <option value="categories">Summary & Branches</option>
-                <option value="departments">By Department</option>
-                <option value="voided">Voided Entries</option>
-              </select>
-            </div>
+            <select
+              value={reportType}
+              onChange={(e) => onChangeReportType(e.target.value)}
+              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+            >
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly (Sun–Sat)</option>
+              <option value="monthly">Monthly</option>
+              <option value="yearly">Yearly</option>
+              <option value="categories">Summary & Branches</option>
+              <option value="departments">By Department</option>
+              <option value="voided">Voided Entries</option>
+            </select>
           </div>
           <pre className="bg-emerald-50/40 border border-emerald-100 rounded-lg p-3 text-xs overflow-x-auto">
             {JSON.stringify(reportResult, null, 2)}

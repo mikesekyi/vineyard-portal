@@ -23,7 +23,6 @@ export default function MembersTab({
   memberSearch,
   onChangeMemberSearch,
   memberBranchFilter,
-  onChangeMemberBranchFilter,
   memberStatusFilter,
   onChangeMemberStatusFilter,
   onSearchMembers,
@@ -512,7 +511,7 @@ export default function MembersTab({
           className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
         />
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-          {lockedBranchId ? (
+          {lockedBranchId && (
             <input
               type="text"
               readOnly
@@ -520,19 +519,6 @@ export default function MembersTab({
               value={lockedBranchDisplayName}
               className="w-full sm:w-auto border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 sm:py-1.5 text-sm cursor-not-allowed"
             />
-          ) : (
-            <select
-              value={memberBranchFilter}
-              onChange={(e) => onChangeMemberBranchFilter(e.target.value)}
-              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
-            >
-              <option value="">All Branches</option>
-              {(branches || []).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
           )}
           <select
             value={memberStatusFilter}
