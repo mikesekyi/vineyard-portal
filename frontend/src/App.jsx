@@ -389,6 +389,7 @@ export default function App() {
   const [selectedEventId, setSelectedEventId] = useState("");
   const [openAttendanceSheetEventId, setOpenAttendanceSheetEventId] = useState("");
   const [sheetTargetEvent, setSheetTargetEvent] = useState(null);
+  const [returnToDeptWorkspaceId, setReturnToDeptWorkspaceId] = useState("");
   const [eventAttendance, setEventAttendance] = useState([]);
   const [attendeeSearch, setAttendeeSearch] = useState("");
   const [attendeeStatusFilter, setAttendeeStatusFilter] = useState("");
@@ -804,6 +805,7 @@ export default function App() {
     setWorkspaceDeptId("");
     setOpenAttendanceSheetEventId("");
     setSheetTargetEvent(null);
+    setReturnToDeptWorkspaceId("");
     setOverviewBranchFilter("");
     setFinanceBranchFilter("");
     setActiveTab("overview");
@@ -3801,6 +3803,8 @@ export default function App() {
               onOpenEventInAttendance={async (ev) => {
                 if (!ev?.id) return;
                 const evIdStr = String(ev.id);
+                const deptIdStr = ev.department_id ? String(ev.department_id) : workspaceDeptId || "";
+                setReturnToDeptWorkspaceId(deptIdStr);
                 setSheetTargetEvent(ev);
                 setSelectedEventId(evIdStr);
                 setOpenAttendanceSheetEventId(evIdStr);
@@ -3864,9 +3868,24 @@ export default function App() {
               attendanceMsg={attendanceMsg}
               selectedEventId={selectedEventId}
               openAttendanceSheetEventId={openAttendanceSheetEventId}
+              hasDepartmentBackTarget={Boolean(returnToDeptWorkspaceId)}
+              onBackFromAttendanceSheet={async () => {
+                const targetDeptId = returnToDeptWorkspaceId;
+                setOpenAttendanceSheetEventId("");
+                setSheetTargetEvent(null);
+                setReturnToDeptWorkspaceId("");
+                if (targetDeptId) {
+                  setWorkspaceDeptId(targetDeptId);
+                  setActiveTab("departments");
+                  await loadDepartmentsAndWorkspace(targetDeptId, true);
+                } else {
+                  setActiveTab("events");
+                }
+              }}
               onClearOpenAttendanceSheet={() => {
                 setOpenAttendanceSheetEventId("");
                 setSheetTargetEvent(null);
+                setReturnToDeptWorkspaceId("");
               }}
               sheetTargetEvent={sheetTargetEvent}
               selectedEventObj={selectedEventObj}

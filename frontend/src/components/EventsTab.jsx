@@ -81,6 +81,8 @@ export default function EventsTab({
   onOpenCreateEventModal,
   selectedEventId,
   openAttendanceSheetEventId = "",
+  hasDepartmentBackTarget = false,
+  onBackFromAttendanceSheet,
   onClearOpenAttendanceSheet,
   sheetTargetEvent = null,
   onSelectEvent,
@@ -655,12 +657,19 @@ export default function EventsTab({
           <button
             type="button"
             onClick={() => {
+              const shouldReturnToDept = Boolean(hasDepartmentBackTarget);
               setElapsedSheetEventId("");
-              onClearOpenAttendanceSheet?.();
+              if (shouldReturnToDept && typeof onBackFromAttendanceSheet === "function") {
+                onBackFromAttendanceSheet();
+              } else {
+                onClearOpenAttendanceSheet?.();
+              }
             }}
             className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
           >
-            ← Back to Events & Attendance
+            {hasDepartmentBackTarget
+              ? "← Back to Department"
+              : "← Back to Events & Attendance"}
           </button>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
