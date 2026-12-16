@@ -580,16 +580,6 @@ export default function App() {
   const canWriteAssets =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("assets.write");
 
-  const canEditAnnouncements =
-    isGlobalAdmin ||
-    hasPermission("announcements.write") ||
-    isAnyDeptLeader ||
-    canManageDeptWorkspace(workspaceDeptId || postDeptId);
-  const canWriteMembers = isGlobalAdmin || hasPermission("members.write");
-  const canWriteDepartments = isGlobalAdmin || hasPermission("departments.write");
-  const canAssignDeptRoles =
-    isGlobalAdmin || hasPermission("departments.assign_roles") || isAnyDeptLeader;
-
   const canManageDeptWorkspace = (deptId) => {
     if (
       isGlobalAdmin ||
@@ -601,6 +591,13 @@ export default function App() {
     if (!deptId) return isAnyDeptLeader;
     return leaderDeptIds.has(String(deptId));
   };
+
+  const canEditAnnouncements =
+    isGlobalAdmin || hasPermission("announcements.write") || isAnyDeptLeader;
+  const canWriteMembers = isGlobalAdmin || hasPermission("members.write");
+  const canWriteDepartments = isGlobalAdmin || hasPermission("departments.write");
+  const canAssignDeptRoles =
+    isGlobalAdmin || hasPermission("departments.assign_roles") || isAnyDeptLeader;
 
   const canWriteEvents =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("events.write");
@@ -3242,7 +3239,7 @@ export default function App() {
         </div>
       </header>
 
-      {postModalOpen && canEditAnnouncements && (
+      {postModalOpen && (canEditAnnouncements || canManageDeptWorkspace(workspaceDeptId || postDeptId)) && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={handleSaveAnnouncement}
