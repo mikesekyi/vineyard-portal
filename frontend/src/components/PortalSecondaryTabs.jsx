@@ -1028,11 +1028,6 @@ export function BranchesTab({
   church,
   branches,
   branchSettingsMsg,
-  planNameInput,
-  onChangePlanNameInput,
-  billingStatusInput,
-  onChangeBillingStatusInput,
-  onSaveBillingAndExemption,
   churchNameInput,
   onChangeChurchNameInput,
   churchCurrencyInput,
@@ -1211,10 +1206,9 @@ export function BranchesTab({
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-emerald-950">Branches, Subscription & Settings</h2>
+        <h2 className="text-xl font-bold text-emerald-950">Branches & Settings</h2>
         <p className="text-sm text-emerald-800/80">
-          Manage church branches, currencies, and branch timezones, plus subscription and
-          organization profile.
+          Manage church branches, currencies, and branch timezones, plus your organization profile.
         </p>
       </div>
 
@@ -1223,65 +1217,6 @@ export function BranchesTab({
           {branchSettingsMsg}
         </div>
       )}
-
-      <form
-        onSubmit={onSaveBillingAndExemption}
-        className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="font-semibold text-base text-emerald-950">Organization Subscription</h3>
-            <p className="text-xs text-emerald-800/80">
-              Current status:{" "}
-              <span className="font-semibold uppercase">
-                {church?.is_exempt ? "Exempt" : church?.billing_status || "active"}
-              </span>{" "}
-              • Plan: <span className="font-semibold">{church?.plan_name || "pilot"}</span>
-            </p>
-          </div>
-          {church?.is_exempt && (
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900">
-              Exempt
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-emerald-800">Plan Tier</label>
-            <select
-              value={planNameInput}
-              onChange={(e) => onChangePlanNameInput(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              <option value="pilot">Pilot</option>
-              <option value="growth">Growth</option>
-              <option value="enterprise">Enterprise</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-emerald-800">Billing Status</label>
-            <select
-              disabled={Boolean(church?.is_exempt)}
-              value={billingStatusInput}
-              onChange={(e) => onChangeBillingStatusInput(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50"
-            >
-              <option value="active">Active</option>
-              <option value="trialing">Trialing</option>
-              <option value="past_due">Past Due</option>
-              <option value="suspended">Suspended</option>
-            </select>
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-        >
-          Save Subscription Settings
-        </button>
-      </form>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <form
