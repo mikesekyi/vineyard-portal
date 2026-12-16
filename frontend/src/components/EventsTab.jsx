@@ -44,7 +44,6 @@ function isEventBeforeMemberJoined(ev, memberJoinedAt) {
   const joinedParsed = new Date(memberJoinedAt);
   if (Number.isNaN(joinedParsed.getTime())) return false;
 
-  // Compare using local calendar day of member creation so events on the join date still count
   const joinedDayStart = new Date(
     joinedParsed.getFullYear(),
     joinedParsed.getMonth(),
@@ -211,9 +210,25 @@ export default function EventsTab({
       leaderDeptIds,
       forAdminGeneralEventsTab: false,
       includeExpiredOverOneMonth: includeExpired,
+    }).filter((ev) => {
+      const recordedStatus = (
+        memberAttendanceByEventId?.[String(ev.id)] || ""
+      ).toLowerCase();
+      if (recordedStatus) return true;
+      if (hasEventElapsed(ev) && isEventBeforeMemberJoined(ev, memberJoinedAt)) {
+        return false;
+      }
+      return true;
     });
     return sortEventsNewestFirst(filtered);
-  }, [events, assignedDeptIds, leaderDeptIds, includeExpired]);
+  }, [
+    events,
+    assignedDeptIds,
+    leaderDeptIds,
+    includeExpired,
+    memberAttendanceByEventId,
+    memberJoinedAt,
+  ]);
 
   const scopedRawEvents = useMemo(() => {
     const list = Array.isArray(events) ? events : [];

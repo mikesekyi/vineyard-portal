@@ -77,7 +77,7 @@ class MemberUpdate(BaseModel):
     family_role: Optional[str] = Field(default=None, max_length=50)
     first_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     last_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
-    phone: Optional[str] = Field(default=None, max_length=20)
+    phone: Optional[str] = Field(default=None, min_length=4, max_length=20)
     email: Optional[str] = Field(default=None, max_length=255)
     gender: Optional[str] = Field(default=None, max_length=20)
     date_of_birth: Optional[date] = None
@@ -107,6 +107,7 @@ class MemberResponse(BaseModel):
     qr_token: Optional[str] = None
     qr_payload: Optional[str] = None
     invite_url: Optional[str] = None
+    created_at: Optional[datetime] = None
 
     @model_validator(mode="after")
     def populate_qr_payload(self) -> "MemberResponse":
