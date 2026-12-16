@@ -139,11 +139,8 @@ function toIsoDate(d) {
 
 export default function FinanceTab({
   financeSummary,
-  branches,
-  canSwitchBranches = false,
   canWriteFinance = false,
   financeBranchFilter,
-  onChangeFinanceBranchFilter,
   financePeriodPreset = "all",
   financeStartDate = "",
   financeEndDate = "",
@@ -244,31 +241,12 @@ export default function FinanceTab({
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-emerald-950">Finance</h2>
-          <p className="text-sm text-emerald-800/80">
-            View cash, MoMo, and bank assets, expenses, and net balance, or open Contributions and
-            Expenses.
-          </p>
-        </div>
-
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-          {canSwitchBranches && typeof onChangeFinanceBranchFilter === "function" && (
-            <select
-              value={financeBranchFilter || ""}
-              onChange={(e) => onChangeFinanceBranchFilter(e.target.value)}
-              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 text-xs sm:text-sm bg-white text-emerald-950"
-            >
-              <option value="">All Branches</option>
-              {(branches || []).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+      <div>
+        <h2 className="text-xl font-bold text-emerald-950">Finance</h2>
+        <p className="text-sm text-emerald-800/80">
+          View cash, MoMo, and bank assets, expenses, and net balance, or open Contributions and
+          Expenses.
+        </p>
       </div>
 
       {/* Period Filter Bar */}
