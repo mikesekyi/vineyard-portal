@@ -1,6 +1,7 @@
 import csv
 from datetime import date
 import io
+import re
 import secrets
 import uuid
 
@@ -76,6 +77,15 @@ IMPORT_TEMPLATE_SAMPLE_ROW = [
     "The Mensah Family",
     "head",
 ]
+
+
+def _normalize_phone_digits(raw_phone: str) -> str:
+    digits = re.sub(r"\D+", "", raw_phone or "")
+    if digits.startswith("233") and len(digits) == 12:
+        return "0" + digits[3:]
+    if len(digits) == 9 and digits[0] in ("2", "5"):
+        return "0" + digits
+    return digits
 
 
 class MemberImportRequest(BaseModel):
@@ -480,7 +490,10 @@ def import_members_from_csv(
         else (
             branch_by_id.get(payload.branch_id)
             if payload.branch_id is not None
-            else next((b for b in church_branches if b.is_main), church_branches[0] if church_branches else None)
+            else next(
+                (b for b in church_branches if b.is_main),
+                church_branches[0] if church_branches else None,
+            )
         )
     )
 
@@ -500,7 +513,23 @@ def import_members_from_csv(
         for fg in existing_family_groups
     }
 
-    member_role = db.scalar(select(Role).where(Role.name == "member")) if payload.create_invites else None
+    existing_members = list(
+        db.scalars(select(Member).where(Member.church_id == current_user.church_id)).all()
+    )
+    branch_phones: dict[tuple[str, str], str] = {}
+    branch_emails: dict[tuple[str, str], str] = {}
+    for m in existing_members:
+        b_key = str(m.branch_id)
+        owner_name = f"{m.first_name or ''} {m.last_name or ''}".strip() or "Existing Member"
+        norm_p = _normalize_phone_digits(m.phone or "")
+        if norm_p:
+            branch_phones.setdefault((b_key, norm_p), owner_name)
+        if m.email and m.email.strip():
+            branch_emails.setdefault((b_key, m.email.strip().lower()), owner_name)
+
+    member_role = (
+        db.scalar(select(Role).where(Role.name == "member")) if payload.create_invites else None
+    )
 
     imported_members: list[dict] = []
     errors: list[dict] = []
@@ -596,22 +625,24 @@ def import_members_from_csv(
                 family_group_by_key[fg_key] = fg
             target_family_id = fg.id
 
-        dup_conditions = [Member.phone == phone]
-        if clean_email:
-            dup_conditions.append(Member.email == clean_email)
-        duplicate_member = db.scalar(
-            select(Member).where(
-                Member.church_id == current_user.church_id,
-                Member.branch_id == target_branch.id,
-                or_(*dup_conditions),
-            )
-        )
-        if duplicate_member is not None:
+        b_key = str(target_branch.id)
+        norm_phone = _normalize_phone_digits(phone)
+        owner_label = f"{first_name} {last_name}".strip()
+
+        matched_phone_owner = branch_phones.get((b_key, norm_phone)) if norm_phone else None
+        matched_email_owner = branch_emails.get((b_key, clean_email)) if clean_email else None
+
+        if matched_phone_owner or matched_email_owner:
+            reasons = []
+            if matched_phone_owner:
+                reasons.append(f"phone matches {matched_phone_owner}")
+            if matched_email_owner:
+                reasons.append(f"email matches {matched_email_owner}")
             skipped_count += 1
             errors.append(
                 {
                     "row": row_num,
-                    "reason": f"Duplicate member phone or email in branch '{target_branch.name}'",
+                    "reason": f"Duplicate in branch '{target_branch.name}' ({'; '.join(reasons)})",
                 }
             )
             continue
@@ -637,9 +668,9 @@ def import_members_from_csv(
         db.add(member)
 
         try:
-            db.flush()
+            with db.begin_nested():
+                db.flush()
         except IntegrityError:
-            db.rollback()
             skipped_count += 1
             errors.append(
                 {
@@ -648,6 +679,11 @@ def import_members_from_csv(
                 }
             )
             continue
+
+        if norm_phone:
+            branch_phones[(b_key, norm_phone)] = owner_label
+        if clean_email:
+            branch_emails[(b_key, clean_email)] = owner_label
 
         invite_url: str | None = None
         is_dependent = clean_family_role in DEPENDENT_FAMILY_ROLES
@@ -663,40 +699,45 @@ def import_members_from_csv(
             )
             if existing_user is None:
                 try:
-                    existing_user = User(
-                        church_id=current_user.church_id,
-                        branch_id=target_branch.id,
-                        role_id=member_role.id,
-                        full_name=f"{first_name} {last_name}".strip(),
-                        email=clean_email,
-                        phone=phone,
-                        password_hash=hash_password(secrets.token_urlsafe(24)),
-                        status="active",
-                        must_change_password=True,
-                    )
-                    db.add(existing_user)
-                    db.flush()
+                    with db.begin_nested():
+                        existing_user = User(
+                            church_id=current_user.church_id,
+                            branch_id=target_branch.id,
+                            role_id=member_role.id,
+                            full_name=owner_label,
+                            email=clean_email,
+                            phone=phone,
+                            password_hash=hash_password(secrets.token_urlsafe(24)),
+                            status="active",
+                            must_change_password=True,
+                        )
+                        db.add(existing_user)
+                        db.flush()
                 except IntegrityError:
-                    db.rollback()
                     existing_user = None
 
             if existing_user is not None:
                 member.user_id = existing_user.id
-                invite_url = create_member_invite_link(
-                    db,
-                    church_id=current_user.church_id,
-                    user_id=existing_user.id,
-                    member_id=member.id,
-                )
                 try:
-                    send_member_invite_via_brevo(
-                        member_name=f"{first_name} {last_name}".strip(),
-                        invite_url=invite_url,
-                        email=clean_email,
-                        phone=phone,
-                    )
-                except Exception:
-                    pass
+                    with db.begin_nested():
+                        invite_url = create_member_invite_link(
+                            db,
+                            church_id=current_user.church_id,
+                            user_id=existing_user.id,
+                            member_id=member.id,
+                        )
+                except IntegrityError:
+                    invite_url = None
+                if invite_url:
+                    try:
+                        send_member_invite_via_brevo(
+                            member_name=owner_label,
+                            invite_url=invite_url,
+                            email=clean_email,
+                            phone=phone,
+                        )
+                    except Exception:
+                        pass
 
         serialized = _serialize_member(member)
         if invite_url:
