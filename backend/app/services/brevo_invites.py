@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 BREVO_EMAIL_URL = "https://api.brevo.com/v3/smtp/email"
 BREVO_SMS_URL = "https://api.brevo.com/v3/transactionalSMS/sms"
 BREVO_WHATSAPP_URL = "https://api.brevo.com/v3/whatsapp/sendMessage"
+ARKESEL_SMS_URL = "https://sms.arkesel.com/api/v2/sms/send"
 
 
 def _normalize_gh_e164(phone: Optional[str]) -> Optional[str]:
@@ -45,12 +46,13 @@ def _parse_whatsapp_template_id(raw_value: str) -> Optional[int]:
         return None
 
 
-def _post_brevo(
+def _post_json(
     client: httpx.Client,
     *,
     url: str,
     headers: dict[str, str],
     payload: dict[str, Any],
+    provider: str,
     channel: str,
     purpose: str,
     target: str,
@@ -59,7 +61,8 @@ def _post_brevo(
         resp = client.post(url, headers=headers, json=payload)
     except Exception as exc:
         logger.warning(
-            "Brevo %s (%s) request error for %s: %s",
+            "%s %s (%s) request error for %s: %s",
+            provider,
             channel,
             purpose,
             target,
@@ -69,7 +72,8 @@ def _post_brevo(
 
     if resp.is_success:
         logger.info(
-            "Brevo %s (%s) accepted for %s (status=%s, body=%s)",
+            "%s %s (%s) accepted for %s (status=%s, body=%s)",
+            provider,
             channel,
             purpose,
             target,
@@ -79,7 +83,8 @@ def _post_brevo(
         return True
 
     logger.warning(
-        "Brevo %s (%s) rejected for %s (status=%s, body=%s)",
+        "%s %s (%s) rejected for %s (status=%s, body=%s)",
+        provider,
         channel,
         purpose,
         target,
@@ -100,7 +105,15 @@ def send_auth_link_via_brevo(
     api_key = os.getenv("BREVO_API_KEY", "").strip()
     sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
     sender_name = os.getenv("BREVO_SENDER_NAME", "The VineYard").strip()
-    sms_sender = (os.getenv("BREVO_SMS_SENDER", "VineYard").strip() or "VineYard")[:11]
+
+    sms_provider = os.getenv("SMS_PROVIDER", "arkesel").strip().lower()
+    arkesel_api_key = os.getenv("ARKESEL_API_KEY", "").strip()
+    arkesel_sender = (
+        os.getenv("ARKESEL_SENDER_ID")
+        or os.getenv("BREVO_SMS_SENDER")
+        or "VineYard"
+    ).strip()[:11]
+
     whatsapp_sender = os.getenv("BREVO_WHATSAPP_SENDER", "").strip()
     whatsapp_template_id = _parse_whatsapp_template_id(
         os.getenv("BREVO_WHATSAPP_TEMPLATE_ID", "")
@@ -108,10 +121,6 @@ def send_auth_link_via_brevo(
 
     enabled = _parse_enabled_channels()
     sent = {"email": False, "sms": False, "whatsapp": False}
-
-    if not api_key:
-        logger.info("BREVO_API_KEY not set; %s link generated: %s", purpose, action_url)
-        return sent
 
     is_reset = purpose == "password_reset"
     subject = (
@@ -131,20 +140,23 @@ def send_auth_link_via_brevo(
         else f"VineYard: Hi {recipient_name}, set your password: {action_url}"
     )
 
-    headers = {
-        "api-key": api_key,
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
     e164_phone = _normalize_gh_e164(phone)
     safe_name = html.escape(recipient_name or "Member")
     safe_url = html.escape(action_url, quote=True)
 
     with httpx.Client(timeout=10.0) as client:
+        # 1. Email via Brevo
         if "email" in enabled and email:
-            if not sender_email:
+            if not api_key:
+                logger.info("BREVO_API_KEY not set; %s email skipped for %s", purpose, email)
+            elif not sender_email:
                 logger.warning("BREVO_SENDER_EMAIL not set; skipping Brevo email for %s", email)
             else:
+                email_headers = {
+                    "api-key": api_key,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }
                 email_payload = {
                     "sender": {"name": sender_name, "email": sender_email},
                     "to": [{"email": email.strip(), "name": recipient_name or "Member"}],
@@ -155,54 +167,104 @@ def send_auth_link_via_brevo(
                         f'<p><a href="{safe_url}">{html.escape(cta_label)}</a></p>'
                     ),
                 }
-                sent["email"] = _post_brevo(
+                sent["email"] = _post_json(
                     client,
                     url=BREVO_EMAIL_URL,
-                    headers=headers,
+                    headers=email_headers,
                     payload=email_payload,
+                    provider="Brevo",
                     channel="email",
                     purpose=purpose,
                     target=email.strip(),
                 )
 
+        # 2. SMS via Arkesel (default) or Brevo
         if "sms" in enabled and e164_phone:
-            sms_payload = {
-                "sender": sms_sender,
-                "recipient": e164_phone,
-                "content": sms_text,
-                "type": "transactional",
-            }
-            sent["sms"] = _post_brevo(
-                client,
-                url=BREVO_SMS_URL,
-                headers=headers,
-                payload=sms_payload,
-                channel="sms",
-                purpose=purpose,
-                target=e164_phone,
-            )
+            if sms_provider == "brevo":
+                if not api_key:
+                    logger.info("BREVO_API_KEY not set; %s SMS skipped for %s", purpose, e164_phone)
+                else:
+                    brevo_headers = {
+                        "api-key": api_key,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    }
+                    sms_payload = {
+                        "sender": arkesel_sender,
+                        "recipient": e164_phone,
+                        "content": sms_text,
+                        "type": "transactional",
+                    }
+                    sent["sms"] = _post_json(
+                        client,
+                        url=BREVO_SMS_URL,
+                        headers=brevo_headers,
+                        payload=sms_payload,
+                        provider="Brevo",
+                        channel="sms",
+                        purpose=purpose,
+                        target=e164_phone,
+                    )
+            else:
+                if not arkesel_api_key:
+                    logger.info(
+                        "ARKESEL_API_KEY not set; %s link generated: %s",
+                        purpose,
+                        action_url,
+                    )
+                else:
+                    arkesel_headers = {
+                        "api-key": arkesel_api_key,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    }
+                    arkesel_payload = {
+                        "sender": arkesel_sender,
+                        "message": sms_text,
+                        "recipients": [e164_phone],
+                    }
+                    sent["sms"] = _post_json(
+                        client,
+                        url=ARKESEL_SMS_URL,
+                        headers=arkesel_headers,
+                        payload=arkesel_payload,
+                        provider="Arkesel",
+                        channel="sms",
+                        purpose=purpose,
+                        target=e164_phone,
+                    )
 
+        # 3. WhatsApp via Brevo (when sender & template are configured)
         if "whatsapp" in enabled and e164_phone and whatsapp_sender and whatsapp_template_id:
-            wa_payload = {
-                "senderNumber": whatsapp_sender,
-                "contactNumbers": [e164_phone.lstrip("+")],
-                "templateId": whatsapp_template_id,
-                "params": {
-                    "NAME": recipient_name or "Member",
-                    "INVITE_URL": action_url,
-                    "ACTION_URL": action_url,
-                    "PURPOSE": purpose,
-                },
-            }
-            sent["whatsapp"] = _post_brevo(
-                client,
-                url=BREVO_WHATSAPP_URL,
-                headers=headers,
-                payload=wa_payload,
-                channel="whatsapp",
-                purpose=purpose,
-                target=e164_phone,
-            )
+            if not api_key:
+                logger.info("BREVO_API_KEY not set; %s WhatsApp skipped for %s", purpose, e164_phone)
+            else:
+                wa_headers = {
+                    "api-key": api_key,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }
+                wa_payload = {
+                    "senderNumber": whatsapp_sender,
+                    "contactNumbers": [e164_phone.lstrip("+")],
+                    "templateId": whatsapp_template_id,
+                    "params": {
+                        "NAME": recipient_name or "Member",
+                        "INVITE_URL": action_url,
+                        "ACTION_URL": action_url,
+                        "PURPOSE": purpose,
+                    },
+                }
+                sent["whatsapp"] = _post_json(
+                    client,
+                    url=BREVO_WHATSAPP_URL,
+                    headers=wa_headers,
+                    payload=wa_payload,
+                    provider="Brevo",
+                    channel="whatsapp",
+                    purpose=purpose,
+                    target=e164_phone,
+                )
 
     return sent
 
