@@ -2,7 +2,7 @@ import html
 import logging
 import os
 import re
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
@@ -43,6 +43,50 @@ def _parse_whatsapp_template_id(raw_value: str) -> Optional[int]:
     except ValueError:
         logger.warning("Invalid BREVO_WHATSAPP_TEMPLATE_ID '%s'; expected integer", cleaned)
         return None
+
+
+def _post_brevo(
+    client: httpx.Client,
+    *,
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    channel: str,
+    purpose: str,
+    target: str,
+) -> bool:
+    try:
+        resp = client.post(url, headers=headers, json=payload)
+    except Exception as exc:
+        logger.warning(
+            "Brevo %s (%s) request error for %s: %s",
+            channel,
+            purpose,
+            target,
+            exc,
+        )
+        return False
+
+    if resp.is_success:
+        logger.info(
+            "Brevo %s (%s) accepted for %s (status=%s, body=%s)",
+            channel,
+            purpose,
+            target,
+            resp.status_code,
+            resp.text[:500],
+        )
+        return True
+
+    logger.warning(
+        "Brevo %s (%s) rejected for %s (status=%s, body=%s)",
+        channel,
+        purpose,
+        target,
+        resp.status_code,
+        resp.text[:1000],
+    )
+    return False
 
 
 def send_auth_link_via_brevo(
@@ -111,12 +155,15 @@ def send_auth_link_via_brevo(
                         f'<p><a href="{safe_url}">{html.escape(cta_label)}</a></p>'
                     ),
                 }
-                try:
-                    resp = client.post(BREVO_EMAIL_URL, headers=headers, json=email_payload)
-                    resp.raise_for_status()
-                    sent["email"] = True
-                except Exception as exc:
-                    logger.warning("Brevo %s email failed for %s: %s", purpose, email, exc)
+                sent["email"] = _post_brevo(
+                    client,
+                    url=BREVO_EMAIL_URL,
+                    headers=headers,
+                    payload=email_payload,
+                    channel="email",
+                    purpose=purpose,
+                    target=email.strip(),
+                )
 
         if "sms" in enabled and e164_phone:
             sms_payload = {
@@ -125,12 +172,15 @@ def send_auth_link_via_brevo(
                 "content": sms_text,
                 "type": "transactional",
             }
-            try:
-                resp = client.post(BREVO_SMS_URL, headers=headers, json=sms_payload)
-                resp.raise_for_status()
-                sent["sms"] = True
-            except Exception as exc:
-                logger.warning("Brevo %s SMS failed for %s: %s", purpose, e164_phone, exc)
+            sent["sms"] = _post_brevo(
+                client,
+                url=BREVO_SMS_URL,
+                headers=headers,
+                payload=sms_payload,
+                channel="sms",
+                purpose=purpose,
+                target=e164_phone,
+            )
 
         if "whatsapp" in enabled and e164_phone and whatsapp_sender and whatsapp_template_id:
             wa_payload = {
@@ -144,14 +194,15 @@ def send_auth_link_via_brevo(
                     "PURPOSE": purpose,
                 },
             }
-            try:
-                resp = client.post(BREVO_WHATSAPP_URL, headers=headers, json=wa_payload)
-                resp.raise_for_status()
-                sent["whatsapp"] = True
-            except Exception as exc:
-                logger.warning(
-                    "Brevo %s WhatsApp failed for %s: %s", purpose, e164_phone, exc
-                )
+            sent["whatsapp"] = _post_brevo(
+                client,
+                url=BREVO_WHATSAPP_URL,
+                headers=headers,
+                payload=wa_payload,
+                channel="whatsapp",
+                purpose=purpose,
+                target=e164_phone,
+            )
 
     return sent
 
