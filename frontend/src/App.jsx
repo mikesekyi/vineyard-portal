@@ -347,8 +347,10 @@ export default function App() {
   const [memberMsg, setMemberMsg] = useState("");
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importCsvText, setImportCsvText] = useState("");
+  const [importedFileName, setImportedFileName] = useState("");
   const [importCreateInvites, setImportCreateInvites] = useState(true);
   const [importResult, setImportResult] = useState(null);
+  const [importingMembers, setImportingMembers] = useState(false);
 
   // Departments & workspace
   const [departments, setDepartments] = useState([]);
@@ -1348,14 +1350,17 @@ export default function App() {
 
   async function handleSubmitMemberImport(e) {
     e.preventDefault();
-    if (!importCsvText.trim()) return;
+    if (!importCsvText.trim() || importingMembers) return;
     setMemberMsg("");
     setImportResult(null);
+    setImportingMembers(true);
+
     const targetBranch =
       (isBranchScopedUser && scopedBranchId) ||
       memberBranchFilter ||
       overviewBranchFilter ||
       null;
+
     try {
       const res = await apiFetch("/api/members/import", {
         method: "POST",
@@ -1369,9 +1374,22 @@ export default function App() {
       setMemberMsg(
         `Imported ${res.imported_count} member(s) (${res.skipped_count} skipped).`
       );
-      await loadMembers(isBranchScopedUser ? scopedBranchId : memberBranchFilter);
+
+      try {
+        await loadMembers(isBranchScopedUser ? scopedBranchId : memberBranchFilter);
+      } catch (refreshErr) {
+        setMemberMsg(
+          `Imported ${res.imported_count} member(s), but refreshing the list failed: ${refreshErr.message}`
+        );
+      }
     } catch (err) {
-      setMemberMsg(err.message);
+      const msg =
+        err?.message === "Failed to fetch"
+          ? "Import request timed out or lost connection while processing the batch. Check Members & Directory to verify which rows were saved before retrying."
+          : err.message;
+      setMemberMsg(msg);
+    } finally {
+      setImportingMembers(false);
     }
   }
 
@@ -3745,12 +3763,18 @@ export default function App() {
                 setImportResult(null);
                 setImportModalOpen(true);
               }}
-              onCloseImportModal={() => setImportModalOpen(false)}
+              onCloseImportModal={() => {
+                if (importingMembers) return;
+                setImportModalOpen(false);
+              }}
               importCsvText={importCsvText}
               onChangeImportCsvText={setImportCsvText}
+              importedFileName={importedFileName}
+              onChangeImportedFileName={setImportedFileName}
               importCreateInvites={importCreateInvites}
               onChangeImportCreateInvites={setImportCreateInvites}
               importResult={importResult}
+              importingMembers={importingMembers}
               onSubmitImportMembers={handleSubmitMemberImport}
               inactiveTargetMember={inactiveTargetMember}
               inactiveReasonInput={inactiveReasonInput}
