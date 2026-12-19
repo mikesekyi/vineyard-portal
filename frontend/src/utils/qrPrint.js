@@ -16,7 +16,6 @@ export function buildQrPassCardHtml(
   if (!qrPayload) return "";
 
   const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
-  const statusValue = String(member.membership_status || "active").trim() || "active";
   const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=3&data=${encodeURIComponent(
     qrPayload
   )}`;
@@ -33,7 +32,6 @@ export function buildQrPassCardHtml(
       </div>
       <div class="card-footer">
         <div class="payload">${escapePassHtml(qrPayload)}</div>
-        <div class="status">status: ${escapePassHtml(statusValue)}</div>
       </div>
     </div>
   `;
@@ -71,7 +69,7 @@ export function renderCr80LandscapePrintDocument({ title, cardsHtml, autoPrint =
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 1.2mm;
+            gap: 1.4mm;
             text-align: center;
             overflow: hidden;
             page-break-inside: avoid;
@@ -124,8 +122,8 @@ export function renderCr80LandscapePrintDocument({ title, cardsHtml, autoPrint =
             flex-shrink: 0;
           }
           img {
-            width: 24.5mm;
-            height: 24.5mm;
+            width: 26mm;
+            height: 26mm;
             border: 0.25mm solid #d1fae5;
             border-radius: 1.2mm;
             padding: 0.4mm;
@@ -137,7 +135,6 @@ export function renderCr80LandscapePrintDocument({ title, cardsHtml, autoPrint =
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 0.4mm;
             flex-shrink: 0;
           }
           .payload {
@@ -152,12 +149,6 @@ export function renderCr80LandscapePrintDocument({ title, cardsHtml, autoPrint =
             padding: 0.6mm 1.2mm;
             border-radius: 1mm;
             color: #064e3b;
-          }
-          .status {
-            font-size: 5.8pt;
-            font-weight: 700;
-            color: #047857;
-            line-height: 1.1;
           }
           .bulk-card {
             page-break-after: always;
