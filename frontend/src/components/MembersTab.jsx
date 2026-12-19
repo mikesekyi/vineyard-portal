@@ -50,6 +50,9 @@ export default function MembersTab({
   onChangeImportCreateInvites,
   importResult,
   onSubmitImportMembers,
+  importingMembers = false,
+  importedFileName,
+  onChangeImportedFileName,
   inactiveTargetMember,
   inactiveReasonInput,
   inactiveError,
@@ -68,6 +71,30 @@ export default function MembersTab({
 }) {
   const [newFamilyName, setNewFamilyName] = useState("");
   const [creatingFamily, setCreatingFamily] = useState(false);
+
+  const [localImportedFileName, setLocalImportedFileName] = useState("");
+  const [localImporting, setLocalImporting] = useState(false);
+
+  const activeImportedFileName =
+    importedFileName !== undefined ? importedFileName : localImportedFileName;
+  const isImporting = Boolean(importingMembers || localImporting);
+
+  function setImportedFileLabel(name) {
+    setLocalImportedFileName(name);
+    if (typeof onChangeImportedFileName === "function") {
+      onChangeImportedFileName(name);
+    }
+  }
+
+  async function handleImportFormSubmit(e) {
+    if (typeof onSubmitImportMembers !== "function") return;
+    setLocalImporting(true);
+    try {
+      await onSubmitImportMembers(e);
+    } finally {
+      setLocalImporting(false);
+    }
+  }
 
   const [bulkPrintModalOpen, setBulkPrintModalOpen] = useState(false);
   const [cardsPerSheet, setCardsPerSheet] = useState(10); // 10 (2x5) or 8 (2x4) CR80 landscape cards per A4
@@ -170,7 +197,6 @@ export default function MembersTab({
             const qrPayload =
               m.qr_payload || (m.qr_token ? `VY-MEM:${m.id}:${m.qr_token}` : "");
             const branchLabel = branchNameById?.[String(m.branch_id)] || "Main Branch";
-            const statusValue = String(m.membership_status || "active").trim() || "active";
             const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=2&data=${encodeURIComponent(
               qrPayload
             )}`;
@@ -191,7 +217,6 @@ export default function MembersTab({
                 </div>
                 <div class="card-footer">
                   <div class="card-payload">${escapeHtml(qrPayload)}</div>
-                  <div class="card-status">status: ${escapeHtml(statusValue)}</div>
                 </div>
               </div>
             `;
@@ -289,7 +314,7 @@ export default function MembersTab({
               flex-direction: column;
               align-items: center;
               justify-content: center;
-              gap: 1.2mm;
+              gap: 1.4mm;
               text-align: center;
               background: #ffffff;
               overflow: hidden;
@@ -343,8 +368,8 @@ export default function MembersTab({
               flex-shrink: 0;
             }
             .card-qr {
-              width: 24.5mm;
-              height: 24.5mm;
+              width: 26mm;
+              height: 26mm;
               border: 0.25mm solid #d1fae5;
               border-radius: 1.2mm;
               padding: 0.4mm;
@@ -356,7 +381,6 @@ export default function MembersTab({
               display: flex;
               flex-direction: column;
               align-items: center;
-              gap: 0.4mm;
               flex-shrink: 0;
             }
             .card-payload {
@@ -371,12 +395,6 @@ export default function MembersTab({
               background: #ecfdf5;
               padding: 0.6mm 1.2mm;
               border-radius: 1mm;
-            }
-            .card-status {
-              font-size: 5.8pt;
-              font-weight: 700;
-              color: #047857;
-              line-height: 1.1;
             }
             @media print {
               body {
@@ -1063,7 +1081,7 @@ export default function MembersTab({
       {importModalOpen && canWriteMembers && (
         <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
-            onSubmit={onSubmitImportMembers}
+            onSubmit={handleImportFormSubmit}
             className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between gap-2">
@@ -1077,33 +1095,62 @@ export default function MembersTab({
               </div>
               <button
                 type="button"
+                disabled={isImporting}
                 onClick={onCloseImportModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-emerald-700 underline disabled:opacity-50"
               >
                 Cancel
               </button>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50/60 border border-emerald-100 p-3 text-xs">
-              <span className="text-emerald-900">
-                Need the template first?{" "}
-                <button
-                  type="button"
-                  onClick={onDownloadImportTemplate}
-                  className="font-semibold underline text-emerald-700"
-                >
-                  Download vineyard_members_template.csv
-                </button>
-              </span>
-              <label className="cursor-pointer px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 font-medium hover:bg-emerald-50">
-                Choose .csv File
+              <div className="space-y-1.5">
+                <div className="text-emerald-900">
+                  Need the template first?{" "}
+                  <button
+                    type="button"
+                    onClick={onDownloadImportTemplate}
+                    className="font-semibold underline text-emerald-700"
+                  >
+                    Download vineyard_members_template.csv
+                  </button>
+                </div>
+
+                {activeImportedFileName && (
+                  <div className="inline-flex items-center gap-2 rounded-md bg-white border border-emerald-200 px-2.5 py-1 text-emerald-950 font-medium">
+                    <span className="truncate max-w-[260px]">
+                      Attached: {activeImportedFileName}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isImporting}
+                      onClick={() => {
+                        setImportedFileLabel("");
+                        onChangeImportCsvText("");
+                      }}
+                      className="text-rose-700 hover:underline disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <label
+                className={`px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 font-medium shrink-0 ${
+                  isImporting ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-emerald-50"
+                }`}
+              >
+                {activeImportedFileName ? "Replace .csv File" : "Choose .csv File"}
                 <input
                   type="file"
                   accept=".csv,text/csv"
+                  disabled={isImporting}
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
+                    setImportedFileLabel(file.name);
                     const reader = new FileReader();
                     reader.onload = () => {
                       if (typeof reader.result === "string") {
@@ -1111,6 +1158,7 @@ export default function MembersTab({
                       }
                     };
                     reader.readAsText(file);
+                    e.target.value = "";
                   }}
                 />
               </label>
@@ -1123,16 +1171,18 @@ export default function MembersTab({
               <textarea
                 rows={6}
                 required
+                disabled={isImporting}
                 value={importCsvText}
                 onChange={(e) => onChangeImportCsvText(e.target.value)}
                 placeholder="first_name,last_name,phone,email,gender,date_of_birth,address,membership_status,branch_name,family_name,family_role"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-xs font-mono bg-white"
+                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-xs font-mono bg-white disabled:bg-emerald-50/40"
               />
             </div>
 
             <label className="flex items-center gap-2 text-xs text-emerald-900">
               <input
                 type="checkbox"
+                disabled={isImporting}
                 checked={Boolean(importCreateInvites)}
                 onChange={(e) => onChangeImportCreateInvites(e.target.checked)}
               />
@@ -1140,6 +1190,13 @@ export default function MembersTab({
                 Create member portal accounts & send/generate invite links (skips child/dependent roles)
               </span>
             </label>
+
+            {isImporting && (
+              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-medium text-emerald-900">
+                <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-emerald-700 border-t-transparent animate-spin shrink-0" />
+                <span>Importing members and generating passes... please wait.</span>
+              </div>
+            )}
 
             {importResult && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 text-xs space-y-2">
@@ -1161,16 +1218,21 @@ export default function MembersTab({
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
               <button
                 type="button"
+                disabled={isImporting}
                 onClick={onCloseImportModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium disabled:opacity-50"
               >
                 Close
               </button>
               <button
                 type="submit"
-                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                disabled={isImporting}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
               >
-                Run Member Import
+                {isImporting && (
+                  <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin shrink-0" />
+                )}
+                <span>{isImporting ? "Importing..." : "Run Member Import"}</span>
               </button>
             </div>
           </form>
