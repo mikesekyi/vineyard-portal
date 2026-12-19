@@ -32,7 +32,10 @@ from app.security.jwt import create_access_token, generate_opaque_token, hash_op
 from app.security.password import hash_password, verify_password
 from app.security.password_policy import validate_strong_password
 from app.security.permissions import get_user_permissions
-from app.services.brevo_invites import send_member_invite_via_brevo
+from app.services.brevo_invites import (
+    send_member_invite_via_brevo,
+    send_password_reset_via_brevo,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -730,6 +733,8 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
         )
     )
     reset_token: Optional[str] = None
+    reset_delivery: Optional[dict[str, bool]] = None
+
     if user is not None and user.status == "active":
         raw_reset, token_hash = generate_opaque_token()
         now = datetime.now(timezone.utc)
@@ -756,9 +761,21 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
         db.commit()
         reset_token = raw_reset
 
+        reset_url = f"{FRONTEND_URL}/reset-password?token={raw_reset}"
+        try:
+            reset_delivery = send_password_reset_via_brevo(
+                member_name=user.full_name or "Member",
+                reset_url=reset_url,
+                email=user.email,
+                phone=user.phone,
+            )
+        except Exception:
+            reset_delivery = {"email": False, "sms": False, "whatsapp": False}
+
     return {
         "message": "If an active account matches that email or phone, a password reset token has been generated.",
         "reset_token": reset_token,
+        "delivery": reset_delivery,
     }
 
 

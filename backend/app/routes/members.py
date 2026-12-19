@@ -88,6 +88,31 @@ def _normalize_phone_digits(raw_phone: str) -> str:
     return digits
 
 
+def _dispatch_member_invite(
+    *,
+    member_name: str,
+    invite_url: str,
+    email: str | None,
+    phone: str | None,
+) -> dict[str, bool]:
+    try:
+        delivery = send_member_invite_via_brevo(
+            member_name=member_name,
+            invite_url=invite_url,
+            email=email,
+            phone=phone,
+        )
+        if isinstance(delivery, dict):
+            return {
+                "email": bool(delivery.get("email")),
+                "sms": bool(delivery.get("sms")),
+                "whatsapp": bool(delivery.get("whatsapp")),
+            }
+    except Exception:
+        pass
+    return {"email": False, "sms": False, "whatsapp": False}
+
+
 class MemberImportRequest(BaseModel):
     csv_content: str = Field(..., min_length=1)
     branch_id: uuid.UUID | None = None
@@ -686,6 +711,7 @@ def import_members_from_csv(
             branch_emails[(b_key, clean_email)] = owner_label
 
         invite_url: str | None = None
+        invite_delivery: dict[str, bool] | None = None
         is_dependent = clean_family_role in DEPENDENT_FAMILY_ROLES
         if payload.create_invites and not is_dependent and member_role is not None:
             user_conditions = [User.phone == phone]
@@ -729,19 +755,17 @@ def import_members_from_csv(
                 except IntegrityError:
                     invite_url = None
                 if invite_url:
-                    try:
-                        send_member_invite_via_brevo(
-                            member_name=owner_label,
-                            invite_url=invite_url,
-                            email=clean_email,
-                            phone=phone,
-                        )
-                    except Exception:
-                        pass
+                    invite_delivery = _dispatch_member_invite(
+                        member_name=owner_label,
+                        invite_url=invite_url,
+                        email=clean_email,
+                        phone=phone,
+                    )
 
         serialized = _serialize_member(member)
         if invite_url:
             serialized["invite_url"] = invite_url
+            serialized["invite_delivery"] = invite_delivery
         imported_members.append(serialized)
 
     db.add(
@@ -952,16 +976,14 @@ def create_member(
     _attach_family_context(db, member, current_user.church_id)
 
     if invite_url:
-        try:
-            send_member_invite_via_brevo(
-                member_name=f"{member.first_name} {member.last_name}",
-                invite_url=invite_url,
-                email=member.email,
-                phone=member.phone,
-            )
-        except Exception:
-            pass
+        delivery = _dispatch_member_invite(
+            member_name=f"{member.first_name} {member.last_name}".strip(),
+            invite_url=invite_url,
+            email=member.email,
+            phone=member.phone,
+        )
         setattr(member, "invite_url", invite_url)
+        setattr(member, "invite_delivery", delivery)
 
     return member
 
@@ -1124,8 +1146,8 @@ def regenerate_member_invite(
     )
     db.commit()
 
-    send_member_invite_via_brevo(
-        member_name=f"{member.first_name} {member.last_name}",
+    delivery = _dispatch_member_invite(
+        member_name=f"{member.first_name} {member.last_name}".strip(),
         invite_url=invite_url,
         email=member.email,
         phone=member.phone,
@@ -1134,6 +1156,7 @@ def regenerate_member_invite(
     return {
         "member_id": str(member.id),
         "invite_url": invite_url,
+        "delivery": delivery,
     }
 
 
