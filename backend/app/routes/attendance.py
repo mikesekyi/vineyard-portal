@@ -1,3 +1,4 @@
+import logging
 import secrets
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
@@ -20,6 +21,9 @@ from app.security.dependencies import (
     require_writable_church_subscription,
 )
 from app.security.permissions import get_effective_branch_id
+from app.services.push_notifications import notify_church_subscribers
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api",
@@ -1087,6 +1091,23 @@ def create_event(
     db.add(ev)
     db.commit()
     db.refresh(ev)
+
+    try:
+        time_part = f" at {ev.start_time}" if ev.start_time else ""
+        notify_church_subscribers(
+            db,
+            church_id=ev.church_id,
+            title=f"New Event: {ev.title}",
+            body=f"{ev.event_date.isoformat()}{time_part}",
+            url="/?tab=events",
+            tag=f"event-{ev.id}",
+            branch_id=ev.branch_id,
+            department_id=ev.department_id,
+            exclude_user_id=current_user.id,
+        )
+    except Exception:
+        logger.exception("Failed to dispatch push notification for event %s", ev.id)
+
     return _serialize_event(ev, 0)
 
 

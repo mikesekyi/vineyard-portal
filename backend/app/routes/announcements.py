@@ -1,3 +1,4 @@
+import logging
 from typing import Optional
 import uuid
 
@@ -17,6 +18,9 @@ from app.security.dependencies import (
     require_writable_church_subscription,
 )
 from app.security.permissions import get_effective_branch_id
+from app.services.push_notifications import notify_church_subscribers
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/announcements",
@@ -307,6 +311,25 @@ def create_announcement(
     )
     db.commit()
     db.refresh(post)
+
+    try:
+        snippet = (post.scripture_reference or post.body or "").strip()
+        if len(snippet) > 140:
+            snippet = f"{snippet[:137]}..."
+        notify_church_subscribers(
+            db,
+            church_id=post.church_id,
+            title=f"{post.category.title()}: {post.title}",
+            body=snippet or "New announcement posted.",
+            url="/?tab=announcements",
+            tag=f"announcement-{post.id}",
+            branch_id=post.branch_id,
+            department_id=post.department_id,
+            exclude_user_id=current_user.id,
+        )
+    except Exception:
+        logger.exception("Failed to dispatch push notification for announcement %s", post.id)
+
     names = _author_name_map(db, current_user.church_id)
     dept_names = _department_name_map(db, current_user.church_id)
     return _serialize_announcement(post, current_user.id, names, dept_names)

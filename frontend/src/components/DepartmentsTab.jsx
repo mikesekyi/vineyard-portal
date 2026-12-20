@@ -8,7 +8,7 @@ function getRoleBadgeStyle(role) {
   if (r === "hod") return "bg-emerald-100 text-emerald-900 border-emerald-200";
   if (r === "assistant_hod") return "bg-teal-100 text-teal-900 border-teal-200";
   if (r === "coordinator") return "bg-amber-100 text-amber-900 border-amber-200";
-  return "bg-emerald-50 text-emerald-800 border-emerald-200";
+  return "bg-slate-100 text-slate-800 border-slate-200";
 }
 
 function getCauseCurrency(cause, getBranchCurrency) {
@@ -94,7 +94,8 @@ export default function DepartmentsTab({
   const memberNameById = useMemo(() => {
     const map = {};
     for (const m of members || []) {
-      map[String(m.id)] = `${m.first_name || ""} ${m.last_name || ""}`.trim() || m.phone || "Member";
+      map[String(m.id)] =
+        `${m.first_name || ""} ${m.last_name || ""}`.trim() || m.phone || "Member";
     }
     return map;
   }, [members]);
@@ -186,7 +187,10 @@ export default function DepartmentsTab({
   const activeCauseForContrib = useMemo(() => {
     if (workspaceCauses.length === 0) return null;
     if (contribCauseId) {
-      return workspaceCauses.find((c) => String(c.id) === String(contribCauseId)) || workspaceCauses[0];
+      return (
+        workspaceCauses.find((c) => String(c.id) === String(contribCauseId)) ||
+        workspaceCauses[0]
+      );
     }
     return workspaceCauses[0];
   }, [workspaceCauses, contribCauseId]);
@@ -223,8 +227,8 @@ export default function DepartmentsTab({
               <span className="text-xs font-semibold uppercase text-emerald-700">
                 Department Workspace
               </span>
-              <h2 className="text-xl font-bold text-emerald-950">{workspaceDeptObj.name}</h2>
-              <p className="text-sm text-emerald-800/80">
+              <h2 className="text-xl font-bold text-slate-900">{workspaceDeptObj.name}</h2>
+              <p className="text-sm text-slate-600">
                 {workspaceDeptObj.description ||
                   "Manage department members, events, announcements, welfare care, and projects."}
                 {workspaceDeptObj.branch_id && branchNameById?.[String(workspaceDeptObj.branch_id)]
@@ -256,7 +260,7 @@ export default function DepartmentsTab({
                         workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
                       )
                     }
-                    className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                    className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                   >
                     + Post Announcement
                   </button>
@@ -269,7 +273,7 @@ export default function DepartmentsTab({
                     onChangeAssignDeptId?.(String(workspaceDeptObj.id));
                     onOpenDeptModal?.("assign");
                   }}
-                  className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                 >
                   Assign Member / HOD
                 </button>
@@ -284,7 +288,7 @@ export default function DepartmentsTab({
                     }
                     onOpenDeptModal?.("project");
                   }}
-                  className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                 >
                   New Department Project
                 </button>
@@ -292,7 +296,7 @@ export default function DepartmentsTab({
               <button
                 type="button"
                 onClick={onExitWorkspace}
-                className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
               >
                 ← All Departments
               </button>
@@ -310,34 +314,34 @@ export default function DepartmentsTab({
               canManageCurrentWorkspace ? "sm:grid-cols-5" : "sm:grid-cols-4"
             } gap-3`}
           >
-            <div className="bg-white rounded-xl border border-emerald-100 p-4">
-              <div className="text-xs font-medium text-emerald-700">Members</div>
-              <div className="text-2xl font-bold text-emerald-950 mt-1">
+            <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+              <div className="text-xs font-medium text-slate-500">Members</div>
+              <div className="text-2xl font-bold text-slate-900 mt-1">
                 {workspaceMembers.length}
               </div>
             </div>
-            <div className="bg-white rounded-xl border border-emerald-100 p-4">
-              <div className="text-xs font-medium text-emerald-700">Department Events</div>
-              <div className="text-2xl font-bold text-emerald-950 mt-1">
+            <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+              <div className="text-xs font-medium text-slate-500">Department Events</div>
+              <div className="text-2xl font-bold text-slate-900 mt-1">
                 {workspaceEvents.length}
               </div>
             </div>
-            <div className="bg-white rounded-xl border border-emerald-100 p-4">
-              <div className="text-xs font-medium text-emerald-700">Announcements</div>
-              <div className="text-2xl font-bold text-emerald-950 mt-1">
+            <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+              <div className="text-xs font-medium text-slate-500">Announcements</div>
+              <div className="text-2xl font-bold text-slate-900 mt-1">
                 {workspaceAnnouncements.length}
               </div>
             </div>
-            <div className="bg-white rounded-xl border border-emerald-100 p-4">
-              <div className="text-xs font-medium text-emerald-700">Projects / Causes</div>
-              <div className="text-2xl font-bold text-emerald-950 mt-1">
+            <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+              <div className="text-xs font-medium text-slate-500">Projects / Causes</div>
+              <div className="text-2xl font-bold text-slate-900 mt-1">
                 {workspaceCauses.length}
               </div>
             </div>
             {canManageCurrentWorkspace && (
-              <div className="bg-white rounded-xl border border-emerald-100 p-4">
-                <div className="text-xs font-medium text-emerald-700">Welfare Reports</div>
-                <div className="text-2xl font-bold text-emerald-950 mt-1">
+              <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+                <div className="text-xs font-medium text-slate-500">Welfare Reports</div>
+                <div className="text-2xl font-bold text-slate-900 mt-1">
                   {workspaceWelfare.length}
                 </div>
               </div>
@@ -345,9 +349,9 @@ export default function DepartmentsTab({
           </div>
 
           {/* Department Members & Roles */}
-          <div className="bg-white rounded-xl border border-emerald-100 overflow-hidden">
-            <div className="px-4 py-3 border-b border-emerald-100 bg-emerald-50/50 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-emerald-950">
+          <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
+            <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
+              <h3 className="font-semibold text-sm text-slate-900">
                 Department Members ({workspaceMembers.length})
               </h3>
               {canAssignDeptRoles && (
@@ -363,9 +367,9 @@ export default function DepartmentsTab({
                 </button>
               )}
             </div>
-            <div className="divide-y divide-emerald-50 text-sm">
+            <div className="divide-y divide-slate-100 text-sm">
               {workspaceMembers.length === 0 ? (
-                <div className="p-4 text-emerald-800/70 text-xs">
+                <div className="p-4 text-slate-500 text-xs">
                   No members assigned to this department yet.
                 </div>
               ) : (
@@ -375,9 +379,9 @@ export default function DepartmentsTab({
                     className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
                   >
                     <div>
-                      <span className="font-medium text-emerald-950">{m.full_name}</span>
+                      <span className="font-medium text-slate-900">{m.full_name}</span>
                       {(m.phone || m.email) && (
-                        <span className="text-xs text-emerald-700 ml-2">
+                        <span className="text-xs text-slate-500 ml-2">
                           {m.phone || m.email}
                         </span>
                       )}
@@ -403,9 +407,9 @@ export default function DepartmentsTab({
           </div>
 
           {/* Department Events */}
-          <div className="bg-white rounded-xl border border-emerald-100 overflow-hidden">
-            <div className="px-4 py-3 border-b border-emerald-100 bg-emerald-50/50 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-emerald-950">
+          <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
+            <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
+              <h3 className="font-semibold text-sm text-slate-900">
                 Department Events ({workspaceEvents.length})
               </h3>
               {canManageCurrentWorkspace && (
@@ -423,9 +427,9 @@ export default function DepartmentsTab({
                 </button>
               )}
             </div>
-            <div className="divide-y divide-emerald-50 text-sm">
+            <div className="divide-y divide-slate-100 text-sm">
               {workspaceEvents.length === 0 ? (
-                <div className="p-4 text-emerald-800/70 text-xs">
+                <div className="p-4 text-slate-500 text-xs">
                   No events scheduled for this department yet.
                 </div>
               ) : (
@@ -437,27 +441,27 @@ export default function DepartmentsTab({
                       className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
-                        <span className="font-medium text-emerald-950">{ev.title}</span>
-                        <span className="text-xs text-emerald-800 ml-2">
+                        <span className="font-medium text-slate-900">{ev.title}</span>
+                        <span className="text-xs text-slate-600 ml-2">
                           {ev.event_date}
                           {ev.start_time ? ` • ${ev.start_time}` : ""}
                         </span>
                         {elapsed && (
-                          <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                          <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
                             Elapsed
                           </span>
                         )}
                       </div>
                       {canManageCurrentWorkspace && (
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-emerald-900">
+                          <span className="text-xs font-semibold text-slate-700">
                             {ev.attendance_count ?? 0} checked in
                           </span>
                           {ev.qr_token && typeof onCopyUsherCheckInLink === "function" && (
                             <button
                               type="button"
                               onClick={() => onCopyUsherCheckInLink(ev)}
-                              className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                             >
                               Copy Link
                             </button>
@@ -481,9 +485,9 @@ export default function DepartmentsTab({
           </div>
 
           {/* Department Announcements */}
-          <div className="bg-white rounded-xl border border-emerald-100 overflow-hidden">
-            <div className="px-4 py-3 border-b border-emerald-100 bg-emerald-50/50 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-emerald-950">
+          <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
+            <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
+              <h3 className="font-semibold text-sm text-slate-900">
                 Department Announcements ({workspaceAnnouncements.length})
               </h3>
               {canManageCurrentWorkspace && (
@@ -501,21 +505,21 @@ export default function DepartmentsTab({
                 </button>
               )}
             </div>
-            <div className="divide-y divide-emerald-50 text-sm">
+            <div className="divide-y divide-slate-100 text-sm">
               {workspaceAnnouncements.length === 0 ? (
-                <div className="p-4 text-emerald-800/70 text-xs">
+                <div className="p-4 text-slate-500 text-xs">
                   No announcements posted for this department yet.
                 </div>
               ) : (
                 workspaceAnnouncements.map((post) => (
                   <div key={post.id} className="p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-emerald-950">{post.title}</span>
-                      <span className="text-[11px] uppercase font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <span className="font-semibold text-slate-900">{post.title}</span>
+                      <span className="text-[11px] uppercase font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
                         {post.category || "announcement"}
                       </span>
                     </div>
-                    <p className="text-xs text-emerald-900 whitespace-pre-line">{post.body}</p>
+                    <p className="text-xs text-slate-700 whitespace-pre-line">{post.body}</p>
                   </div>
                 ))
               )}
@@ -523,9 +527,9 @@ export default function DepartmentsTab({
           </div>
 
           {/* Department Projects / Causes */}
-          <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-semibold text-sm text-emerald-950">
+              <h3 className="font-semibold text-sm text-slate-900">
                 Department Projects / Causes ({workspaceCauses.length})
               </h3>
               {canManageCurrentWorkspace && (
@@ -546,7 +550,7 @@ export default function DepartmentsTab({
             </div>
 
             {workspaceCauses.length === 0 ? (
-              <p className="text-xs text-emerald-800/70">
+              <p className="text-xs text-slate-500">
                 No projects or causes created for this department yet.
               </p>
             ) : (
@@ -558,15 +562,15 @@ export default function DepartmentsTab({
                   return (
                     <div
                       key={c.id}
-                      className="rounded-xl border border-emerald-100 p-3.5 flex flex-wrap items-center justify-between gap-2"
+                      className="rounded-xl border border-slate-200/80 p-3.5 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
-                        <div className="font-semibold text-sm text-emerald-950">{c.title}</div>
+                        <div className="font-semibold text-sm text-slate-900">{c.title}</div>
                         {c.description && (
-                          <div className="text-xs text-emerald-800/80 mt-0.5">{c.description}</div>
+                          <div className="text-xs text-slate-600 mt-0.5">{c.description}</div>
                         )}
                       </div>
-                      <div className="text-right text-xs font-semibold text-emerald-950">
+                      <div className="text-right text-xs font-semibold text-slate-900">
                         <div>
                           Raised: {formatMoney(collected, curr)}
                           {target > 0 ? ` / ${formatMoney(target, curr)}` : ""}
@@ -579,12 +583,12 @@ export default function DepartmentsTab({
                 {typeof onRecordDeptContribution === "function" && (
                   <form
                     onSubmit={handleDeptContributionSubmit}
-                    className="pt-3 border-t border-emerald-100 grid grid-cols-1 sm:grid-cols-5 gap-2"
+                    className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-5 gap-2"
                   >
                     <select
                       value={activeCauseForContrib?.id || ""}
                       onChange={(e) => setContribCauseId(e.target.value)}
-                      className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
                     >
                       {workspaceCauses.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -595,7 +599,7 @@ export default function DepartmentsTab({
                     <select
                       value={contribMemberId}
                       onChange={(e) => setContribMemberId(e.target.value)}
-                      className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
                     >
                       <option value="">Anonymous / Dept Gift</option>
                       {(members || []).map((m) => (
@@ -612,12 +616,12 @@ export default function DepartmentsTab({
                       value={contribAmount}
                       onChange={(e) => setContribAmount(e.target.value)}
                       placeholder="Amount"
-                      className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     />
                     <select
                       value={contribMethod}
                       onChange={(e) => setContribMethod(e.target.value)}
-                      className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
                     >
                       <option value="cash">Cash</option>
                       <option value="mobile_money">Mobile Money</option>
@@ -638,15 +642,15 @@ export default function DepartmentsTab({
 
           {/* Department Welfare & Care — restricted to department leaders and admins */}
           {canManageCurrentWorkspace && (
-            <div className="bg-white rounded-xl border border-emerald-100 overflow-hidden">
-              <div className="px-4 py-3 border-b border-emerald-100 bg-emerald-50/50 flex items-center justify-between">
-                <h3 className="font-semibold text-sm text-emerald-950">
+            <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
+              <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
+                <h3 className="font-semibold text-sm text-slate-900">
                   Department Welfare & Care ({workspaceWelfare.length})
                 </h3>
               </div>
-              <div className="divide-y divide-emerald-50 text-sm">
+              <div className="divide-y divide-slate-100 text-sm">
                 {workspaceWelfare.length === 0 ? (
-                  <div className="p-4 text-emerald-800/70 text-xs">
+                  <div className="p-4 text-slate-500 text-xs">
                     No welfare reports for this department.
                   </div>
                 ) : (
@@ -656,9 +660,9 @@ export default function DepartmentsTab({
                       className="p-4 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
-                        <div className="font-medium text-emerald-950">{w.summary}</div>
+                        <div className="font-medium text-slate-900">{w.summary}</div>
                         {w.details && (
-                          <div className="text-xs text-emerald-800/80 mt-0.5">{w.details}</div>
+                          <div className="text-xs text-slate-600 mt-0.5">{w.details}</div>
                         )}
                       </div>
                       <div className="flex items-center gap-2 text-xs">
@@ -680,8 +684,8 @@ export default function DepartmentsTab({
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-bold text-emerald-950">Departments & Projects</h2>
-              <p className="text-sm text-emerald-800/80">
+              <h2 className="text-xl font-bold text-slate-900">Departments & Projects</h2>
+              <p className="text-sm text-slate-600">
                 Select a department to open its workspace, manage members and HOD roles, and track
                 departmental events and projects.
               </p>
@@ -691,7 +695,7 @@ export default function DepartmentsTab({
                 <button
                   type="button"
                   onClick={() => onOpenDeptModal?.("assign")}
-                  className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                 >
                   Assign Member / HOD
                 </button>
@@ -709,14 +713,14 @@ export default function DepartmentsTab({
           </div>
 
           {lockedBranchId && (
-            <div className="bg-white rounded-xl border border-emerald-100 px-4 py-2.5 flex items-center justify-between text-xs">
-              <span className="text-emerald-800 font-medium">Scoped Branch</span>
+            <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-2.5 flex items-center justify-between text-xs shadow-2xs">
+              <span className="text-slate-600 font-medium">Scoped Branch</span>
               <input
                 type="text"
                 readOnly
                 aria-readonly="true"
                 value={lockedBranchDisplayName}
-                className="border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-2.5 py-1 text-xs font-medium cursor-not-allowed"
+                className="border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-2.5 py-1 text-xs font-medium cursor-not-allowed"
               />
             </div>
           )}
@@ -729,7 +733,7 @@ export default function DepartmentsTab({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {(departments || []).length === 0 ? (
-              <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/70 col-span-full">
+              <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-sm text-slate-500 col-span-full shadow-2xs">
                 No departments available.
               </div>
             ) : (
@@ -741,25 +745,25 @@ export default function DepartmentsTab({
                 return (
                   <div
                     key={dept.id}
-                    className="bg-white rounded-xl border border-emerald-100 p-4 flex flex-col justify-between gap-3"
+                    className="bg-white rounded-xl border border-slate-200/80 p-4 flex flex-col justify-between gap-3 shadow-2xs"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-semibold text-base text-emerald-950">{dept.name}</h3>
+                        <h3 className="font-semibold text-base text-slate-900">{dept.name}</h3>
                         {isLeader && (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200">
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                             Dept Lead
                           </span>
                         )}
                       </div>
                       {branchLabel && (
-                        <div className="text-xs text-emerald-700 mt-0.5">{branchLabel}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">{branchLabel}</div>
                       )}
                       {dept.description && (
-                        <p className="text-xs text-emerald-800/80 mt-1.5">{dept.description}</p>
+                        <p className="text-xs text-slate-600 mt-1.5">{dept.description}</p>
                       )}
                     </div>
-                    <div className="flex justify-end pt-2 border-t border-emerald-50">
+                    <div className="flex justify-end pt-2 border-t border-slate-100">
                       <button
                         type="button"
                         onClick={() => onEnterWorkspace?.(dept)}
@@ -778,17 +782,17 @@ export default function DepartmentsTab({
 
       {/* Modals for Create Department, Assign Role, Create Project */}
       {deptModalMode === "create" && canWriteDepartments && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
           <form
             onSubmit={onCreateDepartment}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">Create Department</h3>
+              <h3 className="font-semibold text-base text-slate-900">Create Department</h3>
               <button
                 type="button"
                 onClick={onCloseDeptModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
@@ -796,23 +800,23 @@ export default function DepartmentsTab({
 
             {lockedBranchId ? (
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                <label className="block text-xs font-medium text-slate-700">Branch</label>
                 <input
                   type="text"
                   readOnly
                   aria-readonly="true"
                   value={lockedBranchDisplayName}
-                  className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                  className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
                 />
               </div>
             ) : (
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                <label className="block text-xs font-medium text-slate-700">Branch</label>
                 <select
                   required
                   value={newDeptBranchId}
                   onChange={(e) => onChangeNewDeptBranchId?.(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   {(branches || []).map((b) => (
                     <option key={b.id} value={b.id}>
@@ -824,26 +828,26 @@ export default function DepartmentsTab({
             )}
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Department Name</label>
+              <label className="block text-xs font-medium text-slate-700">Department Name</label>
               <input
                 type="text"
                 required
                 value={newDeptName}
                 onChange={(e) => onChangeNewDeptName?.(e.target.value)}
                 placeholder="e.g., Music Department"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Description (Optional)
               </label>
               <textarea
                 rows={2}
                 value={newDeptDesc}
                 onChange={(e) => onChangeNewDeptDesc?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
@@ -851,7 +855,7 @@ export default function DepartmentsTab({
               <button
                 type="button"
                 onClick={onCloseDeptModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -867,31 +871,31 @@ export default function DepartmentsTab({
       )}
 
       {deptModalMode === "assign" && canAssignDeptRoles && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
           <form
             onSubmit={onAssignDeptRole}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">
+              <h3 className="font-semibold text-base text-slate-900">
                 Assign Member / Department Role
               </h3>
               <button
                 type="button"
                 onClick={onCloseDeptModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Department</label>
+              <label className="block text-xs font-medium text-slate-700">Department</label>
               <select
                 required
                 value={assignDeptId}
                 onChange={(e) => onChangeAssignDeptId?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
               >
                 {(departments || []).map((d) => (
                   <option key={d.id} value={d.id}>
@@ -902,12 +906,12 @@ export default function DepartmentsTab({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Member</label>
+              <label className="block text-xs font-medium text-slate-700">Member</label>
               <select
                 required
                 value={assignMemberId}
                 onChange={(e) => onChangeAssignMemberId?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
               >
                 {(members || []).map((m) => (
                   <option key={m.id} value={m.id}>
@@ -918,11 +922,11 @@ export default function DepartmentsTab({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Department Role</label>
+              <label className="block text-xs font-medium text-slate-700">Department Role</label>
               <select
                 value={assignDeptRole}
                 onChange={(e) => onChangeAssignDeptRole?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
               >
                 <option value="hod">Head of Department (hod)</option>
                 <option value="assistant_hod">Assistant HOD (assistant_hod)</option>
@@ -931,7 +935,7 @@ export default function DepartmentsTab({
               </select>
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-emerald-900">
+            <label className="flex items-center gap-2 text-xs text-slate-700">
               <input
                 type="checkbox"
                 checked={Boolean(assignPrimary)}
@@ -944,7 +948,7 @@ export default function DepartmentsTab({
               <button
                 type="button"
                 onClick={onCloseDeptModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -960,57 +964,57 @@ export default function DepartmentsTab({
       )}
 
       {deptModalMode === "project" && canManageCurrentWorkspace && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
           <form
             onSubmit={onCreateDepartmentProject}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">
+              <h3 className="font-semibold text-base text-slate-900">
                 New Department Project / Cause
               </h3>
               <button
                 type="button"
                 onClick={onCloseDeptModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Project Title</label>
+              <label className="block text-xs font-medium text-slate-700">Project Title</label>
               <input
                 type="text"
                 required
                 value={projectTitle}
                 onChange={(e) => onChangeProjectTitle?.(e.target.value)}
                 placeholder="e.g., Sound System Upgrade"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Target Amount</label>
+              <label className="block text-xs font-medium text-slate-700">Target Amount</label>
               <input
                 type="number"
                 step="0.01"
                 min="0"
                 value={projectTarget}
                 onChange={(e) => onChangeProjectTarget?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Description (Optional)
               </label>
               <textarea
                 rows={2}
                 value={projectDesc}
                 onChange={(e) => onChangeProjectDesc?.(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
@@ -1018,7 +1022,7 @@ export default function DepartmentsTab({
               <button
                 type="button"
                 onClick={onCloseDeptModal}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
