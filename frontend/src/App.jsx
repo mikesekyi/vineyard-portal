@@ -4523,7 +4523,7 @@ export default function App() {
                   <p className="text-xs text-emerald-700">
                     Opt in or out of browser/device alerts for announcements and reminders.
                   </p>
-                  <PushNotificationToggle showTestButton />
+                  <PushNotificationToggle />
                 </div>
               )}
 
