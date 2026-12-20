@@ -1,1 +1,24 @@
 @import "tailwindcss";
+
+@layer base {
+  body {
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+}
+
+@layer components {
+  .vy-theme-neutral .bg-emerald-50\/30,
+  .vy-theme-neutral .bg-emerald-50\/20 {
+    background-color: #f8fafc;
+  }
+
+  .vy-theme-neutral .border-emerald-100 {
+    border-color: #e2e8f0;
+  }
+
+  .vy-theme-neutral .divide-emerald-50 > :not([hidden]) ~ :not([hidden]),
+  .vy-theme-neutral .divide-emerald-100 > :not([hidden]) ~ :not([hidden]) {
+    border-color: #f1f5f9;
+  }
+}

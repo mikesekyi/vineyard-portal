@@ -8,6 +8,7 @@ import { filterVisibleEvents } from "../utils/eventFilters";
 import CameraQrScanner from "./CameraQrScanner";
 
 const RECENT_EVENTS_LIMIT = 8;
+const PERSONAL_ATTENDANCE_PAGE_SIZE = 10;
 
 function formatCheckInTime(isoStr) {
   if (!isoStr) return "—";
@@ -152,6 +153,10 @@ export default function EventsTab({
       : localEventsViewMode;
   const isPastView = eventsViewMode === "past";
 
+  const [personalAttendanceLimit, setPersonalAttendanceLimit] = useState(
+    PERSONAL_ATTENDANCE_PAGE_SIZE
+  );
+
   function handleSetEventsViewMode(nextMode) {
     if (typeof onChangeEventsViewMode === "function") {
       onChangeEventsViewMode(nextMode);
@@ -160,6 +165,7 @@ export default function EventsTab({
     }
     setEventPage(1);
     setEventSearchQuery("");
+    setPersonalAttendanceLimit(PERSONAL_ATTENDANCE_PAGE_SIZE);
   }
 
   const [localIncludeExpired, setLocalIncludeExpired] = useState(false);
@@ -256,6 +262,16 @@ export default function EventsTab({
     memberAttendanceByEventId,
     memberJoinedAt,
   ]);
+
+  const displayedPersonalEvents = useMemo(
+    () => personalVisibleEvents.slice(0, personalAttendanceLimit),
+    [personalVisibleEvents, personalAttendanceLimit]
+  );
+
+  const remainingPersonalCount = Math.max(
+    0,
+    personalVisibleEvents.length - displayedPersonalEvents.length
+  );
 
   const scopedRawEvents = useMemo(() => {
     const list = Array.isArray(events) ? events : [];
@@ -546,7 +562,7 @@ export default function EventsTab({
       <button
         type="button"
         onClick={handleToggleExpired}
-        className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 shrink-0"
+        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 shrink-0"
       >
         {includeExpired
           ? "Hide Older Events (> 1 Month)"
@@ -561,7 +577,7 @@ export default function EventsTab({
         <button
           type="button"
           onClick={() => handleSetEventsViewMode("upcoming")}
-          className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs sm:text-sm font-medium hover:bg-emerald-50 shrink-0"
+          className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs sm:text-sm font-medium hover:bg-slate-50 shrink-0"
         >
           ← Back to Current & Upcoming Events
         </button>
@@ -572,7 +588,7 @@ export default function EventsTab({
       <button
         type="button"
         onClick={() => handleSetEventsViewMode("past")}
-        className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs sm:text-sm font-medium hover:bg-emerald-50 shrink-0"
+        className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs sm:text-sm font-medium hover:bg-slate-50 shrink-0"
       >
         Past Events & Attendance{pastEventsCount > 0 ? ` (${pastEventsCount})` : ""}
       </button>
@@ -586,17 +602,22 @@ export default function EventsTab({
       ? "No past events to display."
       : "No current or upcoming events to display.";
 
+    const nextBatchCount = Math.min(
+      PERSONAL_ATTENDANCE_PAGE_SIZE,
+      remainingPersonalCount
+    );
+
     return (
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h3 className="text-lg font-bold text-emerald-950">{title}</h3>
-            <p className="text-sm text-emerald-800/80">
+            <h3 className="text-lg font-bold text-slate-900">{title}</h3>
+            <p className="text-sm text-slate-600">
               {!hasLinkedMemberProfile
                 ? "This account is not linked to any member profile."
                 : subtitle ||
                   (isPastView
-                    ? "Your historical attendance record for past branch and department events."
+                    ? `Showing ${displayedPersonalEvents.length} of ${personalVisibleEvents.length} past event(s).`
                     : "Current and upcoming branch and department events. View previous services on the Past Events page.")}
             </p>
           </div>
@@ -608,12 +629,12 @@ export default function EventsTab({
 
         {/* Mobile Personal Attendance Cards */}
         <div className="md:hidden space-y-2.5">
-          {personalVisibleEvents.length === 0 ? (
-            <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+          {displayedPersonalEvents.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
               {emptyMessage}
             </div>
           ) : (
-            personalVisibleEvents.map((ev) => {
+            displayedPersonalEvents.map((ev) => {
               const { badgeLabel, badgeClass } = getPersonalAttendanceBadge(
                 ev,
                 memberAttendanceByEventId,
@@ -623,11 +644,11 @@ export default function EventsTab({
               return (
                 <div
                   key={ev.id}
-                  className="bg-white rounded-xl border border-emerald-100 p-3.5 space-y-2 shadow-2xs"
+                  className="bg-white rounded-xl border border-slate-200/80 p-3.5 space-y-2 shadow-2xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-semibold text-sm text-emerald-950">
+                      <div className="font-semibold text-sm text-slate-900">
                         {ev.title}
                         {ev.department_id && (
                           <span className="ml-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
@@ -635,7 +656,7 @@ export default function EventsTab({
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-emerald-800 mt-0.5">
+                      <div className="text-xs text-slate-600 mt-0.5">
                         {ev.event_date}
                         {ev.start_time ? ` • ${ev.start_time}` : ""}
                       </div>
@@ -646,7 +667,7 @@ export default function EventsTab({
                       {badgeLabel}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-emerald-700 pt-1 border-t border-emerald-50">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 pt-1 border-t border-slate-100">
                     <span className="capitalize">Type: {ev.event_type || "service"}</span>
                     <span>Branch: {branchLabel}</span>
                   </div>
@@ -657,9 +678,9 @@ export default function EventsTab({
         </div>
 
         {/* Desktop Personal Attendance Table */}
-        <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+        <div className="hidden md:block bg-white rounded-xl border border-slate-200/80 overflow-x-auto shadow-2xs">
           <table className="w-full text-left text-sm">
-            <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+            <thead className="bg-slate-50 border-b border-slate-200/80 text-xs text-slate-700">
               <tr>
                 <th className="py-3 px-4 whitespace-nowrap">Event</th>
                 <th className="py-3 px-4 whitespace-nowrap">Date & Time</th>
@@ -670,18 +691,18 @@ export default function EventsTab({
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-emerald-50">
-              {personalVisibleEvents.length === 0 ? (
+            <tbody className="divide-y divide-slate-100">
+              {displayedPersonalEvents.length === 0 ? (
                 <tr>
                   <td
                     colSpan={5}
-                    className="py-6 px-4 text-center text-emerald-800/70"
+                    className="py-6 px-4 text-center text-slate-500"
                   >
                     {emptyMessage}
                   </td>
                 </tr>
               ) : (
-                personalVisibleEvents.map((ev) => {
+                displayedPersonalEvents.map((ev) => {
                   const { badgeLabel, badgeClass } = getPersonalAttendanceBadge(
                     ev,
                     memberAttendanceByEventId,
@@ -689,8 +710,8 @@ export default function EventsTab({
                   );
 
                   return (
-                    <tr key={ev.id} className="hover:bg-emerald-50/40">
-                      <td className="py-3 px-4 font-medium whitespace-nowrap">
+                    <tr key={ev.id} className="hover:bg-slate-50/80">
+                      <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
                         <span>{ev.title}</span>
                         {ev.department_id && (
                           <span className="ml-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
@@ -698,14 +719,14 @@ export default function EventsTab({
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                         {ev.event_date}
                         {ev.start_time ? ` • ${ev.start_time}` : ""}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                         {ev.event_type}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                         {branchNameById[String(ev.branch_id)] || "—"}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -722,6 +743,37 @@ export default function EventsTab({
             </tbody>
           </table>
         </div>
+
+        {/* Load More / Show Less Controls */}
+        {hasLinkedMemberProfile &&
+          personalVisibleEvents.length > PERSONAL_ATTENDANCE_PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {remainingPersonalCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPersonalAttendanceLimit(
+                      (prev) => prev + PERSONAL_ATTENDANCE_PAGE_SIZE
+                    )
+                  }
+                  className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 shadow-2xs"
+                >
+                  Load more (+{nextBatchCount} of {remainingPersonalCount} remaining)
+                </button>
+              )}
+              {personalAttendanceLimit > PERSONAL_ATTENDANCE_PAGE_SIZE && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPersonalAttendanceLimit(PERSONAL_ATTENDANCE_PAGE_SIZE)
+                  }
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 text-xs font-medium hover:bg-slate-100"
+                >
+                  Show last {PERSONAL_ATTENDANCE_PAGE_SIZE}
+                </button>
+              )}
+            </div>
+          )}
       </div>
     );
   }
@@ -731,7 +783,7 @@ export default function EventsTab({
       <section className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-bold text-emerald-950">
+            <h2 className="text-xl font-bold text-slate-900">
               {isPastView ? "Past Events & Attendance" : "Events"}
             </h2>
           </div>
@@ -789,7 +841,7 @@ export default function EventsTab({
                 onClearOpenAttendanceSheet?.();
               }
             }}
-            className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+            className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
           >
             {hasDepartmentBackTarget
               ? "← Back to Department"
@@ -802,7 +854,7 @@ export default function EventsTab({
             <button
               type="button"
               onClick={handleExportCsv}
-              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
             >
               Export CSV
             </button>
@@ -818,30 +870,30 @@ export default function EventsTab({
 
         <div
           id="elapsed-attendance-sheet"
-          className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-6 space-y-5"
+          className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-6 space-y-5 shadow-2xs"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-emerald-100 pb-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
             <div className="space-y-1">
-              <span className="inline-block text-[11px] font-semibold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200">
+              <span className="inline-block text-[11px] font-semibold uppercase px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                 Event Attendance Sheet
               </span>
-              <h2 className="text-xl font-bold text-emerald-950">
+              <h2 className="text-xl font-bold text-slate-900">
                 {sheetTitle}
               </h2>
-              <p className="text-xs text-emerald-800/80">
+              <p className="text-xs text-slate-600">
                 {sheetDate}
                 {sheetTime ? ` • ${sheetTime}` : ""} • Branch: {sheetBranch}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-900 font-semibold">
                 Total: {sheetStats.total}
               </span>
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-100/80 text-emerald-950 font-medium">
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 font-medium">
                 Members: {sheetStats.membersCount}
               </span>
-              <span className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-900 font-medium">
+              <span className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 font-medium">
                 Guests: {sheetStats.guestsCount}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
@@ -869,7 +921,7 @@ export default function EventsTab({
                     className={`px-3 py-1.5 sm:py-1 rounded-lg text-xs font-medium border transition ${
                       active
                         ? "bg-emerald-700 border-emerald-700 text-white"
-                        : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
+                        : "bg-white border-slate-200 text-slate-800 hover:bg-slate-50"
                     }`}
                   >
                     {pill.label}
@@ -884,12 +936,12 @@ export default function EventsTab({
                 value={attendeeSearch}
                 onChange={(e) => onChangeAttendeeSearch(e.target.value)}
                 placeholder="Search name, phone, or guest..."
-                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs"
+                className="w-full sm:w-auto border border-slate-200 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs"
               />
               <select
                 value={attendeeStatusFilter}
                 onChange={(e) => onChangeAttendeeStatusFilter(e.target.value)}
-                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-2 py-1.5 sm:py-1 text-xs bg-white"
+                className="w-full sm:w-auto border border-slate-200 rounded-lg px-2 py-1.5 sm:py-1 text-xs bg-white"
               >
                 <option value="">All Statuses</option>
                 <option value="present">Present</option>
@@ -900,9 +952,9 @@ export default function EventsTab({
           </div>
 
           {/* Mobile Attendee Cards */}
-          <div className="md:hidden divide-y divide-emerald-100 border border-emerald-100 rounded-xl overflow-hidden">
+          <div className="md:hidden divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
             {filteredAttendees.length === 0 ? (
-              <div className="py-6 px-4 text-center text-xs text-emerald-800/70">
+              <div className="py-6 px-4 text-center text-xs text-slate-500">
                 No attendance records match the current filter.
               </div>
             ) : (
@@ -913,8 +965,8 @@ export default function EventsTab({
                 return (
                   <div key={rec.id} className="p-3.5 space-y-1.5 bg-white">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="font-semibold text-sm text-emerald-950">
-                        <span className="text-xs text-emerald-700 mr-1.5">#{idx + 1}</span>
+                      <div className="font-semibold text-sm text-slate-900">
+                        <span className="text-xs text-slate-500 mr-1.5">#{idx + 1}</span>
                         {nameText}
                       </div>
                       <span
@@ -927,11 +979,11 @@ export default function EventsTab({
                         {guest ? "Guest" : "Member"}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                       <span>Phone: {phoneText}</span>
                       <span className="font-semibold capitalize">{rec.status}</span>
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-700">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                       <span>Method: {rec.check_in_method || "—"}</span>
                       <span>{formatCheckInTime(rec.checked_in_at)}</span>
                     </div>
@@ -944,7 +996,7 @@ export default function EventsTab({
           {/* Desktop Attendee Table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+              <thead className="bg-slate-50 border-b border-slate-200/80 text-xs text-slate-700">
                 <tr>
                   <th className="py-3 px-4 whitespace-nowrap">#</th>
                   <th className="py-3 px-4 whitespace-nowrap">Attendee</th>
@@ -957,12 +1009,12 @@ export default function EventsTab({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-emerald-50">
+              <tbody className="divide-y divide-slate-100">
                 {filteredAttendees.length === 0 ? (
                   <tr>
                     <td
                       colSpan={7}
-                      className="py-6 px-4 text-center text-emerald-800/70"
+                      className="py-6 px-4 text-center text-slate-500"
                     >
                       No attendance records match the current filter.
                     </td>
@@ -974,11 +1026,11 @@ export default function EventsTab({
                       rec.member_name || rec.guest_name || "Attendee";
                     const phoneText = rec.member_phone || rec.guest_phone || "—";
                     return (
-                      <tr key={rec.id} className="hover:bg-emerald-50/40">
-                        <td className="py-3 px-4 text-xs text-emerald-700 whitespace-nowrap">
+                      <tr key={rec.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
                           {idx + 1}
                         </td>
-                        <td className="py-3 px-4 font-medium text-emerald-950 whitespace-nowrap">
+                        <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
                           {nameText}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
@@ -992,16 +1044,16 @@ export default function EventsTab({
                             {guest ? "Guest" : "Member"}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-xs text-emerald-800 whitespace-nowrap">
+                        <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
                           {phoneText}
                         </td>
                         <td className="py-3 px-4 text-xs font-medium capitalize whitespace-nowrap">
                           {rec.status}
                         </td>
-                        <td className="py-3 px-4 text-xs text-emerald-700 whitespace-nowrap">
+                        <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
                           {rec.check_in_method || "—"}
                         </td>
-                        <td className="py-3 px-4 text-right text-xs text-emerald-800 whitespace-nowrap">
+                        <td className="py-3 px-4 text-right text-xs text-slate-600 whitespace-nowrap">
                           {formatCheckInTime(rec.checked_in_at)}
                         </td>
                       </tr>
@@ -1020,10 +1072,10 @@ export default function EventsTab({
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">
+          <h2 className="text-xl font-bold text-slate-900">
             {isPastView ? "Past Events & Attendance" : "Events & Attendance"}
           </h2>
-          <p className="text-sm text-emerald-800/80">
+          <p className="text-sm text-slate-600">
             {isPastView
               ? "Historical events and their recorded attendance sheets. Tap any past event to view, export, or print its full attendance roster."
               : isDeptOnlyOperator
@@ -1047,14 +1099,14 @@ export default function EventsTab({
       </div>
 
       {lockedBranchId && (
-        <div className="bg-white rounded-xl border border-emerald-100 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <span className="text-emerald-800 font-medium">Scoped Branch</span>
+        <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs shadow-2xs">
+          <span className="text-slate-600 font-medium">Scoped Branch</span>
           <input
             type="text"
             readOnly
             aria-readonly="true"
             value={lockedBranchDisplayName}
-            className="w-full sm:w-auto border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-medium cursor-not-allowed"
+            className="w-full sm:w-auto border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-medium cursor-not-allowed"
           />
         </div>
       )}
@@ -1065,7 +1117,7 @@ export default function EventsTab({
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-3.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 shadow-2xs">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
             {
@@ -1092,7 +1144,7 @@ export default function EventsTab({
                 className={`px-3 py-1 rounded-lg text-xs font-medium border ${
                   active
                     ? "bg-emerald-700 border-emerald-700 text-white"
-                    : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
+                    : "bg-white border-slate-200 text-slate-800 hover:bg-slate-50"
                 }`}
               >
                 {scope.label}
@@ -1109,14 +1161,14 @@ export default function EventsTab({
             setEventPage(1);
           }}
           placeholder={`Filter ${isPastView ? "past" : "upcoming"} events by title, date, or branch...`}
-          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
+          className="w-full sm:w-72 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
         />
       </div>
 
       {/* Mobile Events Cards */}
       <div className="md:hidden space-y-2.5">
         {visibleTableEvents.length === 0 ? (
-          <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+          <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
             {sortedEvents.length === 0
               ? isPastView
                 ? "No past events found for this filter."
@@ -1133,33 +1185,33 @@ export default function EventsTab({
               <div
                 key={ev.id}
                 onClick={() => handleRowClick(ev)}
-                className={`cursor-pointer rounded-xl border p-3.5 space-y-2 transition ${
+                className={`cursor-pointer rounded-xl border p-3.5 space-y-2 transition shadow-2xs ${
                   isSelected
-                    ? "bg-emerald-50/70 border-emerald-300"
-                    : "bg-white border-emerald-100 hover:bg-emerald-50/40"
+                    ? "bg-emerald-50/60 border-emerald-300"
+                    : "bg-white border-slate-200/80 hover:bg-slate-50/80"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm text-emerald-950">
+                    <div className="font-semibold text-sm text-slate-900">
                       {ev.title}
                     </div>
-                    <div className="text-xs text-emerald-800 mt-0.5">
+                    <div className="text-xs text-slate-600 mt-0.5">
                       {ev.event_date}
                       {ev.start_time ? ` • ${ev.start_time}` : ""}
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs font-bold shrink-0">
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-900 text-xs font-bold shrink-0">
                     {ev.attendance_count ?? 0} attended
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-700 pt-1 border-t border-emerald-50">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 pt-1 border-t border-slate-100">
                   <span>
                     {ev.event_type} • {branchNameById[String(ev.branch_id)] || "—"}
                   </span>
                   {isPastView || elapsed ? (
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200">
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
                       View Attendance Sheet →
                     </span>
                   ) : (
@@ -1174,7 +1226,7 @@ export default function EventsTab({
         )}
 
         {scopedEvents.length > RECENT_EVENTS_LIMIT && (
-          <div className="bg-white rounded-xl border border-emerald-100 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-emerald-800">
+          <div className="bg-white rounded-xl border border-slate-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-slate-600">
             <span>
               Page {safeEventPage}/{totalEventPages} ({scopedEvents.length} total)
             </span>
@@ -1183,7 +1235,7 @@ export default function EventsTab({
                 type="button"
                 disabled={safeEventPage <= 1}
                 onClick={() => setEventPage((p) => Math.max(1, p - 1))}
-                className="px-2.5 py-1 rounded border border-emerald-200 bg-white font-medium disabled:opacity-40"
+                className="px-2.5 py-1 rounded border border-slate-200 bg-white font-medium disabled:opacity-40"
               >
                 Prev
               </button>
@@ -1193,7 +1245,7 @@ export default function EventsTab({
                 onClick={() =>
                   setEventPage((p) => Math.min(totalEventPages, p + 1))
                 }
-                className="px-2.5 py-1 rounded border border-emerald-200 bg-white font-medium disabled:opacity-40"
+                className="px-2.5 py-1 rounded border border-slate-200 bg-white font-medium disabled:opacity-40"
               >
                 Next
               </button>
@@ -1203,9 +1255,9 @@ export default function EventsTab({
       </div>
 
       {/* Desktop Events Table */}
-      <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200/80 overflow-x-auto shadow-2xs">
         <table className="w-full text-left text-sm">
-          <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+          <thead className="bg-slate-50 border-b border-slate-200/80 text-xs text-slate-700">
             <tr>
               <th className="py-3 px-4 whitespace-nowrap">Event</th>
               <th className="py-3 px-4 whitespace-nowrap">Date</th>
@@ -1216,12 +1268,12 @@ export default function EventsTab({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-emerald-50">
+          <tbody className="divide-y divide-slate-100">
             {visibleTableEvents.length === 0 ? (
               <tr>
                 <td
                   colSpan={5}
-                  className="py-6 px-4 text-center text-emerald-800/70"
+                  className="py-6 px-4 text-center text-slate-500"
                 >
                   {sortedEvents.length === 0
                     ? isPastView
@@ -1239,31 +1291,31 @@ export default function EventsTab({
                   <tr
                     key={ev.id}
                     onClick={() => handleRowClick(ev)}
-                    className={`cursor-pointer hover:bg-emerald-50/40 ${
+                    className={`cursor-pointer hover:bg-slate-50/80 ${
                       String(selectedEventId) === String(ev.id)
-                        ? "bg-emerald-50/60"
+                        ? "bg-emerald-50/40"
                         : ""
                     }`}
                   >
-                    <td className="py-3 px-4 font-medium whitespace-nowrap">
+                    <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
                       <span>{ev.title}</span>
                       {(isPastView || elapsed) && (
-                        <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200">
+                        <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
                           View Attendance Sheet
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                       {ev.event_date}
                       {ev.start_time ? ` • ${ev.start_time}` : ""}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                       {ev.event_type}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                       {branchNameById[String(ev.branch_id)] || "—"}
                     </td>
-                    <td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
+                    <td className="py-3 px-4 text-right font-semibold text-slate-900 whitespace-nowrap">
                       {ev.attendance_count ?? 0}
                     </td>
                   </tr>
@@ -1274,7 +1326,7 @@ export default function EventsTab({
         </table>
 
         {scopedEvents.length > RECENT_EVENTS_LIMIT && (
-          <div className="px-4 py-2.5 border-t border-emerald-100 bg-emerald-50/30 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-800">
+          <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
             <span>
               Showing {(safeEventPage - 1) * RECENT_EVENTS_LIMIT + 1}–
               {Math.min(
@@ -1288,7 +1340,7 @@ export default function EventsTab({
                 type="button"
                 disabled={safeEventPage <= 1}
                 onClick={() => setEventPage((p) => Math.max(1, p - 1))}
-                className="px-2.5 py-1 rounded border border-emerald-200 bg-white font-medium disabled:opacity-40"
+                className="px-2.5 py-1 rounded border border-slate-200 bg-white font-medium disabled:opacity-40"
               >
                 Prev
               </button>
@@ -1301,7 +1353,7 @@ export default function EventsTab({
                 onClick={() =>
                   setEventPage((p) => Math.min(totalEventPages, p + 1))
                 }
-                className="px-2.5 py-1 rounded border border-emerald-200 bg-white font-medium disabled:opacity-40"
+                className="px-2.5 py-1 rounded border border-slate-200 bg-white font-medium disabled:opacity-40"
               >
                 Next
               </button>
@@ -1311,9 +1363,9 @@ export default function EventsTab({
       </div>
 
       {!isPastView && selectedEventId && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <h3 className="font-semibold text-base text-emerald-950">
+            <h3 className="font-semibold text-base text-slate-900">
               Event Check-In ({(eventAttendance || []).length} checked in)
             </h3>
             <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
@@ -1323,7 +1375,7 @@ export default function EventsTab({
                   onClick={() =>
                     setElapsedSheetEventId(String(selectedEventObj.id))
                   }
-                  className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                  className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                 >
                   Open Attendance Sheet
                 </button>
@@ -1352,7 +1404,7 @@ export default function EventsTab({
                     onClearOpenAttendanceSheet?.();
                   }
                 }}
-                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                className="w-full sm:w-auto border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white"
               >
                 {checkInSelectEvents.map((ev) => (
                   <option key={ev.id} value={ev.id}>
@@ -1364,7 +1416,7 @@ export default function EventsTab({
                 <button
                   type="button"
                   onClick={() => setShowAllEventsInSelect((v) => !v)}
-                  className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-800 text-xs hover:bg-emerald-50"
+                  className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs hover:bg-slate-50"
                 >
                   {showAllEventsInSelect
                     ? "Recent Only"
@@ -1374,18 +1426,18 @@ export default function EventsTab({
             </div>
           </div>
 
-          <div className="space-y-4 pt-3 border-t border-emerald-100">
+          <div className="space-y-4 pt-3 border-t border-slate-100">
             {/* Row 1: QR Code Check-In */}
-            <div className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-3.5 sm:p-4 space-y-3">
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 sm:p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-emerald-950">
+                <label className="block text-xs font-semibold text-slate-900">
                   QR Code Check-In
                 </label>
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setScannerInputOpen((v) => !v)}
-                    className="flex-1 sm:flex-initial px-2.5 py-1.5 sm:py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                    className="flex-1 sm:flex-initial px-2.5 py-1.5 sm:py-1 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                   >
                     {scannerInputOpen
                       ? "Hide Scanner Input"
@@ -1417,13 +1469,13 @@ export default function EventsTab({
                     value={memberQrPayloadInput}
                     onChange={(e) => onChangeMemberQrPayloadInput(e.target.value)}
                     placeholder="Camera auto-fills or use scanner..."
-                    className="w-full sm:flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
+                    className="w-full sm:flex-1 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   />
                   <div className="flex gap-2">
                     <select
                       value={scanStatus}
                       onChange={(e) => onChangeScanStatus(e.target.value)}
-                      className="flex-1 sm:flex-initial border border-emerald-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
+                      className="flex-1 sm:flex-initial border border-slate-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
                     >
                       <option value="present">Present</option>
                       <option value="late">Late</option>
@@ -1443,20 +1495,20 @@ export default function EventsTab({
             {/* Row 2: Manual Attendance Check-In */}
             <form
               onSubmit={handleManualFormSubmit}
-              className="rounded-xl border border-emerald-100 bg-emerald-50/20 p-3.5 sm:p-4 space-y-3"
+              className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 sm:p-4 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-emerald-950">
+                <label className="block text-xs font-semibold text-slate-900">
                   Manual Attendance Check-In
                 </label>
-                <div className="inline-flex rounded-lg border border-emerald-200 bg-white p-0.5 text-[11px]">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setManualCheckInMode("member")}
                     className={`px-2.5 py-0.5 rounded-md font-medium ${
                       manualCheckInMode === "member"
                         ? "bg-emerald-700 text-white"
-                        : "text-emerald-900 hover:bg-emerald-50"
+                        : "text-slate-700 hover:bg-slate-50"
                     }`}
                   >
                     Member
@@ -1467,7 +1519,7 @@ export default function EventsTab({
                     className={`px-2.5 py-0.5 rounded-md font-medium ${
                       manualCheckInMode === "guest"
                         ? "bg-sky-700 text-white"
-                        : "text-emerald-900 hover:bg-emerald-50"
+                        : "text-slate-700 hover:bg-slate-50"
                     }`}
                   >
                     Guest
@@ -1483,20 +1535,20 @@ export default function EventsTab({
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
                     placeholder="Guest full name *"
-                    className="w-full sm:flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
+                    className="w-full sm:flex-1 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   />
                   <input
                     type="text"
                     value={guestPhone}
                     onChange={(e) => setGuestPhone(e.target.value)}
                     placeholder="Phone (optional)"
-                    className="w-full sm:w-44 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
+                    className="w-full sm:w-44 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   />
                   <div className="flex gap-2">
                     <select
                       value={manualStatus}
                       onChange={(e) => onChangeManualStatus(e.target.value)}
-                      className="flex-1 sm:flex-initial border border-emerald-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
+                      className="flex-1 sm:flex-initial border border-slate-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
                     >
                       <option value="present">Present</option>
                       <option value="late">Late</option>
@@ -1515,7 +1567,7 @@ export default function EventsTab({
                   <select
                     value={manualMemberId}
                     onChange={(e) => onChangeManualMemberId(e.target.value)}
-                    className="w-full sm:flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
+                    className="w-full sm:flex-1 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   >
                     {(members || []).map((m) => (
                       <option key={m.id} value={m.id}>
@@ -1527,7 +1579,7 @@ export default function EventsTab({
                     <select
                       value={manualStatus}
                       onChange={(e) => onChangeManualStatus(e.target.value)}
-                      className="flex-1 sm:flex-initial border border-emerald-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
+                      className="flex-1 sm:flex-initial border border-slate-200 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs bg-white"
                     >
                       <option value="present">Present</option>
                       <option value="late">Late</option>
@@ -1550,24 +1602,24 @@ export default function EventsTab({
       {renderPersonalAttendanceSection()}
 
       {!isPastView && isGlobalAdmin && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h3 className="font-semibold text-base text-emerald-950">
+              <h3 className="font-semibold text-base text-slate-900">
                 Attendance Tracking & Truancy Follow-Up
               </h3>
-              <p className="text-xs text-emerald-800/80">
+              <p className="text-xs text-slate-600">
                 Active members who missed consecutive events and need follow-up.
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <label className="text-xs text-emerald-800">Missed streak ≥</label>
+              <label className="text-xs text-slate-600">Missed streak ≥</label>
               <select
                 value={truancyStreakFilter}
                 onChange={(e) =>
                   onChangeTruancyStreakFilter(Number(e.target.value))
                 }
-                className="border border-emerald-200 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs bg-white"
+                className="border border-slate-200 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs bg-white"
               >
                 <option value={1}>1 event</option>
                 <option value={2}>2 events</option>
@@ -1578,28 +1630,28 @@ export default function EventsTab({
           </div>
 
           {(truantMembers || []).length === 0 ? (
-            <p className="text-sm text-emerald-800/70 py-2">
+            <p className="text-sm text-slate-500 py-2">
               No truant members match a streak of {truancyStreakFilter} or more
               missed events.
             </p>
           ) : (
-            <div className="divide-y divide-emerald-50 text-sm">
+            <div className="divide-y divide-slate-100 text-sm">
               {truantMembers.map((tm) => (
                 <div
                   key={tm.member_id}
                   className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                 >
                   <div>
-                    <span className="font-medium text-emerald-950">
+                    <span className="font-medium text-slate-900">
                       {tm.full_name}
                     </span>
-                    <span className="text-xs text-emerald-800 ml-2">
+                    <span className="text-xs text-slate-600 ml-2">
                       {tm.phone}
                     </span>
                     <span className="ml-2 text-xs font-medium px-2 py-0.5 rounded bg-amber-100 text-amber-800">
                       Missed {tm.missed_streak} in a row
                     </span>
-                    <span className="block text-xs text-emerald-700 mt-0.5">
+                    <span className="block text-xs text-slate-500 mt-0.5">
                       Last attended:{" "}
                       {tm.last_attended_date || "No prior check-in"}
                     </span>
