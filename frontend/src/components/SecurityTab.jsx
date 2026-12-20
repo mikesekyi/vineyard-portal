@@ -127,20 +127,20 @@ export default function SecurityTab({
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-emerald-950">Security</h2>
-        <p className="text-sm text-emerald-800/80">
+        <h2 className="text-xl font-bold text-slate-900">Security</h2>
+        <p className="text-sm text-slate-600">
           Manage your password and authenticator app two-factor authentication
           {userEmail ? ` for ${userEmail}` : ""}.
         </p>
       </div>
 
       {/* Change Password Card */}
-      <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-5 space-y-4 shadow-2xs">
         <div>
-          <h3 className="text-base font-semibold text-emerald-950">
+          <h3 className="text-base font-semibold text-slate-900">
             Change Password
           </h3>
-          <p className="text-xs text-emerald-800/80">
+          <p className="text-xs text-slate-600">
             Enter your current password and choose a strong new password.
           </p>
         </div>
@@ -158,7 +158,7 @@ export default function SecurityTab({
 
         <form onSubmit={handlePasswordSubmit} className="space-y-3 max-w-md">
           <div>
-            <label className="block text-xs font-medium text-emerald-900 mb-1">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
               Current Password
             </label>
             <PasswordInput
@@ -167,11 +167,11 @@ export default function SecurityTab({
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
               autoComplete="current-password"
-              inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50/50"
+              inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-slate-50"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-900 mb-1">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
               New Password
             </label>
             <PasswordInput
@@ -181,12 +181,12 @@ export default function SecurityTab({
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               autoComplete="new-password"
-              inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50/50"
+              inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-slate-50"
             />
             <PasswordStrengthChecklist password={newPassword} hints={[userEmail]} />
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-900 mb-1">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
               Confirm New Password
             </label>
             <PasswordInput
@@ -196,7 +196,7 @@ export default function SecurityTab({
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               autoComplete="new-password"
-              inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50/50"
+              inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-slate-50"
             />
           </div>
           <button
@@ -210,13 +210,13 @@ export default function SecurityTab({
       </div>
 
       {/* Two-Factor Authentication (Authenticator) Card */}
-      <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-5 space-y-4 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-base font-semibold text-emerald-950">
+            <h3 className="text-base font-semibold text-slate-900">
               Two-Factor Authentication (Authenticator)
             </h3>
-            <p className="text-xs text-emerald-800/80">
+            <p className="text-xs text-slate-600">
               Use an authenticator app to generate a 6-digit verification code on sign-in.
             </p>
           </div>
@@ -263,7 +263,7 @@ export default function SecurityTab({
         {twoFactorEnabled ? (
           <form onSubmit={handleDisableSubmit} className="space-y-3 max-w-md">
             <div>
-              <label className="block text-xs font-medium text-emerald-900 mb-1">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
                 Authenticator Code to Disable 2FA
               </label>
               <input
@@ -274,7 +274,7 @@ export default function SecurityTab({
                 value={disableCode}
                 onChange={(e) => setDisableCode(e.target.value)}
                 placeholder="123456"
-                className="w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white font-mono"
+                className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white font-mono"
               />
             </div>
             <button
@@ -296,8 +296,8 @@ export default function SecurityTab({
           </button>
         ) : (
           <form onSubmit={handleVerifySetup} className="space-y-3 max-w-md">
-            <div className="p-3.5 rounded-lg bg-emerald-50/40 border border-emerald-100 space-y-3 text-xs">
-              <p className="font-medium text-emerald-950">
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-3 text-xs">
+              <p className="font-medium text-slate-900">
                 Scan this QR code or enter the manual key in your authenticator app:
               </p>
 
@@ -306,29 +306,29 @@ export default function SecurityTab({
                   <img
                     src={qrImageUrl}
                     alt="Authenticator setup QR code"
-                    className="w-44 h-44 rounded-lg border border-emerald-200 bg-white p-2"
+                    className="w-44 h-44 rounded-lg border border-slate-200 bg-white p-2"
                   />
                 </div>
               )}
 
               <div>
-                <span className="block text-[11px] font-medium text-emerald-800 mb-1">
+                <span className="block text-[11px] font-medium text-slate-600 mb-1">
                   Manual Setup Key
                 </span>
-                <div className="font-mono text-emerald-900 bg-white px-3 py-2 rounded border border-emerald-200 break-all">
+                <div className="font-mono text-slate-900 bg-white px-3 py-2 rounded border border-slate-200 break-all">
                   {setupData.manualKey || setupData.secret}
                 </div>
               </div>
 
               {setupData.otpauthUrl && (
-                <p className="text-[11px] text-emerald-800/80 break-all">
+                <p className="text-[11px] text-slate-500 break-all">
                   URI: {setupData.otpauthUrl}
                 </p>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-900 mb-1">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
                 Enter 6-Digit Authenticator Code
               </label>
               <input
@@ -339,7 +339,7 @@ export default function SecurityTab({
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value)}
                 placeholder="123456"
-                className="w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white font-mono"
+                className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white font-mono"
               />
             </div>
 
@@ -357,7 +357,7 @@ export default function SecurityTab({
                   setSetupData(null);
                   setTotpCode("");
                 }}
-                className="px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-sm font-medium hover:bg-emerald-50"
+                className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-sm font-medium hover:bg-slate-50"
               >
                 Cancel
               </button>

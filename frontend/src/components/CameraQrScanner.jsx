@@ -157,10 +157,10 @@ export default function CameraQrScanner({ active, onDetected, onStop }) {
   if (!active) return null;
 
   return (
-    <div className="rounded-2xl border border-emerald-200 bg-emerald-950 p-3.5 sm:p-4 space-y-3 text-white shadow-sm">
+    <div className="rounded-2xl border border-slate-200 bg-slate-900 p-3.5 sm:p-4 space-y-3 text-white shadow-2xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
-          <span className="block text-xs sm:text-sm font-semibold text-emerald-100">
+          <span className="block text-xs sm:text-sm font-semibold text-slate-100">
             {detectorSupported
               ? paused
                 ? "Scanner paused"
@@ -181,7 +181,7 @@ export default function CameraQrScanner({ active, onDetected, onStop }) {
               onClick={handleToggleTorch}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
                 torchOn
-                  ? "bg-amber-400 text-emerald-950 border-amber-300"
+                  ? "bg-amber-400 text-slate-950 border-amber-300"
                   : "bg-white/10 hover:bg-white/20 text-white border-white/15"
               }`}
             >
@@ -219,7 +219,7 @@ export default function CameraQrScanner({ active, onDetected, onStop }) {
           {cameraError}
         </p>
       ) : (
-        <div className="relative overflow-hidden rounded-xl bg-black w-full min-h-[340px] sm:min-h-[440px] lg:min-h-[520px] max-h-[72vh] flex items-center justify-center">
+        <div className="relative overflow-hidden rounded-xl bg-slate-950 w-full min-h-[340px] sm:min-h-[440px] lg:min-h-[520px] max-h-[72vh] flex items-center justify-center">
           <video
             ref={videoRef}
             playsInline
@@ -231,7 +231,7 @@ export default function CameraQrScanner({ active, onDetected, onStop }) {
 
           {/* Scan Reticle Overlay */}
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 sm:p-10">
-            <div className="relative w-56 h-56 sm:w-72 sm:h-72 rounded-2xl border border-emerald-300/40 shadow-[0_0_0_9999px_rgba(2,44,34,0.32)]">
+            <div className="relative w-56 h-56 sm:w-72 sm:h-72 rounded-2xl border border-emerald-300/40 shadow-[0_0_0_9999px_rgba(15,23,42,0.45)]">
               <span className="absolute -top-0.5 -left-0.5 w-7 h-7 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
               <span className="absolute -top-0.5 -right-0.5 w-7 h-7 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
               <span className="absolute -bottom-0.5 -left-0.5 w-7 h-7 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />

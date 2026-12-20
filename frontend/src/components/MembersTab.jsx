@@ -249,22 +249,22 @@ export default function MembersTab({
               size: A4 portrait;
               margin: 7mm;
             }
-            * {
+            *, *::before, *::after {
               box-sizing: border-box;
             }
             body {
               margin: 0;
               padding: 12px;
               font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-              background: #f1f5f9;
-              color: #022c22;
+              background: #f8fafc;
+              color: #0f172a;
             }
             .toolbar {
               max-width: 196mm;
               margin: 0 auto 12px;
               padding: 10px 14px;
               background: #ffffff;
-              border: 1px solid #a7f3d0;
+              border: 1px solid #e2e8f0;
               border-radius: 10px;
               display: flex;
               align-items: center;
@@ -289,7 +289,7 @@ export default function MembersTab({
               margin: 0 auto 16px;
               background: #ffffff;
               padding: 2mm;
-              box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+              box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
             }
             .sheet-break {
               page-break-after: always;
@@ -308,7 +308,7 @@ export default function MembersTab({
               width: 85.6mm;
               height: 54mm;
               padding: 1.8mm 2.5mm;
-              border: 0.35mm dashed #10b981;
+              border: 0.35mm dashed #94a3b8;
               border-radius: 2.5mm;
               display: flex;
               flex-direction: column;
@@ -354,7 +354,7 @@ export default function MembersTab({
             .card-name {
               font-size: 8.5pt;
               font-weight: 700;
-              color: #022c22;
+              color: #0f172a;
               line-height: 1.15;
               max-width: 100%;
               white-space: nowrap;
@@ -370,7 +370,7 @@ export default function MembersTab({
             .card-qr {
               width: 26mm;
               height: 26mm;
-              border: 0.25mm solid #d1fae5;
+              border: 0.25mm solid #e2e8f0;
               border-radius: 1.2mm;
               padding: 0.4mm;
               background: #ffffff;
@@ -391,8 +391,8 @@ export default function MembersTab({
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
-              color: #064e3b;
-              background: #ecfdf5;
+              color: #0f172a;
+              background: #f1f5f9;
               padding: 0.6mm 1.2mm;
               border-radius: 1mm;
             }
@@ -467,8 +467,8 @@ export default function MembersTab({
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">Members & Directory</h2>
-          <p className="text-sm text-emerald-800/80">
+          <h2 className="text-xl font-bold text-slate-900">Members & Directory</h2>
+          <p className="text-sm text-slate-600">
             Member directory (A–Z); tap View for full details and actions.
           </p>
         </div>
@@ -480,7 +480,7 @@ export default function MembersTab({
                 setBulkPrintNotice("");
                 setBulkPrintModalOpen(true);
               }}
-              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-300 bg-white text-emerald-950 text-sm font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-sm font-medium hover:bg-slate-50"
             >
               Bulk Print QR Passes ({(members || []).length})
             </button>
@@ -490,21 +490,21 @@ export default function MembersTab({
               <button
                 type="button"
                 onClick={onDownloadImportTemplate}
-                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-sm font-medium hover:bg-emerald-50"
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-sm font-medium hover:bg-slate-50"
               >
                 Download CSV Template
               </button>
               <button
                 type="button"
                 onClick={onOpenImportModal}
-                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-950 text-sm font-medium hover:bg-emerald-100"
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-sm font-medium hover:bg-slate-100"
               >
                 Import Members (CSV)
               </button>
               <button
                 type="button"
                 onClick={() => onCopyMemberSignupLink(lockedBranchId || memberBranchFilter)}
-                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-sm font-medium hover:bg-emerald-50"
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-sm font-medium hover:bg-slate-50"
               >
                 Copy Member Signup Link
               </button>
@@ -526,7 +526,7 @@ export default function MembersTab({
           value={memberSearch}
           onChange={(e) => onChangeMemberSearch(e.target.value)}
           placeholder="Search name, phone, email..."
-          className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
+          className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
         />
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
           {lockedBranchId && (
@@ -535,13 +535,13 @@ export default function MembersTab({
               readOnly
               aria-readonly="true"
               value={lockedBranchDisplayName}
-              className="w-full sm:w-auto border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 sm:py-1.5 text-sm cursor-not-allowed"
+              className="w-full sm:w-auto border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 sm:py-1.5 text-sm cursor-not-allowed"
             />
           )}
           <select
             value={memberStatusFilter}
             onChange={(e) => onChangeMemberStatusFilter(e.target.value)}
-            className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
+            className="w-full sm:w-auto border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
           >
             <option value="">All Statuses</option>
             <option value="active">Active</option>
@@ -599,14 +599,14 @@ export default function MembersTab({
 
       {/* Bulk Print QR Passes Modal */}
       {bulkPrintModalOpen && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-base font-bold text-emerald-950">
+                <h3 className="text-base font-bold text-slate-900">
                   Bulk Print Member QR Passes (CR80 ID Size)
                 </h3>
-                <p className="text-xs text-emerald-800/80 mt-0.5">
+                <p className="text-xs text-slate-600 mt-0.5">
                   Generates landscape ID cards (85.6mm × 54mm / 3.375&quot; × 2.125&quot;) ready to
                   print at 100% scale or save as PDF.
                 </p>
@@ -614,7 +614,7 @@ export default function MembersTab({
               <button
                 type="button"
                 onClick={() => setBulkPrintModalOpen(false)}
-                className="text-xs text-emerald-700 underline shrink-0"
+                className="text-xs text-slate-600 underline shrink-0"
               >
                 Close
               </button>
@@ -628,20 +628,20 @@ export default function MembersTab({
 
             <div className="space-y-3 text-sm">
               <div>
-                <label className="block text-xs font-medium text-emerald-900">
+                <label className="block text-xs font-medium text-slate-700">
                   Landscape ID Cards Per A4 Sheet
                 </label>
                 <select
                   value={cardsPerSheet}
                   onChange={(e) => setCardsPerSheet(Number(e.target.value))}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value={10}>10 cards per sheet (2 × 5 — Standard A4 CR80 packing)</option>
                   <option value={8}>8 cards per sheet (2 × 4 — Extra trim spacing)</option>
                 </select>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-emerald-900">
+              <label className="flex items-center gap-2 text-xs text-slate-700">
                 <input
                   type="checkbox"
                   checked={bulkActiveOnly}
@@ -650,7 +650,7 @@ export default function MembersTab({
                 <span>Include active members only</span>
               </label>
 
-              <div className="rounded-lg bg-emerald-50/70 border border-emerald-100 p-3 text-xs text-emerald-950">
+              <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 text-xs text-slate-900">
                 <strong>{printableMembers.length}</strong> member ID pass(es) (85.6mm × 54mm) from
                 the current directory filter will be packed into{" "}
                 <strong>{Math.max(1, Math.ceil(printableMembers.length / cardsPerSheet))}</strong>{" "}
@@ -662,7 +662,7 @@ export default function MembersTab({
               <button
                 type="button"
                 onClick={() => setBulkPrintModalOpen(false)}
-                className="w-full sm:w-auto px-3.5 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -682,7 +682,7 @@ export default function MembersTab({
       {/* Mobile Card View */}
       <div className="md:hidden space-y-2.5">
         {(members || []).length === 0 ? (
-          <div className="bg-white rounded-xl border border-emerald-200 p-6 text-center text-sm text-emerald-800/70">
+          <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
             No members found.
           </div>
         ) : (
@@ -692,14 +692,14 @@ export default function MembersTab({
             return (
               <div
                 key={m.id}
-                className="bg-white rounded-xl border border-emerald-200 p-3.5 space-y-2.5 shadow-2xs"
+                className="bg-white rounded-xl border border-slate-200/80 p-3.5 space-y-2.5 shadow-2xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm text-emerald-950 truncate">
+                    <div className="font-semibold text-sm text-slate-900 truncate">
                       {fullName}
                     </div>
-                    <div className="text-xs text-emerald-700 mt-0.5">{branchLabel}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{branchLabel}</div>
                   </div>
                   <span
                     className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded shrink-0 capitalize ${
@@ -712,20 +712,20 @@ export default function MembersTab({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-1 text-xs text-emerald-900/90 pt-1 border-t border-emerald-50">
+                <div className="grid grid-cols-1 gap-1 text-xs text-slate-700 pt-1 border-t border-slate-100">
                   <div>
-                    <span className="text-emerald-700">Phone: </span>
+                    <span className="text-slate-500">Phone: </span>
                     <span className="font-medium">{m.phone || "—"}</span>
                   </div>
                   {m.email && (
                     <div className="truncate">
-                      <span className="text-emerald-700">Email: </span>
+                      <span className="text-slate-500">Email: </span>
                       <span className="font-medium">{m.email}</span>
                     </div>
                   )}
                   {m.address && (
                     <div className="truncate">
-                      <span className="text-emerald-700">Address: </span>
+                      <span className="text-slate-500">Address: </span>
                       <span>{m.address}</span>
                     </div>
                   )}
@@ -735,7 +735,7 @@ export default function MembersTab({
                   <button
                     type="button"
                     onClick={() => onViewMemberDetails(m)}
-                    className="w-full py-2 rounded-lg border border-emerald-200 bg-emerald-50/60 text-emerald-950 text-xs font-semibold hover:bg-emerald-100/70"
+                    className="w-full py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-semibold hover:bg-slate-100"
                   >
                     View Details & Actions
                   </button>
@@ -747,29 +747,29 @@ export default function MembersTab({
       </div>
 
       {/* Desktop Sheet-Style One-Line Member Table */}
-      <div className="hidden md:block bg-white rounded-xl border border-emerald-200 overflow-x-auto">
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200/80 overflow-x-auto shadow-2xs">
         <table className="w-full text-left text-sm border-collapse">
-          <thead className="bg-emerald-50 border-b border-emerald-200 text-xs font-semibold text-emerald-950">
+          <thead className="bg-slate-50 border-b border-slate-200/80 text-xs font-semibold text-slate-700">
             <tr>
-              <th className="py-2.5 px-3.5 border-r border-emerald-100 whitespace-nowrap">Name</th>
-              <th className="py-2.5 px-3.5 border-r border-emerald-100 whitespace-nowrap">Phone</th>
-              <th className="py-2.5 px-3.5 border-r border-emerald-100 whitespace-nowrap">Email</th>
-              <th className="py-2.5 px-3.5 border-r border-emerald-100 whitespace-nowrap">
+              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Name</th>
+              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Phone</th>
+              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Email</th>
+              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
                 Branch
               </th>
-              <th className="py-2.5 px-3.5 border-r border-emerald-100 whitespace-nowrap">
+              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
                 Address
               </th>
-              <th className="py-2.5 px-3.5 border-r border-emerald-100 whitespace-nowrap">
+              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
                 Status
               </th>
               <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Action</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-emerald-100">
+          <tbody className="divide-y divide-slate-100">
             {(members || []).length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-6 px-4 text-center text-emerald-800/70">
+                <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
                   No members found.
                 </td>
               </tr>
@@ -777,23 +777,23 @@ export default function MembersTab({
               members.map((m) => {
                 const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
                 return (
-                  <tr key={m.id} className="hover:bg-emerald-50/40">
-                    <td className="py-2 px-3.5 border-r border-emerald-50 font-medium whitespace-nowrap max-w-[200px] truncate">
+                  <tr key={m.id} className="hover:bg-slate-50/80">
+                    <td className="py-2 px-3.5 border-r border-slate-100 font-medium text-slate-900 whitespace-nowrap max-w-[200px] truncate">
                       {fullName}
                     </td>
-                    <td className="py-2 px-3.5 border-r border-emerald-50 whitespace-nowrap">
+                    <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
                       {m.phone || "—"}
                     </td>
-                    <td className="py-2 px-3.5 border-r border-emerald-50 whitespace-nowrap max-w-[210px] truncate">
+                    <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap max-w-[210px] truncate">
                       {m.email || "—"}
                     </td>
-                    <td className="py-2 px-3.5 border-r border-emerald-50 whitespace-nowrap">
+                    <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
                       {branchNameById[String(m.branch_id)] || "—"}
                     </td>
-                    <td className="py-2 px-3.5 border-r border-emerald-50 whitespace-nowrap max-w-[220px] truncate">
+                    <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap max-w-[220px] truncate">
                       {m.address || "—"}
                     </td>
-                    <td className="py-2 px-3.5 border-r border-emerald-50 whitespace-nowrap">
+                    <td className="py-2 px-3.5 border-r border-slate-100 whitespace-nowrap">
                       <span
                         className={`inline-block text-xs font-medium px-2 py-0.5 rounded ${
                           m.membership_status === "inactive"
@@ -808,7 +808,7 @@ export default function MembersTab({
                       <button
                         type="button"
                         onClick={() => onViewMemberDetails(m)}
-                        className="px-2.5 py-1 rounded border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                        className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                       >
                         View
                       </button>
@@ -823,21 +823,21 @@ export default function MembersTab({
 
       {/* Member Details Modal */}
       {viewedMember && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
-                <h3 className="text-lg font-bold text-emerald-950">
+                <h3 className="text-lg font-bold text-slate-900">
                   {viewedMember.first_name} {viewedMember.last_name}
                 </h3>
-                <p className="text-xs text-emerald-700">Member Details & Vital Information</p>
+                <p className="text-xs text-slate-500">Member Details & Vital Information</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {canViewAllContributions && (
                   <button
                     type="button"
                     onClick={() => onViewMemberContributions(viewedMember)}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-medium hover:bg-slate-100"
                   >
                     View Contributions
                   </button>
@@ -846,7 +846,7 @@ export default function MembersTab({
                   <button
                     type="button"
                     onClick={() => onPrintMemberPass(viewedMember)}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                   >
                     Print QR Pass
                   </button>
@@ -855,7 +855,7 @@ export default function MembersTab({
                   <button
                     type="button"
                     onClick={() => onGenerateInviteLink(viewedMember)}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-medium hover:bg-slate-100"
                   >
                     Resend Invite Link
                   </button>
@@ -881,77 +881,89 @@ export default function MembersTab({
                 <button
                   type="button"
                   onClick={onCloseViewedMember}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   Close
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-sm pt-3 border-t border-emerald-100">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-sm pt-3 border-t border-slate-100">
               <div>
-                <span className="text-xs text-emerald-700 block">Branch</span>
-                <span className="font-medium">
+                <span className="text-xs text-slate-500 block">Branch</span>
+                <span className="font-medium text-slate-900">
                   {branchNameById[String(viewedMember.branch_id)] ||
                     viewedMember.branch_id ||
                     "—"}
                 </span>
               </div>
               <div>
-                <span className="text-xs text-emerald-700 block">Phone</span>
-                <span className="font-medium">{viewedMember.phone || "—"}</span>
+                <span className="text-xs text-slate-500 block">Phone</span>
+                <span className="font-medium text-slate-900">
+                  {viewedMember.phone || "—"}
+                </span>
               </div>
               <div>
-                <span className="text-xs text-emerald-700 block">Email</span>
-                <span className="font-medium break-all">{viewedMember.email || "—"}</span>
+                <span className="text-xs text-slate-500 block">Email</span>
+                <span className="font-medium text-slate-900 break-all">
+                  {viewedMember.email || "—"}
+                </span>
               </div>
               <div>
-                <span className="text-xs text-emerald-700 block">Gender</span>
-                <span className="font-medium">{viewedMember.gender || "—"}</span>
+                <span className="text-xs text-slate-500 block">Gender</span>
+                <span className="font-medium text-slate-900">
+                  {viewedMember.gender || "—"}
+                </span>
               </div>
               <div>
-                <span className="text-xs text-emerald-700 block">Date of Birth</span>
-                <span className="font-medium">{viewedMember.date_of_birth || "—"}</span>
+                <span className="text-xs text-slate-500 block">Date of Birth</span>
+                <span className="font-medium text-slate-900">
+                  {viewedMember.date_of_birth || "—"}
+                </span>
               </div>
               <div>
-                <span className="text-xs text-emerald-700 block">Membership Status</span>
-                <span className="font-medium">{viewedMember.membership_status || "active"}</span>
+                <span className="text-xs text-slate-500 block">Membership Status</span>
+                <span className="font-medium text-slate-900">
+                  {viewedMember.membership_status || "active"}
+                </span>
               </div>
               <div>
-                <span className="text-xs text-emerald-700 block">Family Group</span>
-                <span className="font-medium">
+                <span className="text-xs text-slate-500 block">Family Group</span>
+                <span className="font-medium text-slate-900">
                   {viewedMember.family_name ||
                     (viewedMember.family_id && familyNameById[String(viewedMember.family_id)]) ||
                     "Not assigned"}
                 </span>
               </div>
               <div>
-                <span className="text-xs text-emerald-700 block">Household Role</span>
-                <span className="font-medium capitalize">
+                <span className="text-xs text-slate-500 block">Household Role</span>
+                <span className="font-medium text-slate-900 capitalize">
                   {viewedMember.family_role || "—"}
                 </span>
               </div>
               <div>
-                <span className="text-xs text-emerald-700 block">Portal Login</span>
-                <span className="font-medium">
+                <span className="text-xs text-slate-500 block">Portal Login</span>
+                <span className="font-medium text-slate-900">
                   {viewedMember.user_id ? "Linked account" : "No login (dependent/unlinked)"}
                 </span>
               </div>
               {(viewedMember.inactive_reason || inactiveReasons?.[String(viewedMember.id)]) && (
                 <div className="sm:col-span-2 md:col-span-3">
-                  <span className="text-xs text-emerald-700 block">Inactive Reason</span>
+                  <span className="text-xs text-slate-500 block">Inactive Reason</span>
                   <span className="font-medium text-amber-800">
                     {viewedMember.inactive_reason || inactiveReasons[String(viewedMember.id)]}
                   </span>
                 </div>
               )}
               <div className="sm:col-span-2 md:col-span-3">
-                <span className="text-xs text-emerald-700 block">Address</span>
-                <span className="font-medium">{viewedMember.address || "—"}</span>
+                <span className="text-xs text-slate-500 block">Address</span>
+                <span className="font-medium text-slate-900">
+                  {viewedMember.address || "—"}
+                </span>
               </div>
               <div className="sm:col-span-2 md:col-span-3">
-                <span className="text-xs text-emerald-700 block">Departments</span>
-                <span className="font-medium">
+                <span className="text-xs text-slate-500 block">Departments</span>
+                <span className="font-medium text-slate-900">
                   {(viewedMemberDepts || []).length > 0
                     ? viewedMemberDepts
                         .map(
@@ -965,20 +977,20 @@ export default function MembersTab({
                 </span>
               </div>
 
-              <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-emerald-100 space-y-2">
+              <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-slate-100 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-emerald-900">
+                  <span className="text-xs font-semibold text-slate-900">
                     Family & Dependents ({relatedFamilyMembers.length})
                   </span>
                 </div>
                 {relatedFamilyMembers.length === 0 ? (
-                  <p className="text-xs text-emerald-800/70">
+                  <p className="text-xs text-slate-500">
                     {viewedMember.family_id
                       ? "No other members linked to this family group yet."
                       : "Assign a family group when creating or editing this member to link parents, spouses, or dependent children."}
                   </p>
                 ) : (
-                  <div className="divide-y divide-emerald-50 rounded-lg border border-emerald-100 bg-emerald-50/20 px-3">
+                  <div className="divide-y divide-slate-100 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3">
                     {relatedFamilyMembers.map((rel) => {
                       const relName =
                         rel.full_name ||
@@ -991,14 +1003,14 @@ export default function MembersTab({
                           className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                         >
                           <div>
-                            <span className="font-medium text-emerald-950">{relName}</span>
+                            <span className="font-medium text-slate-900">{relName}</span>
                             {rel.family_role && (
                               <span className="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 capitalize">
                                 {rel.family_role}
                               </span>
                             )}
                             {rel.date_of_birth && (
-                              <span className="ml-2 text-emerald-700">
+                              <span className="ml-2 text-slate-500">
                                 DOB: {rel.date_of_birth}
                               </span>
                             )}
@@ -1006,7 +1018,7 @@ export default function MembersTab({
                           <button
                             type="button"
                             onClick={() => onViewMemberDetails(fullMemberObj)}
-                            className="px-2 py-0.5 rounded border border-emerald-200 bg-white text-emerald-900 font-medium hover:bg-emerald-50"
+                            className="px-2 py-0.5 rounded border border-slate-200 bg-white text-slate-800 font-medium hover:bg-slate-50"
                           >
                             Open Profile
                           </button>
@@ -1017,7 +1029,7 @@ export default function MembersTab({
                 )}
               </div>
 
-              <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-emerald-100 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+              <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-slate-100 flex flex-col sm:flex-row items-start sm:items-center gap-4">
                 {(viewedMember.qr_payload || viewedMember.qr_token) && (
                   <img
                     src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
@@ -1025,13 +1037,13 @@ export default function MembersTab({
                         `VY-MEM:${viewedMember.id}:${viewedMember.qr_token}`
                     )}`}
                     alt={`QR pass for ${viewedMember.first_name} ${viewedMember.last_name}`}
-                    className="w-36 h-36 rounded-lg border border-emerald-200 bg-white p-1.5 shrink-0"
+                    className="w-36 h-36 rounded-lg border border-slate-200 bg-white p-1.5 shrink-0"
                   />
                 )}
                 <div className="space-y-2 flex-1 min-w-0">
                   <div>
-                    <span className="text-xs text-emerald-700 block">Member QR Pass Payload</span>
-                    <code className="text-xs bg-emerald-50 text-emerald-950 px-2 py-1 rounded inline-block mt-0.5 break-all">
+                    <span className="text-xs text-slate-500 block">Member QR Pass Payload</span>
+                    <code className="text-xs bg-slate-100 text-slate-900 px-2 py-1 rounded inline-block mt-0.5 break-all">
                       {viewedMember.qr_payload ||
                         (viewedMember.qr_token
                           ? `VY-MEM:${viewedMember.id}:${viewedMember.qr_token}`
@@ -1040,7 +1052,7 @@ export default function MembersTab({
                   </div>
                   {(viewedMember.invite_url || memberInviteLinks?.[String(viewedMember.id)]) && (
                     <div>
-                      <span className="text-xs text-emerald-700 block">
+                      <span className="text-xs text-slate-500 block">
                         Member Invite / Set-Password Link
                       </span>
                       <div className="flex flex-wrap items-center gap-2 mt-1">
@@ -1063,7 +1075,7 @@ export default function MembersTab({
                               "Invite link"
                             )
                           }
-                          className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-medium hover:bg-emerald-100"
+                          className="px-2.5 py-1 rounded border border-slate-200 bg-slate-50 text-slate-900 text-xs font-medium hover:bg-slate-100"
                         >
                           Copy Link
                         </button>
@@ -1079,17 +1091,17 @@ export default function MembersTab({
 
       {/* Import Members CSV Modal */}
       {importModalOpen && canWriteMembers && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={handleImportFormSubmit}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="font-semibold text-base text-emerald-950">
+                <h3 className="font-semibold text-base text-slate-900">
                   Import Members from CSV Template
                 </h3>
-                <p className="text-xs text-emerald-800/80">
+                <p className="text-xs text-slate-600">
                   Upload a <code>.csv</code> file or paste CSV rows using our template columns.
                 </p>
               </div>
@@ -1097,15 +1109,15 @@ export default function MembersTab({
                 type="button"
                 disabled={isImporting}
                 onClick={onCloseImportModal}
-                className="text-xs text-emerald-700 underline disabled:opacity-50"
+                className="text-xs text-slate-600 underline disabled:opacity-50"
               >
                 Cancel
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50/60 border border-emerald-100 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200/80 p-3 text-xs">
               <div className="space-y-1.5">
-                <div className="text-emerald-900">
+                <div className="text-slate-700">
                   Need the template first?{" "}
                   <button
                     type="button"
@@ -1117,7 +1129,7 @@ export default function MembersTab({
                 </div>
 
                 {activeImportedFileName && (
-                  <div className="inline-flex items-center gap-2 rounded-md bg-white border border-emerald-200 px-2.5 py-1 text-emerald-950 font-medium">
+                  <div className="inline-flex items-center gap-2 rounded-md bg-white border border-slate-200 px-2.5 py-1 text-slate-900 font-medium">
                     <span className="truncate max-w-[260px]">
                       Attached: {activeImportedFileName}
                     </span>
@@ -1137,8 +1149,8 @@ export default function MembersTab({
               </div>
 
               <label
-                className={`px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 font-medium shrink-0 ${
-                  isImporting ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-emerald-50"
+                className={`px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 font-medium shrink-0 ${
+                  isImporting ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-slate-50"
                 }`}
               >
                 {activeImportedFileName ? "Replace .csv File" : "Choose .csv File"}
@@ -1165,7 +1177,7 @@ export default function MembersTab({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 CSV Rows (first_name, last_name, phone, email, gender, date_of_birth, address, membership_status, branch_name, family_name, family_role)
               </label>
               <textarea
@@ -1175,11 +1187,11 @@ export default function MembersTab({
                 value={importCsvText}
                 onChange={(e) => onChangeImportCsvText(e.target.value)}
                 placeholder="first_name,last_name,phone,email,gender,date_of_birth,address,membership_status,branch_name,family_name,family_role"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-xs font-mono bg-white disabled:bg-emerald-50/40"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono bg-white disabled:bg-slate-50"
               />
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-emerald-900">
+            <label className="flex items-center gap-2 text-xs text-slate-700">
               <input
                 type="checkbox"
                 disabled={isImporting}
@@ -1199,8 +1211,8 @@ export default function MembersTab({
             )}
 
             {importResult && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 text-xs space-y-2">
-                <div className="font-semibold text-emerald-950">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-2">
+                <div className="font-semibold text-slate-900">
                   Imported: {importResult.imported_count} • Skipped: {importResult.skipped_count}
                 </div>
                 {Array.isArray(importResult.errors) && importResult.errors.length > 0 && (
@@ -1220,7 +1232,7 @@ export default function MembersTab({
                 type="button"
                 disabled={isImporting}
                 onClick={onCloseImportModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium disabled:opacity-50"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium disabled:opacity-50"
               >
                 Close
               </button>
@@ -1241,16 +1253,16 @@ export default function MembersTab({
 
       {/* Mark Inactive Modal */}
       {inactiveTargetMember && canWriteMembers && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onConfirmMarkInactive}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4"
           >
             <div>
-              <h3 className="text-base font-bold text-emerald-950">Mark Member as Inactive</h3>
-              <p className="text-xs text-emerald-800 mt-1">
+              <h3 className="text-base font-bold text-slate-900">Mark Member as Inactive</h3>
+              <p className="text-xs text-slate-600 mt-1">
                 Member:{" "}
-                <span className="font-semibold">
+                <span className="font-semibold text-slate-900">
                   {inactiveTargetMember.first_name} {inactiveTargetMember.last_name}
                 </span>
               </p>
@@ -1259,7 +1271,7 @@ export default function MembersTab({
             {inactiveError && <p className="text-xs text-rose-600">{inactiveError}</p>}
 
             <div>
-              <label className="block text-xs font-medium text-emerald-900">
+              <label className="block text-xs font-medium text-slate-700">
                 Reason for Marking Inactive (Required)
               </label>
               <textarea
@@ -1268,7 +1280,7 @@ export default function MembersTab({
                 value={inactiveReasonInput}
                 onChange={(e) => onChangeInactiveReasonInput(e.target.value)}
                 placeholder="e.g., Relocated to another city, requested transfer, or extended absence..."
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
@@ -1276,7 +1288,7 @@ export default function MembersTab({
               <button
                 type="button"
                 onClick={onCloseMarkInactiveModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -1293,19 +1305,19 @@ export default function MembersTab({
 
       {/* Create / Edit Member Modal */}
       {memberModalMode && canWriteMembers && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onSaveMember}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">
+              <h3 className="font-semibold text-base text-slate-900">
                 {memberModalMode === "edit" ? "Edit Member Information" : "Create New Member"}
               </h3>
               <button
                 type="button"
                 onClick={onCloseMemberModal}
-                className="px-3 py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                className="px-3 py-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
                 Cancel
               </button>
@@ -1313,7 +1325,7 @@ export default function MembersTab({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">First Name</label>
+                <label className="block text-xs font-medium text-slate-700">First Name</label>
                 <input
                   type="text"
                   required
@@ -1321,11 +1333,11 @@ export default function MembersTab({
                   onChange={(e) =>
                     onChangeMemberForm((p) => ({ ...p, first_name: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Last Name</label>
+                <label className="block text-xs font-medium text-slate-700">Last Name</label>
                 <input
                   type="text"
                   required
@@ -1333,30 +1345,30 @@ export default function MembersTab({
                   onChange={(e) =>
                     onChangeMemberForm((p) => ({ ...p, last_name: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               {lockedBranchId ? (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <input
                     type="text"
                     readOnly
                     aria-readonly="true"
                     value={lockedBranchDisplayName}
-                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                    className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
                   />
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <select
                     required
                     value={memberForm.branch_id}
                     onChange={(e) =>
                       onChangeMemberForm((p) => ({ ...p, branch_id: e.target.value }))
                     }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
                     {(branches || []).map((b) => (
                       <option key={b.id} value={b.id}>
@@ -1370,7 +1382,7 @@ export default function MembersTab({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Phone (Optional)
                 </label>
                 <input
@@ -1378,20 +1390,20 @@ export default function MembersTab({
                   value={memberForm.phone}
                   onChange={(e) => onChangeMemberForm((p) => ({ ...p, phone: e.target.value }))}
                   placeholder="Optional"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Email</label>
+                <label className="block text-xs font-medium text-slate-700">Email</label>
                 <input
                   type="email"
                   value={memberForm.email}
                   onChange={(e) => onChangeMemberForm((p) => ({ ...p, email: e.target.value }))}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Membership Status
                 </label>
                 <select
@@ -1399,7 +1411,7 @@ export default function MembersTab({
                   onChange={(e) =>
                     onChangeMemberForm((p) => ({ ...p, membership_status: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
@@ -1409,7 +1421,7 @@ export default function MembersTab({
 
             {memberForm.membership_status === "inactive" && (
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Inactive Reason
                 </label>
                 <input
@@ -1419,15 +1431,15 @@ export default function MembersTab({
                     onChangeMemberForm((p) => ({ ...p, inactive_reason: e.target.value }))
                   }
                   placeholder="Reason for inactive status"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             )}
 
             {/* Family Group & Household Role */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-lg bg-emerald-50/40 border border-emerald-100">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200/80">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Family Group (Optional)
                 </label>
                 <select
@@ -1435,7 +1447,7 @@ export default function MembersTab({
                   onChange={(e) =>
                     onChangeMemberForm((p) => ({ ...p, family_id: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">No family group</option>
                   {(familyGroups || []).map((fg) => (
@@ -1446,13 +1458,13 @@ export default function MembersTab({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Household Role
                 </label>
                 <select
                   value={memberForm.family_role || ""}
                   onChange={(e) => handleFamilyRoleChange(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">Select role (optional)</option>
                   <option value="head">Head / Parent</option>
@@ -1470,13 +1482,13 @@ export default function MembersTab({
                     value={newFamilyName}
                     onChange={(e) => setNewFamilyName(e.target.value)}
                     placeholder="New family group name, e.g., The Mensah Family"
-                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
+                    className="flex-1 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
                   />
                   <button
                     type="button"
                     disabled={creatingFamily || !newFamilyName.trim()}
                     onClick={handleQuickCreateFamilyGroup}
-                    className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 disabled:opacity-50 shrink-0"
+                    className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 shrink-0"
                   >
                     {creatingFamily ? "Adding..." : "+ Add Family Group"}
                   </button>
@@ -1486,11 +1498,11 @@ export default function MembersTab({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Gender</label>
+                <label className="block text-xs font-medium text-slate-700">Gender</label>
                 <select
                   value={memberForm.gender}
                   onChange={(e) => onChangeMemberForm((p) => ({ ...p, gender: e.target.value }))}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">Select gender</option>
                   <option value="male">Male</option>
@@ -1498,24 +1510,24 @@ export default function MembersTab({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Date of Birth</label>
+                <label className="block text-xs font-medium text-slate-700">Date of Birth</label>
                 <input
                   type="date"
                   value={memberForm.date_of_birth}
                   onChange={(e) =>
                     onChangeMemberForm((p) => ({ ...p, date_of_birth: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Link User Account (Optional)
                 </label>
                 <select
                   value={memberForm.user_id}
                   onChange={(e) => onChangeMemberForm((p) => ({ ...p, user_id: e.target.value }))}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">No linked user account</option>
                   {(users || []).map((u) => (
@@ -1528,7 +1540,7 @@ export default function MembersTab({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Residential Address
               </label>
               <input
@@ -1536,7 +1548,7 @@ export default function MembersTab({
                 value={memberForm.address}
                 onChange={(e) => onChangeMemberForm((p) => ({ ...p, address: e.target.value }))}
                 placeholder="Street, house/GPS, suburb, city"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
@@ -1544,7 +1556,7 @@ export default function MembersTab({
               <button
                 type="button"
                 onClick={onCloseMemberModal}
-                className="w-full sm:w-auto px-4 py-2 rounded-lg border border-emerald-200 text-sm font-medium"
+                className="w-full sm:w-auto px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium"
               >
                 Cancel
               </button>

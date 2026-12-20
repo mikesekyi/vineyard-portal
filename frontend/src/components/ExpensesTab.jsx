@@ -90,8 +90,8 @@ export default function ExpensesTab({
           >
             ← Back to Finance
           </button>
-          <h2 className="text-xl font-bold text-emerald-950">Expenses</h2>
-          <p className="text-sm text-emerald-800/80">
+          <h2 className="text-xl font-bold text-slate-900">Expenses</h2>
+          <p className="text-sm text-slate-600">
             Record church and branch expenses, filter by status, and void erroneous entries.
           </p>
         </div>
@@ -116,7 +116,7 @@ export default function ExpensesTab({
       )}
 
       {/* Filter & Search Bar */}
-      <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
         <div className="flex flex-wrap gap-1.5">
           {[
             { key: "all", label: "All" },
@@ -132,7 +132,7 @@ export default function ExpensesTab({
                 className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-medium ${
                   active
                     ? "bg-emerald-700 text-white"
-                    : "bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
+                    : "bg-slate-100 text-slate-800 hover:bg-slate-200/70"
                 }`}
               >
                 {tab.label}
@@ -146,14 +146,14 @@ export default function ExpensesTab({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search expense title, payee, method, or ref..."
-          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-emerald-950"
+          className="w-full sm:w-72 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-slate-900"
         />
       </div>
 
       {/* Mobile Expense Cards */}
       <div className="md:hidden space-y-2.5">
         {filteredExpenses.length === 0 ? (
-          <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+          <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
             No expenses recorded yet.
           </div>
         ) : (
@@ -166,12 +166,12 @@ export default function ExpensesTab({
             return (
               <div
                 key={exp.id}
-                className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2.5 shadow-2xs"
+                className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-2.5 shadow-2xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm text-emerald-950">{exp.title}</div>
-                    <div className="text-xs text-emerald-700 mt-0.5">
+                    <div className="font-semibold text-sm text-slate-900">{exp.title}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">
                       {exp.expense_date} •{" "}
                       <span className="capitalize">
                         {(exp.payment_method || "cash").replace(/_/g, " ")}
@@ -194,9 +194,9 @@ export default function ExpensesTab({
                   </div>
                 </div>
 
-                <div className="text-xs text-emerald-900/90 space-y-0.5 pt-1 border-t border-emerald-50">
+                <div className="text-xs text-slate-700 space-y-0.5 pt-1 border-t border-slate-100">
                   <div>
-                    <span className="text-emerald-700">Scope: </span>
+                    <span className="text-slate-500">Scope: </span>
                     <span>
                       {exp.branch_name || "—"}
                       {exp.department_name ? ` • ${exp.department_name}` : ""}
@@ -204,17 +204,17 @@ export default function ExpensesTab({
                   </div>
                   {exp.payee_name && (
                     <div>
-                      <span className="text-emerald-700">Payee: </span>
+                      <span className="text-slate-500">Payee: </span>
                       <span>{exp.payee_name}</span>
                     </div>
                   )}
                   {exp.reference_number && (
                     <div>
-                      <span className="text-emerald-700">Ref: </span>
+                      <span className="text-slate-500">Ref: </span>
                       <span>{exp.reference_number}</span>
                     </div>
                   )}
-                  {exp.notes && <div className="text-emerald-800/80">{exp.notes}</div>}
+                  {exp.notes && <div className="text-slate-600">{exp.notes}</div>}
                   {isVoided && exp.void_reason && (
                     <div className="text-rose-700 font-medium pt-0.5">
                       Void reason: {exp.void_reason}
@@ -240,9 +240,9 @@ export default function ExpensesTab({
       </div>
 
       {/* Desktop Expenses Table */}
-      <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200/80 overflow-x-auto shadow-2xs">
         <table className="w-full text-left text-sm">
-          <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+          <thead className="bg-slate-50 border-b border-slate-200/80 text-xs text-slate-700">
             <tr>
               <th className="py-3 px-4 whitespace-nowrap">Date</th>
               <th className="py-3 px-4 whitespace-nowrap">Expense / Payee</th>
@@ -253,12 +253,12 @@ export default function ExpensesTab({
               {canVoidFinance && <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-emerald-50">
+          <tbody className="divide-y divide-slate-100">
             {filteredExpenses.length === 0 ? (
               <tr>
                 <td
                   colSpan={canVoidFinance ? 7 : 6}
-                  className="py-6 px-4 text-center text-emerald-800/70"
+                  className="py-6 px-4 text-center text-slate-500"
                 >
                   No expenses recorded yet.
                 </td>
@@ -271,12 +271,14 @@ export default function ExpensesTab({
                     : currency;
                 const isVoided = exp.status === "voided";
                 return (
-                  <tr key={exp.id} className="hover:bg-emerald-50/40 align-top">
-                    <td className="py-3 px-4 whitespace-nowrap text-xs">{exp.expense_date}</td>
+                  <tr key={exp.id} className="hover:bg-slate-50/80 align-top">
+                    <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-600">
+                      {exp.expense_date}
+                    </td>
                     <td className="py-3 px-4">
-                      <div className="font-medium text-emerald-950">{exp.title}</div>
+                      <div className="font-medium text-slate-900">{exp.title}</div>
                       {(exp.payee_name || exp.reference_number || exp.notes) && (
-                        <div className="text-xs text-emerald-700 mt-0.5 space-y-0.5">
+                        <div className="text-xs text-slate-500 mt-0.5 space-y-0.5">
                           {exp.payee_name && <div>Payee: {exp.payee_name}</div>}
                           {exp.reference_number && <div>Ref: {exp.reference_number}</div>}
                           {exp.notes && <div>{exp.notes}</div>}
@@ -288,10 +290,10 @@ export default function ExpensesTab({
                         </div>
                       )}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap text-xs capitalize">
+                    <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-600 capitalize">
                       {(exp.payment_method || "cash").replace(/_/g, " ")}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap text-xs text-emerald-900">
+                    <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-700">
                       {exp.branch_name || "—"}
                       {exp.department_name ? ` • ${exp.department_name}` : ""}
                     </td>
@@ -334,17 +336,17 @@ export default function ExpensesTab({
 
       {/* Record Expense Modal */}
       {expenseModalOpen && canWriteFinance && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onCreateExpense}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">Record Expense</h3>
+              <h3 className="font-semibold text-base text-slate-900">Record Expense</h3>
               <button
                 type="button"
                 onClick={onCloseExpenseModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
@@ -352,19 +354,19 @@ export default function ExpensesTab({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Expense Title</label>
+                <label className="block text-xs font-medium text-slate-700">Expense Title</label>
                 <input
                   type="text"
                   required
                   value={expenseTitle}
                   onChange={(e) => onChangeExpenseTitle(e.target.value)}
                   placeholder="e.g., Utility Bill, Sound Equipment, Welfare Outreach"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Amount ({currency})
                 </label>
                 <input
@@ -375,18 +377,18 @@ export default function ExpensesTab({
                   value={expenseAmount}
                   onChange={(e) => onChangeExpenseAmount(e.target.value)}
                   placeholder="0.00"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Payment Method</label>
+                <label className="block text-xs font-medium text-slate-700">Payment Method</label>
                 <select
                   value={expensePaymentMethod}
                   onChange={(e) => onChangeExpensePaymentMethod(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="cash">Cash</option>
                   <option value="mobile_money">Mobile Money (MoMo)</option>
@@ -395,35 +397,35 @@ export default function ExpensesTab({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Expense Date</label>
+                <label className="block text-xs font-medium text-slate-700">Expense Date</label>
                 <input
                   type="date"
                   required
                   value={expenseDate}
                   onChange={(e) => onChangeExpenseDate(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
 
               {lockedBranchId ? (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <input
                     type="text"
                     readOnly
                     aria-readonly="true"
                     value={lockedBranchDisplayName}
-                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                    className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
                   />
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <select
                     required
                     value={expenseBranchId}
                     onChange={(e) => onChangeExpenseBranchId(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
                     {(branches || []).map((b) => (
                       <option key={b.id} value={b.id}>
@@ -437,7 +439,7 @@ export default function ExpensesTab({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Payee / Vendor (Optional)
                 </label>
                 <input
@@ -445,18 +447,18 @@ export default function ExpensesTab({
                   value={expensePayeeName}
                   onChange={(e) => onChangeExpensePayeeName(e.target.value)}
                   placeholder="Recipient or vendor"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Department (Optional)
                 </label>
                 <select
                   value={expenseDepartmentId}
                   onChange={(e) => onChangeExpenseDepartmentId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">General / Church-Wide</option>
                   {(departments || []).map((d) => (
@@ -468,7 +470,7 @@ export default function ExpensesTab({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Reference # (Optional)
                 </label>
                 <input
@@ -476,19 +478,19 @@ export default function ExpensesTab({
                   value={expenseReference}
                   onChange={(e) => onChangeExpenseReference(e.target.value)}
                   placeholder="Receipt / Txn ID"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Notes (Optional)</label>
+              <label className="block text-xs font-medium text-slate-700">Notes (Optional)</label>
               <textarea
                 rows={2}
                 value={expenseNotes}
                 onChange={(e) => onChangeExpenseNotes(e.target.value)}
                 placeholder="Additional details about this expense..."
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
@@ -496,7 +498,7 @@ export default function ExpensesTab({
               <button
                 type="button"
                 onClick={onCloseExpenseModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>

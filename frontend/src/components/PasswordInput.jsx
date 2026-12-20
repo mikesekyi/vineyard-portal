@@ -75,7 +75,7 @@ export default function PasswordInput({
         aria-label={visible ? "Hide password" : "Show password"}
         aria-pressed={visible}
         title={visible ? "Hide password" : "Show password"}
-        className="absolute right-2.5 inline-flex items-center justify-center p-1 rounded text-emerald-700 hover:text-emerald-950 hover:bg-emerald-50 disabled:opacity-40 focus:outline-none"
+        className="absolute right-2.5 inline-flex items-center justify-center p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 focus:outline-none"
       >
         <EyeIcon open={visible} />
       </button>

@@ -21,25 +21,39 @@ const BRANCH_BAR_COLORS = [
 
 function getEventLifecycleLabel(ev, nowMs = Date.now()) {
   const dt = parseEventDateTime(ev?.event_date, ev?.start_time);
-  if (!dt) return { label: "Upcoming", badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+  if (!dt) {
+    return {
+      label: "Upcoming",
+      badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    };
+  }
   const diffMs = dt.getTime() - nowMs;
   if (diffMs < 0) {
-    return { label: "Past", badgeClass: "bg-slate-100 text-slate-700 border-slate-200" };
+    return {
+      label: "Past",
+      badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+    };
   }
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const todayEnd = new Date();
   todayEnd.setHours(23, 59, 59, 999);
   if (dt.getTime() >= todayStart.getTime() && dt.getTime() <= todayEnd.getTime()) {
-    return { label: "Ongoing", badgeClass: "bg-amber-50 text-amber-800 border-amber-200" };
+    return {
+      label: "Ongoing",
+      badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+    };
   }
-  return { label: "Upcoming", badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+  return {
+    label: "Upcoming",
+    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  };
 }
 
 function CategoryBarGraph({ items, defaultCurrency }) {
   if (!items || items.length === 0) {
     return (
-      <p className="text-sm text-emerald-800/70 py-8 text-center">
+      <p className="text-sm text-slate-500 py-8 text-center">
         No posted contribution data to chart yet.
       </p>
     );
@@ -74,7 +88,7 @@ function CategoryBarGraph({ items, defaultCurrency }) {
               y1={y}
               x2={svgWidth - padRight}
               y2={y}
-              stroke="#d1fae5"
+              stroke="#e2e8f0"
               strokeDasharray="4 4"
               strokeWidth="1"
             />
@@ -86,7 +100,7 @@ function CategoryBarGraph({ items, defaultCurrency }) {
           y1={padTop + chartHeight}
           x2={svgWidth - padRight}
           y2={padTop + chartHeight}
-          stroke="#a7f3d0"
+          stroke="#cbd5e1"
           strokeWidth="1.5"
         />
 
@@ -105,7 +119,7 @@ function CategoryBarGraph({ items, defaultCurrency }) {
                 x={x + barWidth / 2}
                 y={Math.max(12, y - 6)}
                 textAnchor="middle"
-                className="fill-emerald-950 text-[10px] font-semibold"
+                className="fill-slate-900 text-[10px] font-semibold"
               >
                 {item.sharePct}%
               </text>
@@ -121,7 +135,7 @@ function CategoryBarGraph({ items, defaultCurrency }) {
                 x={x + barWidth / 2}
                 y={padTop + chartHeight + 16}
                 textAnchor="middle"
-                className="fill-emerald-900 text-[11px] font-medium"
+                className="fill-slate-800 text-[11px] font-medium"
               >
                 {shortLabel}
               </text>
@@ -129,7 +143,7 @@ function CategoryBarGraph({ items, defaultCurrency }) {
                 x={x + barWidth / 2}
                 y={padTop + chartHeight + 30}
                 textAnchor="middle"
-                className="fill-emerald-700 text-[10px]"
+                className="fill-slate-500 text-[10px]"
               >
                 {formatMoney(item.total, item.currency || defaultCurrency)}
               </text>
@@ -144,7 +158,7 @@ function CategoryBarGraph({ items, defaultCurrency }) {
 function BranchGrowthGraph({ branchesData }) {
   if (!branchesData || branchesData.length === 0) {
     return (
-      <p className="text-sm text-emerald-800/70 py-8 text-center">
+      <p className="text-sm text-slate-500 py-8 text-center">
         No branch active member data available yet.
       </p>
     );
@@ -190,7 +204,7 @@ function BranchGrowthGraph({ branchesData }) {
               y1={y}
               x2={svgWidth - padRight}
               y2={y}
-              stroke="#d1fae5"
+              stroke="#e2e8f0"
               strokeDasharray="4 4"
               strokeWidth="1"
             />
@@ -202,7 +216,7 @@ function BranchGrowthGraph({ branchesData }) {
           y1={padTop + chartHeight}
           x2={svgWidth - padRight}
           y2={padTop + chartHeight}
-          stroke="#a7f3d0"
+          stroke="#cbd5e1"
           strokeWidth="1.5"
         />
 
@@ -220,7 +234,7 @@ function BranchGrowthGraph({ branchesData }) {
                 x={pt.cx}
                 y={Math.max(12, pt.cy - 8)}
                 textAnchor="middle"
-                className="fill-emerald-950 text-[10px] font-semibold"
+                className="fill-slate-900 text-[10px] font-semibold"
               >
                 {memberLabel}
               </text>
@@ -237,7 +251,7 @@ function BranchGrowthGraph({ branchesData }) {
                 x={pt.cx}
                 y={padTop + chartHeight + 16}
                 textAnchor="middle"
-                className="fill-emerald-900 text-[11px] font-medium"
+                className="fill-slate-800 text-[11px] font-medium"
               >
                 {shortName}
               </text>
@@ -245,7 +259,7 @@ function BranchGrowthGraph({ branchesData }) {
                 x={pt.cx}
                 y={padTop + chartHeight + 30}
                 textAnchor="middle"
-                className="fill-emerald-700 text-[10px]"
+                className="fill-slate-500 text-[10px]"
               >
                 {pt.sharePct}% share ({pt.totalMembers} total)
               </text>
@@ -573,14 +587,17 @@ export default function OverviewTab({
   const grossFlow = Math.max(totalInflow, 0) + Math.max(totalOutflow, 0);
   const balanceSharePct =
     grossFlow > 0
-      ? Math.max(0, Math.min(100, Math.round((Math.max(currentBalance, 0) / grossFlow) * 100)))
+      ? Math.max(
+          0,
+          Math.min(100, Math.round((Math.max(currentBalance, 0) / grossFlow) * 100))
+        )
       : 100;
 
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-emerald-950">Dashboard Overview</h2>
-        <p className="text-sm text-emerald-800/80">
+        <h2 className="text-xl font-bold text-slate-900">Dashboard Overview</h2>
+        <p className="text-sm text-slate-600">
           {isBranchAdmin
             ? "Live branch directory, department, and balance totals."
             : "Live church directory, department, and balance totals."}
@@ -595,33 +612,33 @@ export default function OverviewTab({
       >
         {isMemberUser ? (
           showMemberContributionCard && (
-            <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
-              <div className="text-xs font-medium text-emerald-700">
+            <div className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-1 shadow-2xs">
+              <div className="text-xs font-medium text-slate-500">
                 {memberDashboardLabel}
               </div>
-              <div className="text-xl font-bold text-emerald-950">
+              <div className="text-xl font-bold text-slate-900">
                 {formatMoney(memberPostedTotal, defaultCurrency)}
               </div>
-              <div className="text-[11px] text-emerald-800/75">
+              <div className="text-[11px] text-slate-500">
                 {memberVisibleCategories.map((c) => c.name).join(", ")}
               </div>
             </div>
           )
         ) : (
-          <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
-            <div className="text-xs font-medium text-emerald-700">Current Balance</div>
+          <div className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-1 shadow-2xs">
+            <div className="text-xs font-medium text-slate-500">Current Balance</div>
             <div
               className={`text-xl font-bold ${
-                isNegativeBalance ? "text-rose-700" : "text-emerald-950"
+                isNegativeBalance ? "text-rose-700" : "text-slate-900"
               }`}
             >
               {formatMoney(currentBalance, defaultCurrency)}
             </div>
-            <div className="text-[11px] text-emerald-800/75">
+            <div className="text-[11px] text-slate-500">
               In: {formatMoney(totalInflow, defaultCurrency)} • Out:{" "}
               {formatMoney(totalOutflow, defaultCurrency)}
             </div>
-            <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden mt-1">
+            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden mt-1">
               <div
                 className={`h-full rounded-full ${
                   isNegativeBalance ? "bg-rose-500" : "bg-emerald-600"
@@ -633,50 +650,50 @@ export default function OverviewTab({
         )}
 
         {showMembersKpi && (
-          <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
-            <div className="text-xs font-medium text-emerald-700">
+          <div className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-1 shadow-2xs">
+            <div className="text-xs font-medium text-slate-500">
               {isBranchAdmin ? "Branch Members" : "Members"}
             </div>
-            <div className="text-xl font-bold text-emerald-950">
+            <div className="text-xl font-bold text-slate-900">
               {(members || []).length}
             </div>
-            <div className="text-[11px] text-emerald-800/75">
+            <div className="text-[11px] text-slate-500">
               {activeMembersCount} active ({activeMemberPct}%)
             </div>
-            <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden mt-1">
+            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden mt-1">
               <div
-                className="h-full bg-teal-600 rounded-full"
+                className="h-full bg-emerald-600 rounded-full"
                 style={{ width: `${activeMemberPct}%` }}
               />
             </div>
           </div>
         )}
 
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
-          <div className="text-xs font-medium text-emerald-700">Departments</div>
-          <div className="text-xl font-bold text-emerald-950">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-1 shadow-2xs">
+          <div className="text-xs font-medium text-slate-500">Departments</div>
+          <div className="text-xl font-bold text-slate-900">
             {(departments || []).length}
           </div>
-          <div className="text-[11px] text-emerald-800/75">Active ministry units</div>
+          <div className="text-[11px] text-slate-500">Active ministry units</div>
         </div>
 
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 space-y-1">
-          <div className="text-xs font-medium text-emerald-700">Announcements</div>
-          <div className="text-xl font-bold text-emerald-950">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-1 shadow-2xs">
+          <div className="text-xs font-medium text-slate-500">Announcements</div>
+          <div className="text-xl font-bold text-slate-900">
             {(announcements || []).length}
           </div>
-          <div className="text-[11px] text-emerald-800/75">Published feed posts</div>
+          <div className="text-[11px] text-slate-500">Published feed posts</div>
         </div>
       </div>
 
-      {/* Events Feed on Dashboard (Member Upcoming/Ongoing + General Branch Events; Departmental events stay in workspace) */}
-      <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+      {/* Events Feed on Dashboard */}
+      <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-semibold text-base text-emerald-950">
+            <h3 className="font-semibold text-base text-slate-900">
               {isMemberUser ? "Upcoming & Ongoing Events" : "Branch Events"}
             </h3>
-            <p className="text-xs text-emerald-800/75">
+            <p className="text-xs text-slate-500">
               {isMemberUser
                 ? "Branch events and your assigned departmental events."
                 : "General branch events. Open a department workspace to manage departmental events."}
@@ -685,7 +702,7 @@ export default function OverviewTab({
           <button
             type="button"
             onClick={() => setShowExpiredEvents((v) => !v)}
-            className="px-3 py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+            className="px-3 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
           >
             {showExpiredEvents
               ? "Hide Expired Events (> 1 Month)"
@@ -694,11 +711,11 @@ export default function OverviewTab({
         </div>
 
         {dashboardEvents.length === 0 ? (
-          <p className="text-sm text-emerald-800/70">
+          <p className="text-sm text-slate-500">
             No {isMemberUser && !showExpiredEvents ? "upcoming or ongoing " : ""}events to display.
           </p>
         ) : (
-          <div className="divide-y divide-emerald-50 text-sm">
+          <div className="divide-y divide-slate-100 text-sm">
             {dashboardEvents.slice(0, 6).map((ev) => {
               const lifecycle = getEventLifecycleLabel(ev);
               const branchLabel = ev.branch_id
@@ -710,8 +727,8 @@ export default function OverviewTab({
                   className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5"
                 >
                   <div className="min-w-0">
-                    <span className="font-medium text-emerald-950">{ev.title}</span>
-                    <span className="text-xs text-emerald-700/80 sm:ml-2">
+                    <span className="font-medium text-slate-900">{ev.title}</span>
+                    <span className="text-xs text-slate-500 sm:ml-2">
                       {ev.event_date}
                       {ev.start_time ? ` • ${ev.start_time}` : ""}
                       {branchLabel ? ` • ${branchLabel}` : ""}
@@ -731,13 +748,13 @@ export default function OverviewTab({
 
       {/* Consolidated Branch Growth Graph (Active Members) */}
       {isConsolidatedAdminView && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-5 space-y-3 shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-semibold text-base text-emerald-950">
+              <h3 className="font-semibold text-base text-slate-900">
                 Branch Growth (Active Members)
               </h3>
-              <p className="text-xs text-emerald-800/75">
+              <p className="text-xs text-slate-500">
                 Comparison of active membership across branches in consolidated view
               </p>
             </div>
@@ -753,12 +770,12 @@ export default function OverviewTab({
 
       {/* Graphical Breakdown Row: Giving by Category Graph + Payment Channels */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-5 space-y-3 shadow-2xs">
           <div>
-            <h3 className="font-semibold text-base text-emerald-950">
+            <h3 className="font-semibold text-base text-slate-900">
               Giving by Category
             </h3>
-            <p className="text-xs text-emerald-800/75">
+            <p className="text-xs text-slate-500">
               Graph of posted contribution amounts and share by category
             </p>
           </div>
@@ -769,18 +786,18 @@ export default function OverviewTab({
           />
         </div>
 
-        <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-4">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-5 space-y-4 shadow-2xs">
           <div>
-            <h3 className="font-semibold text-base text-emerald-950">
+            <h3 className="font-semibold text-base text-slate-900">
               Payment Channels
             </h3>
-            <p className="text-xs text-emerald-800/75">
+            <p className="text-xs text-slate-500">
               Distribution of posted giving by payment method
             </p>
           </div>
 
           {methodBreakdown.length === 0 ? (
-            <p className="text-sm text-emerald-800/70 py-4">
+            <p className="text-sm text-slate-500 py-4">
               No payment channel data available yet.
             </p>
           ) : (
@@ -795,17 +812,17 @@ export default function OverviewTab({
                 return (
                   <div key={m.key} className="space-y-1">
                     <div className="flex items-center justify-between text-xs gap-2">
-                      <span className="font-medium text-emerald-950 capitalize">
+                      <span className="font-medium text-slate-900 capitalize">
                         {m.label}{" "}
-                        <span className="text-emerald-700/80">
+                        <span className="text-slate-500">
                           ({m.count} • {m.sharePct}%)
                         </span>
                       </span>
-                      <span className="font-semibold text-emerald-900 shrink-0">
+                      <span className="font-semibold text-slate-900 shrink-0">
                         {formatMoney(m.total, defaultCurrency)}
                       </span>
                     </div>
-                    <div className="h-2.5 w-full rounded-full bg-emerald-50 border border-emerald-100 overflow-hidden">
+                    <div className="h-2.5 w-full rounded-full bg-slate-100 border border-slate-200/70 overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all ${
                           barColors[idx % barColors.length]
@@ -820,7 +837,7 @@ export default function OverviewTab({
           )}
 
           {voidedTotal > 0 && (
-            <div className="pt-3 border-t border-emerald-100 flex items-center justify-between text-xs text-rose-700">
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-rose-700">
               <span>Voided entries in recent feed</span>
               <span className="font-semibold">
                 {formatMoney(voidedTotal, defaultCurrency)}
@@ -831,16 +848,16 @@ export default function OverviewTab({
       </div>
 
       {/* Recent Contributions */}
-      <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold text-base text-emerald-950">
+          <h3 className="font-semibold text-base text-slate-900">
             Recent Contributions
           </h3>
           {(categories || []).length > 0 && (
             <select
               value={recentContribCategoryFilter}
               onChange={(e) => onChangeRecentContribCategory?.(e.target.value)}
-              className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs bg-white text-emerald-950"
+              className="border border-slate-200 rounded-lg px-2.5 py-1 text-xs bg-white text-slate-900"
             >
               <option value="">All Categories</option>
               {categories.map((cat) => (
@@ -853,11 +870,11 @@ export default function OverviewTab({
         </div>
 
         {filteredRecent.length === 0 ? (
-          <p className="text-sm text-emerald-800/70">
+          <p className="text-sm text-slate-500">
             No recent contributions to display.
           </p>
         ) : (
-          <div className="divide-y divide-emerald-50 text-sm">
+          <div className="divide-y divide-slate-100 text-sm">
             {filteredRecent.map((c) => {
               const isVoided = String(c.status || "").toLowerCase() === "voided";
               const catLabel =
@@ -879,20 +896,20 @@ export default function OverviewTab({
                   className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2"
                 >
                   <div className="min-w-0">
-                    <span className="font-medium text-emerald-950 block sm:inline">
+                    <span className="font-medium text-slate-900 block sm:inline">
                       {catLabel}
                     </span>
-                    <span className="text-xs text-emerald-800 sm:ml-2">
+                    <span className="text-xs text-slate-600 sm:ml-2">
                       {c.contributor_name || c.member_name || "Whole Church"}
                     </span>
-                    <span className="text-xs text-emerald-700/80 sm:ml-2">
+                    <span className="text-xs text-slate-500 sm:ml-2">
                       {c.transaction_date} • {c.payment_method}
                       {branchLabel ? ` • ${branchLabel}` : ""}
                     </span>
                   </div>
                   <div
                     className={`font-semibold whitespace-nowrap shrink-0 ${
-                      isVoided ? "text-rose-700 line-through" : "text-emerald-900"
+                      isVoided ? "text-rose-700 line-through" : "text-slate-900"
                     }`}
                   >
                     {formatMoney(c.amount, curr)}{" "}

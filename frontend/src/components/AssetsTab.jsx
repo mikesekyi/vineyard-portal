@@ -57,7 +57,7 @@ function conditionBadgeStyle(condition) {
     case "damaged":
       return "bg-rose-50 text-rose-700 border-rose-200";
     default:
-      return "bg-emerald-50 text-emerald-800 border-emerald-200";
+      return "bg-slate-100 text-slate-700 border-slate-200";
   }
 }
 
@@ -474,8 +474,8 @@ export default function AssetsTab({
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">Asset Registry</h2>
-          <p className="text-sm text-emerald-800/80">
+          <h2 className="text-xl font-bold text-slate-900">Asset Registry</h2>
+          <p className="text-sm text-slate-600">
             Track church equipment, instruments, vehicles, property, department custody, and
             maintenance history.
           </p>
@@ -486,7 +486,7 @@ export default function AssetsTab({
             <button
               type="button"
               onClick={() => setCategoryModalOpen(true)}
-              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
             >
               + Add Category
             </button>
@@ -508,43 +508,43 @@ export default function AssetsTab({
       )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white rounded-xl border border-emerald-100 p-4">
-          <span className="text-xs text-emerald-700 block">Asset Records</span>
-          <span className="text-xl font-bold text-emerald-950 mt-0.5 block">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+          <span className="text-xs text-slate-500 block">Asset Records</span>
+          <span className="text-xl font-bold text-slate-900 mt-0.5 block">
             {totalRecords}
           </span>
         </div>
-        <div className="bg-white rounded-xl border border-emerald-100 p-4">
-          <span className="text-xs text-emerald-700 block">Total Units</span>
-          <span className="text-xl font-bold text-emerald-950 mt-0.5 block">{totalUnits}</span>
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+          <span className="text-xs text-slate-500 block">Total Units</span>
+          <span className="text-xl font-bold text-slate-900 mt-0.5 block">{totalUnits}</span>
         </div>
-        <div className="bg-white rounded-xl border border-emerald-100 p-4">
-          <span className="text-xs text-emerald-700 block">Repair / Attention</span>
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+          <span className="text-xs text-slate-500 block">Repair / Attention</span>
           <span className="text-xl font-bold text-amber-800 mt-0.5 block">
             {needsAttentionCount}
           </span>
         </div>
-        <div className="bg-white rounded-xl border border-emerald-100 p-4">
-          <span className="text-xs text-emerald-700 block">Recorded Value</span>
-          <span className="text-xl font-bold text-emerald-950 mt-0.5 block">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
+          <span className="text-xs text-slate-500 block">Recorded Value</span>
+          <span className="text-xl font-bold text-slate-900 mt-0.5 block">
             {formatMoney(totalPurchaseValue, displayCurrency)}
           </span>
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-emerald-100 p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 shadow-2xs">
         <input
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search asset, tag, serial, location..."
-          className="border border-emerald-200 rounded-lg px-3 py-1.5 text-xs bg-white lg:col-span-2"
+          className="border border-slate-200 rounded-lg px-3 py-1.5 text-xs bg-white lg:col-span-2"
         />
 
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
-          className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+          className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
         >
           <option value="">All Categories</option>
           {(assetCategories || []).map((c) => (
@@ -557,7 +557,7 @@ export default function AssetsTab({
         <select
           value={departmentFilter}
           onChange={(e) => setDepartmentFilter(e.target.value)}
-          className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+          className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
         >
           <option value="">All Departments</option>
           {(departments || []).map((d) => (
@@ -571,7 +571,7 @@ export default function AssetsTab({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+            className="flex-1 border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white text-slate-900"
           >
             <option value="">All Statuses</option>
             {STATUS_OPTIONS.map((opt) => (
@@ -584,7 +584,7 @@ export default function AssetsTab({
           <select
             value={conditionFilter}
             onChange={(e) => setConditionFilter(e.target.value)}
-            className="flex-1 border border-emerald-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+            className="flex-1 border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white text-slate-900"
           >
             <option value="">All Conditions</option>
             {CONDITION_OPTIONS.map((opt) => (
@@ -597,14 +597,14 @@ export default function AssetsTab({
       </div>
 
       {loadingAssets && filteredAssets.length === 0 ? (
-        <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
           Loading assets...
         </div>
       ) : (
         <>
           <div className="md:hidden space-y-2.5">
             {filteredAssets.length === 0 ? (
-              <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+              <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
                 No assets match your filter.
               </div>
             ) : (
@@ -616,14 +616,14 @@ export default function AssetsTab({
                 return (
                   <div
                     key={item.id}
-                    className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2.5"
+                    className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-2.5 shadow-2xs"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="font-semibold text-sm text-emerald-950 truncate">
+                        <div className="font-semibold text-sm text-slate-900 truncate">
                           {item.name}
                         </div>
-                        <div className="text-xs text-emerald-700 mt-0.5">
+                        <div className="text-xs text-slate-500 mt-0.5">
                           {item.asset_tag ? `Tag: ${item.asset_tag} • ` : ""}
                           {item.category_name || "Uncategorized"}
                         </div>
@@ -637,23 +637,23 @@ export default function AssetsTab({
                       </span>
                     </div>
 
-                    <div className="text-xs text-emerald-900/90 space-y-1 pt-1 border-t border-emerald-50">
+                    <div className="text-xs text-slate-700 space-y-1 pt-1 border-t border-slate-100">
                       <div>
-                        <span className="text-emerald-700">Branch / Dept: </span>
+                        <span className="text-slate-500">Branch / Dept: </span>
                         <span>
                           {item.branch_name || branchNameById[String(item.branch_id)] || "—"}
                           {item.department_name ? ` • ${item.department_name}` : ""}
                         </span>
                       </div>
                       <div>
-                        <span className="text-emerald-700">Qty / Condition: </span>
-                        <span className="font-medium">{item.quantity ?? 1}</span> •{" "}
+                        <span className="text-slate-500">Qty / Condition: </span>
+                        <span className="font-medium text-slate-900">{item.quantity ?? 1}</span> •{" "}
                         <span>{formatEnumLabel(item.condition)}</span>
                       </div>
                       {item.purchase_cost !== null && item.purchase_cost !== undefined && (
                         <div>
-                          <span className="text-emerald-700">Cost: </span>
-                          <span className="font-medium">
+                          <span className="text-slate-500">Cost: </span>
+                          <span className="font-medium text-slate-900">
                             {formatMoney(item.purchase_cost, itemCurr)}
                           </span>
                         </div>
@@ -664,7 +664,7 @@ export default function AssetsTab({
                       <button
                         type="button"
                         onClick={() => handleOpenAssetLogs(item)}
-                        className="flex-1 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-emerald-950 text-xs font-medium hover:bg-emerald-100/70"
+                        className="flex-1 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-medium hover:bg-slate-100"
                       >
                         History & Logs
                       </button>
@@ -672,7 +672,7 @@ export default function AssetsTab({
                         <button
                           type="button"
                           onClick={() => openEditAssetModal(item)}
-                          className="flex-1 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                          className="flex-1 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                         >
                           Edit
                         </button>
@@ -684,9 +684,9 @@ export default function AssetsTab({
             )}
           </div>
 
-          <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+          <div className="hidden md:block bg-white rounded-xl border border-slate-200/80 overflow-x-auto shadow-2xs">
             <table className="w-full text-left text-sm border-collapse">
-              <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs font-semibold text-emerald-950">
+              <thead className="bg-slate-50 border-b border-slate-200/80 text-xs font-semibold text-slate-700">
                 <tr>
                   <th className="py-2.5 px-3.5 whitespace-nowrap">Asset</th>
                   <th className="py-2.5 px-3.5 whitespace-nowrap">Category</th>
@@ -698,10 +698,10 @@ export default function AssetsTab({
                   <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-emerald-50">
+              <tbody className="divide-y divide-slate-100">
                 {filteredAssets.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-6 px-4 text-center text-emerald-800/70">
+                    <td colSpan={8} className="py-6 px-4 text-center text-slate-500">
                       No assets match your filter.
                     </td>
                   </tr>
@@ -712,26 +712,26 @@ export default function AssetsTab({
                         ? getBranchCurrency(item.branch_id, item.currency)
                         : item.currency || "GHS";
                     return (
-                      <tr key={item.id} className="hover:bg-emerald-50/40">
+                      <tr key={item.id} className="hover:bg-slate-50/80">
                         <td className="py-2.5 px-3.5">
-                          <div className="font-medium text-emerald-950">{item.name}</div>
-                          <div className="text-xs text-emerald-700">
+                          <div className="font-medium text-slate-900">{item.name}</div>
+                          <div className="text-xs text-slate-500">
                             {item.asset_tag ? `Tag: ${item.asset_tag}` : "No tag"}
                             {item.serial_number ? ` • S/N: ${item.serial_number}` : ""}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3.5 whitespace-nowrap text-xs">
+                        <td className="py-2.5 px-3.5 whitespace-nowrap text-xs text-slate-700">
                           {item.category_name || "—"}
                         </td>
                         <td className="py-2.5 px-3.5 text-xs">
-                          <div className="font-medium text-emerald-950">
+                          <div className="font-medium text-slate-900">
                             {item.branch_name || branchNameById[String(item.branch_id)] || "—"}
                           </div>
                           {item.department_name && (
-                            <div className="text-emerald-700">{item.department_name}</div>
+                            <div className="text-slate-500">{item.department_name}</div>
                           )}
                         </td>
-                        <td className="py-2.5 px-3.5 whitespace-nowrap text-xs font-medium">
+                        <td className="py-2.5 px-3.5 whitespace-nowrap text-xs font-medium text-slate-900">
                           {item.quantity ?? 1}
                         </td>
                         <td className="py-2.5 px-3.5 whitespace-nowrap">
@@ -752,7 +752,7 @@ export default function AssetsTab({
                             {formatEnumLabel(item.status)}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3.5 whitespace-nowrap text-xs font-medium">
+                        <td className="py-2.5 px-3.5 whitespace-nowrap text-xs font-medium text-slate-900">
                           {item.purchase_cost !== null && item.purchase_cost !== undefined
                             ? formatMoney(item.purchase_cost, itemCurr)
                             : "—"}
@@ -762,7 +762,7 @@ export default function AssetsTab({
                             <button
                               type="button"
                               onClick={() => handleOpenAssetLogs(item)}
-                              className="px-2.5 py-1 rounded border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50"
+                              className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                             >
                               Logs
                             </button>
@@ -770,7 +770,7 @@ export default function AssetsTab({
                               <button
                                 type="button"
                                 onClick={() => openEditAssetModal(item)}
-                                className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50/70 text-emerald-950 text-xs font-medium hover:bg-emerald-100"
+                                className="px-2.5 py-1 rounded border border-slate-200 bg-slate-50 text-slate-900 text-xs font-medium hover:bg-slate-100"
                               >
                                 Edit
                               </button>
@@ -788,48 +788,48 @@ export default function AssetsTab({
       )}
 
       {categoryModalOpen && canWriteAssets && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={handleSaveCategorySubmit}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-5 space-y-4"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">New Asset Category</h3>
+              <h3 className="font-semibold text-base text-slate-900">New Asset Category</h3>
               <button
                 type="button"
                 onClick={() => setCategoryModalOpen(false)}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Category Name</label>
+              <label className="block text-xs font-medium text-slate-700">Category Name</label>
               <input
                 type="text"
                 required
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
                 placeholder="e.g., Sound & PA System, Musical Instruments, Vehicles"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Description (Optional)
               </label>
               <textarea
                 rows={2}
                 value={newCategoryDesc}
                 onChange={(e) => setNewCategoryDesc(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setCategoryModalOpen(false)}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -846,13 +846,13 @@ export default function AssetsTab({
       )}
 
       {assetModalMode && canWriteAssets && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={handleSaveAssetSubmit}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">
+              <h3 className="font-semibold text-base text-slate-900">
                 {assetModalMode === "edit" ? "Edit Asset" : "Register New Asset"}
               </h3>
               <button
@@ -861,7 +861,7 @@ export default function AssetsTab({
                   setAssetModalMode(null);
                   setEditingAssetId(null);
                 }}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
@@ -869,30 +869,30 @@ export default function AssetsTab({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Asset Name</label>
+                <label className="block text-xs font-medium text-slate-700">Asset Name</label>
                 <input
                   type="text"
                   required
                   value={assetName}
                   onChange={(e) => setAssetName(e.target.value)}
                   placeholder="e.g., Yamaha Mixing Console"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
 
               {lockedBranchId ? (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <input
                     type="text"
                     readOnly
                     value={lockedBranchDisplayName}
-                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                    className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
                   />
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <select
                     required
                     disabled={assetModalMode === "edit"}
@@ -902,7 +902,7 @@ export default function AssetsTab({
                       setAssetDepartmentId("");
                       setAssetAssignedMemberId("");
                     }}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-emerald-50"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-slate-50"
                   >
                     {(branches || []).map((b) => (
                       <option key={b.id} value={b.id}>
@@ -914,11 +914,11 @@ export default function AssetsTab({
               )}
 
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Category</label>
+                <label className="block text-xs font-medium text-slate-700">Category</label>
                 <select
                   value={assetCategoryId}
                   onChange={(e) => setAssetCategoryId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">Uncategorized</option>
                   {(assetCategories || []).map((c) => (
@@ -932,7 +932,7 @@ export default function AssetsTab({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Asset Tag (Optional)
                 </label>
                 <input
@@ -940,42 +940,42 @@ export default function AssetsTab({
                   value={assetTag}
                   onChange={(e) => setAssetTag(e.target.value)}
                   placeholder="e.g., VY-SND-001"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Serial Number (Optional)
                 </label>
                 <input
                   type="text"
                   value={serialNumber}
                   onChange={(e) => setSerialNumber(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Quantity</label>
+                <label className="block text-xs font-medium text-slate-700">Quantity</label>
                 <input
                   type="number"
                   min={1}
                   required
                   value={assetQuantity}
                   onChange={(e) => setAssetQuantity(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Department (Optional)
                 </label>
                 <select
                   value={assetDepartmentId}
                   onChange={(e) => setAssetDepartmentId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">None / General Branch</option>
                   {branchDepartments.map((d) => (
@@ -986,13 +986,13 @@ export default function AssetsTab({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Custodian Member (Optional)
                 </label>
                 <select
                   value={assetAssignedMemberId}
                   onChange={(e) => setAssetAssignedMemberId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">Unassigned</option>
                   {branchMembers.map((m) => (
@@ -1003,7 +1003,7 @@ export default function AssetsTab({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Location / Room
                 </label>
                 <input
@@ -1011,18 +1011,18 @@ export default function AssetsTab({
                   value={locationDetail}
                   onChange={(e) => setLocationDetail(e.target.value)}
                   placeholder="e.g., Main Auditorium"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Condition</label>
+                <label className="block text-xs font-medium text-slate-700">Condition</label>
                 <select
                   value={assetCondition}
                   onChange={(e) => setAssetCondition(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   {CONDITION_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -1032,11 +1032,11 @@ export default function AssetsTab({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Status</label>
+                <label className="block text-xs font-medium text-slate-700">Status</label>
                 <select
                   value={assetStatus}
                   onChange={(e) => setAssetStatus(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   {STATUS_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -1046,16 +1046,16 @@ export default function AssetsTab({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Purchase Date</label>
+                <label className="block text-xs font-medium text-slate-700">Purchase Date</label>
                 <input
                   type="date"
                   value={purchaseDate}
                   onChange={(e) => setPurchaseDate(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Purchase Cost ({displayCurrency})
                 </label>
                 <input
@@ -1065,32 +1065,32 @@ export default function AssetsTab({
                   value={purchaseCost}
                   onChange={(e) => setPurchaseCost(e.target.value)}
                   placeholder="0.00"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Warranty Expiry (Optional)
                 </label>
                 <input
                   type="date"
                   value={warrantyExpiry}
                   onChange={(e) => setWarrantyExpiry(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Notes (Optional)
                 </label>
                 <input
                   type="text"
                   value={assetNotes}
                   onChange={(e) => setAssetNotes(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             </div>
@@ -1102,7 +1102,7 @@ export default function AssetsTab({
                   setAssetModalMode(null);
                   setEditingAssetId(null);
                 }}
-                className="px-3.5 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -1123,12 +1123,12 @@ export default function AssetsTab({
       )}
 
       {selectedAsset && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3 border-b border-emerald-100 pb-3">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
-                <h3 className="font-bold text-base text-emerald-950">{selectedAsset.name}</h3>
-                <p className="text-xs text-emerald-700 mt-0.5">
+                <h3 className="font-bold text-base text-slate-900">{selectedAsset.name}</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
                   {selectedAsset.asset_tag ? `Tag: ${selectedAsset.asset_tag} • ` : ""}
                   Condition: {formatEnumLabel(selectedAsset.condition)} • Status:{" "}
                   {formatEnumLabel(selectedAsset.status)}
@@ -1137,7 +1137,7 @@ export default function AssetsTab({
               <button
                 type="button"
                 onClick={() => setSelectedAsset(null)}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Close
               </button>
@@ -1146,18 +1146,18 @@ export default function AssetsTab({
             {canWriteAssets && (
               <form
                 onSubmit={handleAddLogSubmit}
-                className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-3.5 space-y-3"
+                className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-3"
               >
-                <div className="text-xs font-semibold text-emerald-950">
+                <div className="text-xs font-semibold text-slate-900">
                   Log Maintenance, Transfer, or Status Update
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-emerald-800">Action</label>
+                    <label className="block text-[11px] font-medium text-slate-700">Action</label>
                     <select
                       value={logAction}
                       onChange={(e) => setLogAction(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     >
                       {LOG_ACTION_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -1167,13 +1167,13 @@ export default function AssetsTab({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-emerald-800">
+                    <label className="block text-[11px] font-medium text-slate-700">
                       Condition After
                     </label>
                     <select
                       value={logConditionAfter}
                       onChange={(e) => setLogConditionAfter(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     >
                       {CONDITION_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -1183,13 +1183,13 @@ export default function AssetsTab({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-emerald-800">
+                    <label className="block text-[11px] font-medium text-slate-700">
                       Status After
                     </label>
                     <select
                       value={logStatusAfter}
                       onChange={(e) => setLogStatusAfter(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     >
                       {STATUS_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -1202,13 +1202,13 @@ export default function AssetsTab({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-emerald-800">
+                    <label className="block text-[11px] font-medium text-slate-700">
                       Transfer Dept (Optional)
                     </label>
                     <select
                       value={logToDeptId}
                       onChange={(e) => setLogToDeptId(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     >
                       <option value="">Keep current</option>
                       {(departments || []).map((d) => (
@@ -1219,13 +1219,13 @@ export default function AssetsTab({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-emerald-800">
+                    <label className="block text-[11px] font-medium text-slate-700">
                       Transfer Member (Optional)
                     </label>
                     <select
                       value={logToMemberId}
                       onChange={(e) => setLogToMemberId(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     >
                       <option value="">Keep current</option>
                       {(members || []).map((m) => (
@@ -1236,7 +1236,7 @@ export default function AssetsTab({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-emerald-800">
+                    <label className="block text-[11px] font-medium text-slate-700">
                       Cost (Optional)
                     </label>
                     <input
@@ -1246,7 +1246,7 @@ export default function AssetsTab({
                       value={logCost}
                       onChange={(e) => setLogCost(e.target.value)}
                       placeholder="0.00"
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     />
                   </div>
                 </div>
@@ -1257,7 +1257,7 @@ export default function AssetsTab({
                     value={logNotes}
                     onChange={(e) => setLogNotes(e.target.value)}
                     placeholder="Notes (e.g., replaced cable, assigned to Media Team)..."
-                    className="flex-1 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                    className="flex-1 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                   />
                   <button
                     type="submit"
@@ -1271,27 +1271,27 @@ export default function AssetsTab({
             )}
 
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-emerald-950">Activity Log</div>
+              <div className="text-xs font-semibold text-slate-900">Activity Log</div>
               {loadingLogs ? (
-                <div className="text-xs text-emerald-700 py-3">Loading asset logs...</div>
+                <div className="text-xs text-slate-500 py-3">Loading asset logs...</div>
               ) : assetLogs.length === 0 ? (
-                <div className="text-xs text-emerald-800/70 py-3">
+                <div className="text-xs text-slate-500 py-3">
                   No log entries recorded for this asset yet.
                 </div>
               ) : (
-                <div className="divide-y divide-emerald-100 border border-emerald-100 rounded-lg">
+                <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-lg">
                   {assetLogs.map((entry) => (
                     <div key={entry.id} className="p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-emerald-950 uppercase">
+                        <span className="font-semibold text-slate-900 uppercase">
                           {formatEnumLabel(entry.action)}
                         </span>
-                        <span className="text-emerald-700">
+                        <span className="text-slate-500">
                           {entry.logged_at ? new Date(entry.logged_at).toLocaleString() : ""}
                         </span>
                       </div>
                       {(entry.status_after || entry.condition_after) && (
-                        <div className="text-emerald-800">
+                        <div className="text-slate-600">
                           {entry.status_after
                             ? `Status: ${formatEnumLabel(entry.status_after)}`
                             : ""}
@@ -1301,7 +1301,7 @@ export default function AssetsTab({
                             : ""}
                         </div>
                       )}
-                      {entry.notes && <div className="text-emerald-900/90">{entry.notes}</div>}
+                      {entry.notes && <div className="text-slate-800">{entry.notes}</div>}
                     </div>
                   ))}
                 </div>

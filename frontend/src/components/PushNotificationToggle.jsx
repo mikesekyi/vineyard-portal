@@ -85,9 +85,9 @@ export default function PushNotificationToggle({ showTestButton = false }) {
 
   if (needsIosInstall) {
     return (
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
-        Install <strong>The VineYard</strong> to your Home Screen (Share → Add to Home Screen),
-        then reopen it from your Home Screen to enable push alerts.
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800">
+        Install <strong className="text-emerald-800">The VineYard</strong> to your Home Screen
+        (Share → Add to Home Screen), then reopen it from your Home Screen to enable push alerts.
       </div>
     );
   }
@@ -99,7 +99,7 @@ export default function PushNotificationToggle({ showTestButton = false }) {
           type="button"
           onClick={handleToggle}
           disabled={loading || permission === 'denied'}
-          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
         >
           {loading
             ? 'Saving...'
@@ -113,7 +113,7 @@ export default function PushNotificationToggle({ showTestButton = false }) {
             type="button"
             onClick={handleTest}
             disabled={loading}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-800 disabled:opacity-50"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
           >
             Send Test Alert
           </button>

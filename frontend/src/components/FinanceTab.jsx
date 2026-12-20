@@ -242,15 +242,15 @@ export default function FinanceTab({
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-emerald-950">Finance</h2>
-        <p className="text-sm text-emerald-800/80">
+        <h2 className="text-xl font-bold text-slate-900">Finance</h2>
+        <p className="text-sm text-slate-600">
           View cash, MoMo, and bank assets, expenses, and net balance, or open Contributions and
           Expenses.
         </p>
       </div>
 
       {/* Period Filter Bar */}
-      <div className="bg-white rounded-xl border border-emerald-100 p-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
             { key: "all", label: "All Time" },
@@ -269,7 +269,7 @@ export default function FinanceTab({
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
                   active
                     ? "bg-emerald-700 text-white"
-                    : "bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
+                    : "bg-slate-100 text-slate-800 hover:bg-slate-200/70"
                 }`}
               >
                 {item.label}
@@ -280,19 +280,19 @@ export default function FinanceTab({
 
         {(activePreset === "custom" || activeStart || activeEnd) && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label className="text-emerald-800 font-medium">From</label>
+            <label className="text-slate-600 font-medium">From</label>
             <input
               type="date"
               value={activeStart}
               onChange={(e) => handleCustomDateChange(e.target.value, activeEnd)}
-              className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs bg-white text-emerald-950"
+              className="border border-slate-200 rounded-lg px-2.5 py-1 text-xs bg-white text-slate-900"
             />
-            <label className="text-emerald-800 font-medium">To</label>
+            <label className="text-slate-600 font-medium">To</label>
             <input
               type="date"
               value={activeEnd}
               onChange={(e) => handleCustomDateChange(activeStart, e.target.value)}
-              className="border border-emerald-200 rounded-lg px-2.5 py-1 text-xs bg-white text-emerald-950"
+              className="border border-slate-200 rounded-lg px-2.5 py-1 text-xs bg-white text-slate-900"
             />
           </div>
         )}
@@ -306,23 +306,23 @@ export default function FinanceTab({
 
       {/* Financial Overview */}
       <div className="space-y-3">
-        <h3 className="text-base font-bold text-emerald-950">Financial Overview</h3>
+        <h3 className="text-base font-bold text-slate-900">Financial Overview</h3>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Total Inflow */}
-          <div className="bg-white rounded-2xl border border-emerald-100/90 p-5 flex flex-col justify-between min-h-[136px] shadow-2xs">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[136px] shadow-2xs">
             <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
                 <InflowArrowIcon />
               </span>
-              <span className="text-sm font-semibold text-emerald-950">Total Inflow</span>
+              <span className="text-sm font-semibold text-slate-900">Total Inflow</span>
             </div>
 
             <div className="mt-4 flex items-baseline gap-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 {currency}
               </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-emerald-950 leading-none">
+              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
                 {formatAmountNumber(totalInflow)}
               </span>
             </div>
@@ -331,19 +331,19 @@ export default function FinanceTab({
           </div>
 
           {/* Total Outflow */}
-          <div className="bg-white rounded-2xl border border-emerald-100/90 p-5 flex flex-col justify-between min-h-[136px] shadow-2xs">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[136px] shadow-2xs">
             <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200/70 flex items-center justify-center shrink-0">
                 <OutflowArrowIcon />
               </span>
-              <span className="text-sm font-semibold text-emerald-950">Total Outflow</span>
+              <span className="text-sm font-semibold text-slate-900">Total Outflow</span>
             </div>
 
             <div className="mt-4 flex items-baseline gap-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 {currency}
               </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-emerald-950 leading-none">
+              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
                 {formatAmountNumber(totalOutflow)}
               </span>
             </div>
@@ -403,23 +403,23 @@ export default function FinanceTab({
 
       {/* Assets & Inflow Channels */}
       <div className="space-y-3">
-        <h3 className="text-base font-bold text-emerald-950">Assets & Inflow Channels</h3>
+        <h3 className="text-base font-bold text-slate-900">Assets & Inflow Channels</h3>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Cash */}
-          <div className="bg-white rounded-2xl border border-emerald-100/90 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
             <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
                 <CashBillIcon />
               </span>
-              <span className="text-sm font-semibold text-emerald-950">Cash</span>
+              <span className="text-sm font-semibold text-slate-900">Cash</span>
             </div>
 
             <div className="mt-4 flex items-baseline gap-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 {currency}
               </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-emerald-950 leading-none">
+              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
                 {formatAmountNumber(cashAmount)}
               </span>
             </div>
@@ -430,19 +430,19 @@ export default function FinanceTab({
           </div>
 
           {/* Mobile Money (MoMo) */}
-          <div className="bg-white rounded-2xl border border-emerald-100/90 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
             <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
                 <MobilePhoneIcon />
               </span>
-              <span className="text-sm font-semibold text-emerald-950">Mobile Money (MoMo)</span>
+              <span className="text-sm font-semibold text-slate-900">Mobile Money (MoMo)</span>
             </div>
 
             <div className="mt-4 flex items-baseline gap-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 {currency}
               </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-emerald-950 leading-none">
+              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
                 {formatAmountNumber(momoAmount)}
               </span>
             </div>
@@ -453,19 +453,19 @@ export default function FinanceTab({
           </div>
 
           {/* Bank */}
-          <div className="bg-white rounded-2xl border border-emerald-100/90 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
             <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
                 <BankBuildingIcon />
               </span>
-              <span className="text-sm font-semibold text-emerald-950">Bank</span>
+              <span className="text-sm font-semibold text-slate-900">Bank</span>
             </div>
 
             <div className="mt-4 flex items-baseline gap-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 {currency}
               </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-emerald-950 leading-none">
+              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
                 {formatAmountNumber(bankAmount)}
               </span>
             </div>
@@ -479,12 +479,12 @@ export default function FinanceTab({
 
       {/* Quick Actions */}
       <div className="space-y-3">
-        <h3 className="text-base font-bold text-emerald-950">Quick Actions</h3>
+        <h3 className="text-base font-bold text-slate-900">Quick Actions</h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white rounded-2xl border border-emerald-100/90 p-5 flex flex-col justify-between gap-4 shadow-2xs">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between gap-4 shadow-2xs">
             <div>
-              <h4 className="font-semibold text-base text-emerald-950">Contributions</h4>
+              <h4 className="font-semibold text-base text-slate-900">Contributions</h4>
               <p className="text-xs text-slate-500 mt-1">
                 Record tithes, offerings, and pledges, issue receipts, manage categories, and void
                 erroneous entries.
@@ -501,9 +501,9 @@ export default function FinanceTab({
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-emerald-100/90 p-5 flex flex-col justify-between gap-4 shadow-2xs">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between gap-4 shadow-2xs">
             <div>
-              <h4 className="font-semibold text-base text-emerald-950">Expenses</h4>
+              <h4 className="font-semibold text-base text-slate-900">Expenses</h4>
               <p className="text-xs text-slate-500 mt-1">
                 Track church and branch expenses across cash, MoMo, and bank channels and void
                 erroneous entries.
@@ -513,7 +513,7 @@ export default function FinanceTab({
               <button
                 type="button"
                 onClick={() => onNavigateTab?.("expenses")}
-                className="px-4 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs font-medium hover:bg-emerald-50"
+                className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
               >
                 View Expenses
               </button>

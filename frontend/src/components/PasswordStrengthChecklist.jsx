@@ -17,9 +17,9 @@ export default function PasswordStrengthChecklist({ password, hints = [] }) {
       : "bg-rose-500";
 
   return (
-    <div className="mt-2 rounded-lg border border-emerald-100 bg-emerald-50/40 p-3 space-y-2 text-xs">
+    <div className="mt-2 rounded-lg border border-slate-200/80 bg-slate-50 p-3 space-y-2 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium text-emerald-900">Password strength</span>
+        <span className="font-medium text-slate-700">Password strength</span>
         <span
           className={`font-semibold ${
             evalResult.valid ? "text-emerald-700" : "text-amber-800"
@@ -29,7 +29,7 @@ export default function PasswordStrengthChecklist({ password, hints = [] }) {
         </span>
       </div>
 
-      <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden">
+      <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
         <div
           className={`h-full rounded-full transition-all ${barColor}`}
           style={{ width: `${pct}%` }}
@@ -41,7 +41,7 @@ export default function PasswordStrengthChecklist({ password, hints = [] }) {
           <li
             key={rule.key}
             className={`flex items-center gap-1.5 ${
-              rule.passed ? "text-emerald-800" : "text-emerald-950/65"
+              rule.passed ? "text-emerald-800" : "text-slate-500"
             }`}
           >
             <span className="font-bold">{rule.passed ? "✓" : "•"}</span>

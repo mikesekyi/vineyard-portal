@@ -57,8 +57,8 @@ export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">My Profile & QR Pass</h2>
-          <p className="text-sm text-emerald-800/80">
+          <h2 className="text-xl font-bold text-slate-900">My Profile & QR Pass</h2>
+          <p className="text-sm text-slate-600">
             Your member profile and scannable QR code for event check-ins.
           </p>
         </div>
@@ -74,32 +74,32 @@ export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
       </div>
 
       {!myProfile ? (
-        <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/70">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-sm text-slate-500 shadow-2xs">
           No member profile is linked to this account yet.
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-5">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 pb-4 border-b border-emerald-100">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-5 shadow-2xs">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 pb-4 border-b border-slate-100">
             {(myProfile.qr_payload || myProfile.qr_token) && (
               <img
                 src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
                   myProfile.qr_payload || `VY-MEM:${myProfile.id}:${myProfile.qr_token}`
                 )}`}
                 alt={`QR pass for ${myProfile.first_name} ${myProfile.last_name}`}
-                className="w-40 h-40 rounded-xl border border-emerald-200 bg-white p-2 shrink-0"
+                className="w-40 h-40 rounded-xl border border-slate-200 bg-white p-2 shrink-0"
               />
             )}
             <div className="space-y-2 min-w-0 flex-1">
-              <h3 className="text-lg font-bold text-emerald-950">
+              <h3 className="text-lg font-bold text-slate-900">
                 {myProfile.first_name} {myProfile.last_name}
               </h3>
-              <p className="text-xs text-emerald-700">
+              <p className="text-xs text-slate-600">
                 Branch: {branchNameById?.[String(myProfile.branch_id)] || "Main Branch"} • Status:{" "}
                 {myProfile.membership_status || "active"}
               </p>
               <div>
-                <span className="text-xs text-emerald-700 block">Check-In QR Payload</span>
-                <code className="text-xs bg-emerald-50 text-emerald-950 px-2.5 py-1 rounded inline-block mt-1 break-all">
+                <span className="text-xs text-slate-500 block">Check-In QR Payload</span>
+                <code className="text-xs bg-slate-100 text-slate-900 px-2.5 py-1 rounded inline-block mt-1 break-all">
                   {myProfile.qr_payload ||
                     (myProfile.qr_token ? `VY-MEM:${myProfile.id}:${myProfile.qr_token}` : "—")}
                 </code>
@@ -109,24 +109,28 @@ export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
             <div>
-              <span className="text-xs text-emerald-700 block">Phone</span>
-              <span className="font-medium">{myProfile.phone || "—"}</span>
+              <span className="text-xs text-slate-500 block">Phone</span>
+              <span className="font-medium text-slate-900">{myProfile.phone || "—"}</span>
             </div>
             <div>
-              <span className="text-xs text-emerald-700 block">Email</span>
-              <span className="font-medium break-all">{myProfile.email || "—"}</span>
+              <span className="text-xs text-slate-500 block">Email</span>
+              <span className="font-medium text-slate-900 break-all">
+                {myProfile.email || "—"}
+              </span>
             </div>
             <div>
-              <span className="text-xs text-emerald-700 block">Gender</span>
-              <span className="font-medium">{myProfile.gender || "—"}</span>
+              <span className="text-xs text-slate-500 block">Gender</span>
+              <span className="font-medium text-slate-900">{myProfile.gender || "—"}</span>
             </div>
             <div>
-              <span className="text-xs text-emerald-700 block">Date of Birth</span>
-              <span className="font-medium">{myProfile.date_of_birth || "—"}</span>
+              <span className="text-xs text-slate-500 block">Date of Birth</span>
+              <span className="font-medium text-slate-900">
+                {myProfile.date_of_birth || "—"}
+              </span>
             </div>
             <div className="sm:col-span-2">
-              <span className="text-xs text-emerald-700 block">Address</span>
-              <span className="font-medium">{myProfile.address || "—"}</span>
+              <span className="text-xs text-slate-500 block">Address</span>
+              <span className="font-medium text-slate-900">{myProfile.address || "—"}</span>
             </div>
           </div>
         </div>
@@ -146,8 +150,8 @@ export function MyContributionsTab({
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-emerald-950">My Contributions</h2>
-        <p className="text-sm text-emerald-800/80">Your personal giving history and receipts.</p>
+        <h2 className="text-xl font-bold text-slate-900">My Contributions</h2>
+        <p className="text-sm text-slate-600">Your personal giving history and receipts.</p>
       </div>
 
       {contribMsg && (
@@ -159,7 +163,7 @@ export function MyContributionsTab({
       {/* Mobile Contribution Cards */}
       <div className="md:hidden space-y-2.5">
         {(myContributions || []).length === 0 ? (
-          <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
+          <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
             No personal contributions found yet.
           </div>
         ) : (
@@ -173,17 +177,17 @@ export function MyContributionsTab({
             return (
               <div
                 key={c.id}
-                className="bg-white rounded-xl border border-emerald-100 p-4 space-y-2.5 shadow-2xs"
+                className="bg-white rounded-xl border border-slate-200/80 p-4 space-y-2.5 shadow-2xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="font-semibold text-sm text-emerald-950">{catLabel}</div>
-                    <div className="text-xs text-emerald-700 mt-0.5">
+                    <div className="font-semibold text-sm text-slate-900">{catLabel}</div>
+                    <div className="text-xs text-slate-600 mt-0.5">
                       {c.transaction_date} • <span className="capitalize">{c.payment_method}</span>
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="font-bold text-sm text-emerald-950">
+                    <div className="font-bold text-sm text-slate-900">
                       {formatMoney(c.amount, currCode)}
                     </div>
                     <span className="inline-block mt-1 text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 capitalize">
@@ -197,7 +201,7 @@ export function MyContributionsTab({
                     <button
                       type="button"
                       onClick={() => onOpenPrintableReceipt(c, matchedReceipt)}
-                      className="w-full py-2 px-3 rounded-lg border border-emerald-200 bg-white text-emerald-950 text-xs font-medium hover:bg-emerald-50"
+                      className="w-full py-2 px-3 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                     >
                       {matchedReceipt.receipt_number || "View Receipt"}
                     </button>
@@ -210,9 +214,9 @@ export function MyContributionsTab({
       </div>
 
       {/* Desktop Contributions Table */}
-      <div className="hidden md:block bg-white rounded-xl border border-emerald-100 overflow-x-auto">
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200/80 overflow-x-auto shadow-2xs">
         <table className="w-full text-left text-sm">
-          <thead className="bg-emerald-50/70 border-b border-emerald-100 text-xs text-emerald-900">
+          <thead className="bg-slate-50 border-b border-slate-200/80 text-xs text-slate-700">
             <tr>
               <th className="py-3 px-4 whitespace-nowrap">Date</th>
               <th className="py-3 px-4 whitespace-nowrap">Category</th>
@@ -222,10 +226,10 @@ export function MyContributionsTab({
               <th className="py-3 px-4 text-right whitespace-nowrap">Receipt</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-emerald-50">
+          <tbody className="divide-y divide-slate-100">
             {(myContributions || []).length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-6 px-4 text-center text-emerald-800/70">
+                <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
                   No personal contributions found yet.
                 </td>
               </tr>
@@ -236,27 +240,31 @@ export function MyContributionsTab({
                   (myReceipts || []).find((r) => String(r.contribution_id) === String(c.id));
                 const currCode = getBranchCurrency(c.branch_id, c.currency);
                 return (
-                  <tr key={c.id} className="hover:bg-emerald-50/40">
-                    <td className="py-3 px-4 whitespace-nowrap">{c.transaction_date}</td>
-                    <td className="py-3 px-4 whitespace-nowrap">
+                  <tr key={c.id} className="hover:bg-slate-50/80">
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                      {c.transaction_date}
+                    </td>
+                    <td className="py-3 px-4 text-slate-900 whitespace-nowrap">
                       {c.category_name || categoryNameById?.[String(c.category_id)] || "—"}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap">{c.payment_method}</td>
-                    <td className="py-3 px-4 font-medium whitespace-nowrap">
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                      {c.payment_method}
+                    </td>
+                    <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
                       {formatMoney(c.amount, currCode)}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap">{c.status}</td>
+                    <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{c.status}</td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       {matchedReceipt ? (
                         <button
                           type="button"
                           onClick={() => onOpenPrintableReceipt(c, matchedReceipt)}
-                          className="px-2.5 py-1 rounded border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                          className="px-2.5 py-1 rounded border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
                         >
                           {matchedReceipt.receipt_number || "View Receipt"}
                         </button>
                       ) : (
-                        <span className="text-xs text-emerald-700/70">—</span>
+                        <span className="text-xs text-slate-400">—</span>
                       )}
                     </td>
                   </tr>
@@ -550,10 +558,10 @@ export function WelfareTab({
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">
+          <h2 className="text-xl font-bold text-slate-900">
             {showOfficerCaseControls ? "Welfare & Care" : "My Welfare Reports"}
           </h2>
-          <p className="text-sm text-emerald-800/80">
+          <p className="text-sm text-slate-600">
             {showOfficerCaseControls
               ? "Manage welfare cases and truancy follow-ups, view member contact info, and log follow-up notes."
               : "Submit a wellbeing or care report and view updates on your own submissions."}
@@ -575,7 +583,7 @@ export function WelfareTab({
       )}
 
       {showOfficerCaseControls && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
           <div className="flex flex-wrap gap-1.5">
             {[
               { key: "all", label: "All" },
@@ -592,7 +600,7 @@ export function WelfareTab({
                   className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-medium transition ${
                     active
                       ? "bg-emerald-700 text-white"
-                      : "bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
+                      : "bg-slate-100 text-slate-800 hover:bg-slate-200/70"
                   }`}
                 >
                   {tab.label}
@@ -606,14 +614,14 @@ export function WelfareTab({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search member, summary, phone, or department..."
-            className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-emerald-950"
+            className="w-full sm:w-72 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-slate-900"
           />
         </div>
       )}
 
       <div className="space-y-3">
         {filteredReports.length === 0 ? (
-          <div className="bg-white rounded-xl border border-emerald-100 p-8 text-center text-sm text-emerald-800/70">
+          <div className="bg-white rounded-xl border border-slate-200/80 p-8 text-center text-sm text-slate-500 shadow-2xs">
             {showOfficerCaseControls
               ? branchScopedReports.length === 0
                 ? "No welfare reports recorded yet."
@@ -632,14 +640,14 @@ export function WelfareTab({
             return (
               <div
                 key={w.id}
-                className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3.5"
+                className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5 shadow-2xs"
               >
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-2.5">
                   <div className="space-y-1 min-w-0">
-                    <h3 className="text-base font-semibold text-emerald-950 leading-snug">
+                    <h3 className="text-base font-semibold text-slate-900 leading-snug">
                       {w.summary}
                     </h3>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-emerald-800/80">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
                       {showOfficerCaseControls ? (
                         <>
                           <button
@@ -650,18 +658,18 @@ export function WelfareTab({
                             {displayMemberName}
                           </button>
                           {linkedMember?.phone && (
-                            <span className="text-emerald-700/90">• {linkedMember.phone}</span>
+                            <span className="text-slate-500">• {linkedMember.phone}</span>
                           )}
                         </>
                       ) : (
-                        <span className="font-medium text-emerald-900">{displayMemberName}</span>
+                        <span className="font-medium text-slate-900">{displayMemberName}</span>
                       )}
                       {w.department_name && <span>• {w.department_name}</span>}
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <span className="text-[11px] font-mono uppercase px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200/70">
+                    <span className="text-[11px] font-mono uppercase px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
                       {(w.stage || "welfare_officer").replace(/_/g, " ")}
                     </span>
                     <span
@@ -677,16 +685,16 @@ export function WelfareTab({
                 {(w.details || w.welfare_admin_notes) && (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 pt-1">
                     {w.details && (
-                      <div className="rounded-lg bg-emerald-50/40 border border-emerald-100/80 px-3 py-2 text-xs text-emerald-950/90">
-                        <span className="font-semibold text-emerald-900 block mb-0.5">
+                      <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-800">
+                        <span className="font-semibold text-slate-900 block mb-0.5">
                           Details
                         </span>
                         {w.details}
                       </div>
                     )}
                     {w.welfare_admin_notes && (
-                      <div className="rounded-lg bg-emerald-50/70 border border-emerald-100 px-3 py-2 text-xs text-emerald-900 whitespace-pre-line">
-                        <span className="font-semibold text-emerald-950 block mb-0.5">
+                      <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-700 whitespace-pre-line">
+                        <span className="font-semibold text-slate-900 block mb-0.5">
                           Follow-Up / Feedback Log
                         </span>
                         {w.welfare_admin_notes}
@@ -696,11 +704,11 @@ export function WelfareTab({
                 )}
 
                 {showOfficerCaseControls && (
-                  <div className="pt-2.5 border-t border-emerald-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => handleOpenContactModal(w)}
-                      className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-emerald-900 text-xs font-medium hover:bg-emerald-100/70"
+                      className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                     >
                       View Contact
                     </button>
@@ -712,7 +720,7 @@ export function WelfareTab({
                         className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-xs font-medium ${
                           isTakenUp
                             ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/60"
-                            : "border-emerald-300 bg-white text-emerald-950 hover:bg-emerald-50"
+                            : "border-slate-200 bg-white text-slate-900 hover:bg-slate-50"
                         }`}
                       >
                         {isTakenUp ? "Case Taken Up" : "Take Up Case"}
@@ -730,7 +738,7 @@ export function WelfareTab({
                         aria-label={`Status for ${w.summary}`}
                         value={currentStatus}
                         onChange={(e) => handleStatusChangeClick(w, e.target.value)}
-                        className="w-full sm:w-auto border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-emerald-950 font-medium"
+                        className="w-full sm:w-auto border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 font-medium"
                       >
                         <option value="open">Open</option>
                         <option value="no_response">No Response</option>
@@ -746,28 +754,28 @@ export function WelfareTab({
       </div>
 
       {showOfficerCaseControls && contactModalData && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-semibold text-base text-emerald-950">
+                <h3 className="font-semibold text-base text-slate-900">
                   {contactModalData.fullName}
                 </h3>
-                <p className="text-xs text-emerald-700 mt-0.5">
+                <p className="text-xs text-slate-600 mt-0.5">
                   {contactModalData.departmentName} • {contactModalData.branchName}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={closeContactModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Close
               </button>
             </div>
 
             {contactLoading && (
-              <div className="text-xs text-emerald-700">Loading member contact details...</div>
+              <div className="text-xs text-slate-600">Loading member contact details...</div>
             )}
 
             {contactError && (
@@ -777,15 +785,15 @@ export function WelfareTab({
             )}
 
             {contactModalData.unlinked ? (
-              <div className="rounded-lg bg-emerald-50/50 border border-emerald-100 p-3.5 text-xs text-emerald-900">
+              <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3.5 text-xs text-slate-700">
                 This report is not linked to a member profile with stored contact info.
               </div>
             ) : (
               <div className="space-y-3 text-sm">
-                <div className="rounded-lg bg-emerald-50/40 border border-emerald-100 p-3 flex items-center justify-between gap-2">
+                <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 flex items-center justify-between gap-2">
                   <div>
-                    <span className="text-[11px] text-emerald-700 block">Phone</span>
-                    <span className="font-medium text-emerald-950">
+                    <span className="text-[11px] text-slate-500 block">Phone</span>
+                    <span className="font-medium text-slate-900">
                       {contactModalData.phone || "Not provided"}
                     </span>
                   </div>
@@ -799,17 +807,17 @@ export function WelfareTab({
                   )}
                 </div>
 
-                <div className="rounded-lg bg-emerald-50/40 border border-emerald-100 p-3 flex items-center justify-between gap-2">
+                <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <span className="text-[11px] text-emerald-700 block">Email</span>
-                    <span className="font-medium text-emerald-950 break-all">
+                    <span className="text-[11px] text-slate-500 block">Email</span>
+                    <span className="font-medium text-slate-900 break-all">
                       {contactModalData.email || "Not provided"}
                     </span>
                   </div>
                   {contactModalData.email && (
                     <a
                       href={`mailto:${contactModalData.email}`}
-                      className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 shrink-0"
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 shrink-0"
                     >
                       Email
                     </a>
@@ -817,15 +825,15 @@ export function WelfareTab({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="rounded-lg border border-emerald-100 p-3">
-                    <span className="text-emerald-700 block">Membership Status</span>
-                    <span className="font-medium text-emerald-950 capitalize mt-0.5 block">
+                  <div className="rounded-lg border border-slate-200/80 p-3">
+                    <span className="text-slate-500 block">Membership Status</span>
+                    <span className="font-medium text-slate-900 capitalize mt-0.5 block">
                       {contactModalData.membershipStatus || "—"}
                     </span>
                   </div>
-                  <div className="rounded-lg border border-emerald-100 p-3">
-                    <span className="text-emerald-700 block">Address</span>
-                    <span className="font-medium text-emerald-950 mt-0.5 block">
+                  <div className="rounded-lg border border-slate-200/80 p-3">
+                    <span className="text-slate-500 block">Address</span>
+                    <span className="font-medium text-slate-900 mt-0.5 block">
                       {contactModalData.address || "Not provided"}
                     </span>
                   </div>
@@ -847,33 +855,33 @@ export function WelfareTab({
       )}
 
       {showOfficerCaseControls && feedbackReport && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={handleSubmitFeedback}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-lg w-full p-4 sm:p-6 space-y-4"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-lg w-full p-4 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="font-semibold text-base text-emerald-950">
+                <h3 className="font-semibold text-base text-slate-900">
                   Log Member Feedback & Case Status
                 </h3>
-                <p className="text-xs text-emerald-700 mt-0.5">{feedbackReport.summary}</p>
+                <p className="text-xs text-slate-600 mt-0.5">{feedbackReport.summary}</p>
               </div>
               <button
                 type="button"
                 onClick={closeFeedbackModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Report Status</label>
+              <label className="block text-xs font-medium text-slate-700">Report Status</label>
               <select
                 value={feedbackStatusInput}
                 onChange={(e) => setFeedbackStatusInput(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
               >
                 <option value="open">Open</option>
                 <option value="no_response">No Response</option>
@@ -882,7 +890,7 @@ export function WelfareTab({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Member Feedback / Follow-Up Notes
               </label>
               <textarea
@@ -890,7 +898,7 @@ export function WelfareTab({
                 value={feedbackInput}
                 onChange={(e) => setFeedbackInput(e.target.value)}
                 placeholder="Record what the member shared or follow-up details..."
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
@@ -898,7 +906,7 @@ export function WelfareTab({
               <button
                 type="button"
                 onClick={closeFeedbackModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -914,17 +922,17 @@ export function WelfareTab({
       )}
 
       {welfareModalOpen && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onCreateWelfareReport}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">Submit Welfare Report</h3>
+              <h3 className="font-semibold text-base text-slate-900">Submit Welfare Report</h3>
               <button
                 type="button"
                 onClick={onCloseWelfareModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
@@ -932,23 +940,23 @@ export function WelfareTab({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {lockedBranchId ? (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <input
                     type="text"
                     readOnly
                     aria-readonly="true"
                     value={lockedBranchDisplayName}
-                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                    className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
                   />
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <select
                     required
                     value={welfareBranchId}
                     onChange={(e) => onChangeWelfareBranchId(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
                     {(branches || []).map((b) => (
                       <option key={b.id} value={b.id}>
@@ -959,13 +967,13 @@ export function WelfareTab({
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Member (Optional)
                 </label>
                 <select
                   value={welfareMemberId}
                   onChange={(e) => onChangeWelfareMemberId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">General / Unlinked</option>
                   {(members || []).map((m) => (
@@ -976,13 +984,13 @@ export function WelfareTab({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Wellbeing Status
                 </label>
                 <select
                   value={wellbeingStatus}
                   onChange={(e) => onChangeWellbeingStatus(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="needs_support">Needs Support</option>
                   <option value="okay">Okay</option>
@@ -991,32 +999,32 @@ export function WelfareTab({
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Summary</label>
+              <label className="block text-xs font-medium text-slate-700">Summary</label>
               <input
                 type="text"
                 required
                 value={welfareSummary}
                 onChange={(e) => onChangeWelfareSummary(e.target.value)}
                 placeholder="Brief summary of welfare need or update"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Details (Optional)
               </label>
               <textarea
                 rows={2}
                 value={welfareDetails}
                 onChange={(e) => onChangeWelfareDetails(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               <button
                 type="button"
                 onClick={onCloseWelfareModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -1229,47 +1237,47 @@ export function BranchesTab({
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-emerald-950">Branches & Settings</h2>
-        <p className="text-sm text-emerald-800/80">
+        <h2 className="text-xl font-bold text-slate-900">Branches & Settings</h2>
+        <p className="text-sm text-slate-600">
           Manage church branches, currencies, and branch timezones, plus your organization profile.
         </p>
       </div>
 
       {/* Read-Only Subscription Summary */}
-      <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-semibold text-base text-emerald-950">Subscription Status</h3>
-            <p className="text-xs text-emerald-800/80">
+            <h3 className="font-semibold text-base text-slate-900">Subscription Status</h3>
+            <p className="text-xs text-slate-600">
               Read-only overview of your organization plan and billing cycle.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 capitalize">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-900 border border-slate-200 capitalize">
               Plan: {planLabel}
             </span>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-950 border border-emerald-200 capitalize">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 capitalize">
               Status: {statusLabel}
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-emerald-50 text-xs">
-          <div className="rounded-lg bg-emerald-50/40 border border-emerald-100/80 px-3 py-2">
-            <span className="text-emerald-700 block">Billing Cycle</span>
-            <span className="font-semibold text-sm text-emerald-950 capitalize mt-0.5 block">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 text-xs">
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2">
+            <span className="text-slate-500 block">Billing Cycle</span>
+            <span className="font-semibold text-sm text-slate-900 capitalize mt-0.5 block">
               {cycleLabel}
             </span>
           </div>
-          <div className="rounded-lg bg-emerald-50/40 border border-emerald-100/80 px-3 py-2">
-            <span className="text-emerald-700 block">Cycle Start</span>
-            <span className="font-semibold text-sm text-emerald-950 mt-0.5 block">
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2">
+            <span className="text-slate-500 block">Cycle Start</span>
+            <span className="font-semibold text-sm text-slate-900 mt-0.5 block">
               {cycleStartLabel}
             </span>
           </div>
-          <div className="rounded-lg bg-emerald-50/40 border border-emerald-100/80 px-3 py-2">
-            <span className="text-emerald-700 block">Cycle End</span>
-            <span className="font-semibold text-sm text-emerald-950 mt-0.5 block">
+          <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2">
+            <span className="text-slate-500 block">Cycle End</span>
+            <span className="font-semibold text-sm text-slate-900 mt-0.5 block">
               {cycleEndLabel}
             </span>
           </div>
@@ -1285,22 +1293,22 @@ export function BranchesTab({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <form
           onSubmit={onSaveChurchSettings}
-          className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3"
+          className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs"
         >
-          <h3 className="font-semibold text-base text-emerald-950">Organization Settings</h3>
+          <h3 className="font-semibold text-base text-slate-900">Organization Settings</h3>
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Church Name</label>
+            <label className="block text-xs font-medium text-slate-700">Church Name</label>
             <input
               type="text"
               required
               value={churchNameInput}
               onChange={(e) => onChangeChurchNameInput(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Default Currency
               </label>
               <input
@@ -1308,15 +1316,15 @@ export function BranchesTab({
                 required
                 value={churchCurrencyInput}
                 onChange={(e) => onChangeChurchCurrencyInput(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Default Timezone</label>
+              <label className="block text-xs font-medium text-slate-700">Default Timezone</label>
               <select
                 value={churchTimezoneInput || "Africa/Accra"}
                 onChange={(e) => onChangeChurchTimezoneInput(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
               >
                 {orgTzOptions.map((tz) => (
                   <option key={tz} value={tz}>
@@ -1327,21 +1335,21 @@ export function BranchesTab({
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Address</label>
+            <label className="block text-xs font-medium text-slate-700">Address</label>
             <input
               type="text"
               value={churchAddressInput}
               onChange={(e) => onChangeChurchAddressInput(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Phone</label>
+            <label className="block text-xs font-medium text-slate-700">Phone</label>
             <input
               type="text"
               value={churchPhoneInput}
               onChange={(e) => onChangeChurchPhoneInput(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
           <button
@@ -1354,38 +1362,38 @@ export function BranchesTab({
 
         <form
           onSubmit={onCreateBranch}
-          className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3"
+          className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs"
         >
-          <h3 className="font-semibold text-base text-emerald-950">Create Branch</h3>
+          <h3 className="font-semibold text-base text-slate-900">Create Branch</h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-emerald-800">Branch Name</label>
+              <label className="block text-xs font-medium text-slate-700">Branch Name</label>
               <input
                 type="text"
                 required
                 value={newBranchName}
                 onChange={(e) => onChangeNewBranchName(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Currency</label>
+              <label className="block text-xs font-medium text-slate-700">Currency</label>
               <input
                 type="text"
                 required
                 value={newBranchCurrency}
                 onChange={(e) => onChangeNewBranchCurrency(e.target.value)}
                 placeholder="GHS, USD, GBP"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Branch Timezone</label>
+            <label className="block text-xs font-medium text-slate-700">Branch Timezone</label>
             <select
               value={effectiveNewTz}
               onChange={(e) => handleNewTzChange(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
             >
               <option value="">
                 Use Organization Default ({churchTimezoneInput || "Africa/Accra"})
@@ -1398,24 +1406,24 @@ export function BranchesTab({
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Address</label>
+            <label className="block text-xs font-medium text-slate-700">Address</label>
             <input
               type="text"
               value={newBranchAddress}
               onChange={(e) => onChangeNewBranchAddress(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Phone</label>
+            <label className="block text-xs font-medium text-slate-700">Phone</label>
             <input
               type="text"
               value={newBranchPhone}
               onChange={(e) => onChangeNewBranchPhone(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
-          <label className="flex items-center gap-2 text-xs text-emerald-900">
+          <label className="flex items-center gap-2 text-xs text-slate-700">
             <input
               type="checkbox"
               checked={newBranchIsMain}
@@ -1432,11 +1440,11 @@ export function BranchesTab({
         </form>
       </div>
 
-      <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
-        <h3 className="font-semibold text-base text-emerald-950">
+      <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs">
+        <h3 className="font-semibold text-base text-slate-900">
           Branches, Currencies & Timezones
         </h3>
-        <div className="divide-y divide-emerald-100 text-sm">
+        <div className="divide-y divide-slate-100 text-sm">
           {(branches || []).map((b) => {
             const bCurr = (b.currency || churchCurrencyInput || "GHS").toUpperCase();
             const bTz = b.timezone || churchTimezoneInput || "Africa/Accra";
@@ -1446,15 +1454,15 @@ export function BranchesTab({
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-emerald-950">{b.name}</span>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">
+                      <span className="font-semibold text-slate-900">{b.name}</span>
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">
                         {bCurr}
                       </span>
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 break-all">
+                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 break-all">
                         {bTz}
                       </span>
                       {b.is_main && (
-                        <span className="text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                        <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                           Main Branch
                         </span>
                       )}
@@ -1469,7 +1477,7 @@ export function BranchesTab({
                       </span>
                     </div>
                     {(b.address || b.phone) && (
-                      <div className="text-xs text-emerald-700 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
+                      <div className="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
                         {b.address && <span>{b.address}</span>}
                         {b.address && b.phone && <span>•</span>}
                         {b.phone && <span>{b.phone}</span>}
@@ -1481,7 +1489,7 @@ export function BranchesTab({
                     <button
                       type="button"
                       onClick={() => handleStartEdit(b)}
-                      className="w-full sm:w-auto px-3 py-1.5 sm:py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50 shrink-0"
+                      className="w-full sm:w-auto px-3 py-1.5 sm:py-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50 shrink-0"
                     >
                       Edit Branch
                     </button>
@@ -1491,11 +1499,11 @@ export function BranchesTab({
                 {isEditingRow && (
                   <form
                     onSubmit={handleSaveBranchEdit}
-                    className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3"
+                    className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-3"
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">
+                        <label className="block text-xs font-medium text-slate-700">
                           Branch Name
                         </label>
                         <input
@@ -1503,21 +1511,21 @@ export function BranchesTab({
                           required
                           value={effectiveEditName}
                           onChange={(e) => handleEditNameChange(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                          className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">Phone</label>
+                        <label className="block text-xs font-medium text-slate-700">Phone</label>
                         <input
                           type="text"
                           value={effectiveEditPhone}
                           onChange={(e) => handleEditPhoneChange(e.target.value)}
                           placeholder="Optional phone"
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                          className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">
+                        <label className="block text-xs font-medium text-slate-700">
                           Currency
                         </label>
                         <input
@@ -1525,14 +1533,14 @@ export function BranchesTab({
                           required
                           value={effectiveEditCurrency}
                           onChange={(e) => handleEditCurrencyChange(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white uppercase"
+                          className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white uppercase"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">
+                        <label className="block text-xs font-medium text-slate-700">
                           Address
                         </label>
                         <input
@@ -1540,18 +1548,18 @@ export function BranchesTab({
                           value={effectiveEditAddress}
                           onChange={(e) => handleEditAddressChange(e.target.value)}
                           placeholder="Optional address"
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                          className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">
+                        <label className="block text-xs font-medium text-slate-700">
                           Timezone
                         </label>
                         <select
                           aria-label={`Timezone for ${b.name}`}
                           value={effectiveEditTz}
                           onChange={(e) => handleEditTzChange(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                          className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                         >
                           <option value="">
                             Org Default ({churchTimezoneInput || "Africa/Accra"})
@@ -1564,12 +1572,12 @@ export function BranchesTab({
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-emerald-800">Status</label>
+                        <label className="block text-xs font-medium text-slate-700">Status</label>
                         <select
                           aria-label={`Status for ${b.name}`}
                           value={effectiveEditStatus}
                           onChange={(e) => handleEditStatusChange(e.target.value)}
-                          className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                          className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                         >
                           <option value="active">active</option>
                           <option value="inactive">inactive</option>
@@ -1578,7 +1586,7 @@ export function BranchesTab({
                     </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-                      <label className="inline-flex items-center gap-2 text-xs text-emerald-900">
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-700">
                         <input
                           type="checkbox"
                           checked={Boolean(effectiveEditIsMain)}
@@ -1591,7 +1599,7 @@ export function BranchesTab({
                         <button
                           type="button"
                           onClick={handleCancelEdit}
-                          className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-emerald-200 bg-white text-xs"
+                          className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
                         >
                           Cancel
                         </button>
@@ -1632,8 +1640,8 @@ export function ReportsTab({
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">Reports & Audits</h2>
-          <p className="text-sm text-emerald-800/80">
+          <h2 className="text-xl font-bold text-slate-900">Reports & Audits</h2>
+          <p className="text-sm text-slate-600">
             Run contribution reports by period, download CSV exports, and inspect audit logs.
           </p>
         </div>
@@ -1642,14 +1650,14 @@ export function ReportsTab({
             <button
               type="button"
               onClick={() => onDownloadCsv("/api/exports/contributions.csv", "contributions.csv")}
-              className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 hover:bg-slate-50"
             >
               Export Contributions CSV
             </button>
             <button
               type="button"
               onClick={() => onDownloadCsv("/api/exports/audit-logs.csv", "audit-logs.csv")}
-              className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-medium hover:bg-emerald-50"
+              className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 hover:bg-slate-50"
             >
               Export Audit Logs CSV
             </button>
@@ -1658,17 +1666,19 @@ export function ReportsTab({
       </div>
 
       {reportMsg && (
-        <div className="p-3 rounded-lg bg-rose-50 text-rose-700 text-sm">{reportMsg}</div>
+        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+          {reportMsg}
+        </div>
       )}
 
       {hasReportsView && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h3 className="font-semibold text-base text-emerald-950">Contribution Report</h3>
+            <h3 className="font-semibold text-base text-slate-900">Contribution Report</h3>
             <select
               value={reportType}
               onChange={(e) => onChangeReportType(e.target.value)}
-              className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+              className="w-full sm:w-auto border border-slate-200 rounded-lg px-3 py-1.5 text-sm bg-white"
             >
               <option value="daily">Daily</option>
               <option value="weekly">Weekly (Sun–Sat)</option>
@@ -1679,23 +1689,23 @@ export function ReportsTab({
               <option value="voided">Voided Entries</option>
             </select>
           </div>
-          <pre className="bg-emerald-50/40 border border-emerald-100 rounded-lg p-3 text-xs overflow-x-auto">
+          <pre className="bg-slate-50 border border-slate-200/80 text-slate-800 rounded-lg p-3 text-xs overflow-x-auto">
             {JSON.stringify(reportResult, null, 2)}
           </pre>
         </div>
       )}
 
       {hasAuditView && (
-        <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
+        <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-3 shadow-2xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h3 className="font-semibold text-base text-emerald-950">Audit Logs</h3>
+            <h3 className="font-semibold text-base text-slate-900">Audit Logs</h3>
             <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
               <input
                 type="text"
                 value={auditFilter}
                 onChange={(e) => onChangeAuditFilter(e.target.value)}
                 placeholder="Filter by action (e.g., member.updated)"
-                className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+                className="w-full sm:w-auto border border-slate-200 rounded-lg px-3 py-1.5 text-xs"
               />
               <button
                 type="button"
@@ -1707,9 +1717,9 @@ export function ReportsTab({
             </div>
           </div>
 
-          <div className="divide-y divide-emerald-50 text-xs">
+          <div className="divide-y divide-slate-100 text-xs">
             {(auditLogs || []).length === 0 ? (
-              <p className="py-4 text-emerald-800/70">No audit log entries found.</p>
+              <p className="py-4 text-slate-500">No audit log entries found.</p>
             ) : (
               auditLogs.map((log) => (
                 <div
@@ -1717,12 +1727,12 @@ export function ReportsTab({
                   className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3"
                 >
                   <div>
-                    <span className="font-semibold text-emerald-950">{log.action}</span>
-                    <span className="text-emerald-700 block sm:inline sm:ml-2">
+                    <span className="font-semibold text-slate-900">{log.action}</span>
+                    <span className="text-slate-500 block sm:inline sm:ml-2">
                       {log.table_name || "system"} • {log.created_at}
                     </span>
                   </div>
-                  <span className="text-emerald-800/80 break-all sm:truncate sm:max-w-md">
+                  <span className="text-slate-600 break-all sm:truncate sm:max-w-md">
                     {log.new_value ? JSON.stringify(log.new_value) : ""}
                   </span>
                 </div>
@@ -1780,8 +1790,8 @@ export function AnnouncementsTab({
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-emerald-950">Newsletter & Announcements</h2>
-          <p className="text-sm text-emerald-800/80">
+          <h2 className="text-xl font-bold text-slate-900">Newsletter & Announcements</h2>
+          <p className="text-sm text-slate-600">
             Scriptures, church fliers, and updates for the congregation. Everyone can like and
             comment.
           </p>
@@ -1790,7 +1800,7 @@ export function AnnouncementsTab({
           <select
             value={categoryFilter}
             onChange={(e) => onChangeCategoryFilter(e.target.value)}
-            className="w-full sm:w-auto border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
+            className="w-full sm:w-auto border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
           >
             <option value="all">All Posts</option>
             <option value="newsletter">Newsletter</option>
@@ -1817,13 +1827,13 @@ export function AnnouncementsTab({
       )}
 
       {postModalOpen && canEditAnnouncements && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={onSaveAnnouncement}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">
+              <h3 className="font-semibold text-base text-slate-900">
                 {editingPostId
                   ? "Edit Post / Flier / Scripture"
                   : "Post Scripture, Flier, or Newsletter"}
@@ -1831,7 +1841,7 @@ export function AnnouncementsTab({
               <button
                 type="button"
                 onClick={onClosePostModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
@@ -1839,11 +1849,11 @@ export function AnnouncementsTab({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Post Type</label>
+                <label className="block text-xs font-medium text-slate-700">Post Type</label>
                 <select
                   value={postCategory}
                   onChange={(e) => onChangePostCategory(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="announcement">Announcement</option>
                   <option value="newsletter">Newsletter</option>
@@ -1853,7 +1863,7 @@ export function AnnouncementsTab({
               </div>
               {lockedBranchId ? (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">
+                  <label className="block text-xs font-medium text-slate-700">
                     Branch Scope
                   </label>
                   <input
@@ -1861,18 +1871,18 @@ export function AnnouncementsTab({
                     readOnly
                     aria-readonly="true"
                     value={lockedBranchDisplayName}
-                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                    className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
                   />
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">
+                  <label className="block text-xs font-medium text-slate-700">
                     Branch Scope (Optional)
                   </label>
                   <select
                     value={postBranchId}
                     onChange={(e) => onChangePostBranchId(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
                     <option value="">All Branches (Church-Wide)</option>
                     {(branches || []).map((b) => (
@@ -1884,21 +1894,21 @@ export function AnnouncementsTab({
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Title</label>
+                <label className="block text-xs font-medium text-slate-700">Title</label>
                 <input
                   type="text"
                   required
                   value={postTitle}
                   onChange={(e) => onChangePostTitle(e.target.value)}
                   placeholder="e.g., Sunday Revival & Weekly Word"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Scripture Reference
                 </label>
                 <input
@@ -1906,11 +1916,11 @@ export function AnnouncementsTab({
                   value={scriptureRef}
                   onChange={(e) => onChangeScriptureRef(e.target.value)}
                   placeholder="e.g., Psalm 23:1-3"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Flier Image URL or Upload
                 </label>
                 <div className="mt-1 flex flex-col sm:flex-row gap-2">
@@ -1919,7 +1929,7 @@ export function AnnouncementsTab({
                     value={flierUrl}
                     onChange={(e) => onChangeFlierUrl(e.target.value)}
                     placeholder="https://... or upload image"
-                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm"
                   />
                   <input
                     type="file"
@@ -1932,7 +1942,7 @@ export function AnnouncementsTab({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Scripture Passage (Optional)
               </label>
               <textarea
@@ -1940,12 +1950,12 @@ export function AnnouncementsTab({
                 value={scriptureText}
                 onChange={(e) => onChangeScriptureText(e.target.value)}
                 placeholder="Paste scripture verse text..."
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Message / Newsletter Body
               </label>
               <textarea
@@ -1954,7 +1964,7 @@ export function AnnouncementsTab({
                 value={postBody}
                 onChange={(e) => onChangePostBody(e.target.value)}
                 placeholder="Write announcement or newsletter details..."
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
@@ -1962,7 +1972,7 @@ export function AnnouncementsTab({
               <button
                 type="button"
                 onClick={onClosePostModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -1979,29 +1989,29 @@ export function AnnouncementsTab({
 
       <div className="space-y-4">
         {(announcements || []).length === 0 ? (
-          <div className="bg-white rounded-xl border border-emerald-100 p-6 text-sm text-emerald-800/70">
+          <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-sm text-slate-500 shadow-2xs">
             No announcements or newsletter posts yet.
           </div>
         ) : (
           announcements.map((post) => (
             <article
               key={post.id}
-              className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
+              className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs"
             >
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div>
-                  <span className="inline-block text-xs uppercase font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                  <span className="inline-block text-xs uppercase font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
                     {post.category}
                   </span>
-                  <h3 className="text-lg font-bold mt-1 text-emerald-950">{post.title}</h3>
-                  <p className="text-xs text-emerald-700">Posted by {post.author_name}</p>
+                  <h3 className="text-lg font-bold mt-1 text-slate-900">{post.title}</h3>
+                  <p className="text-xs text-slate-500">Posted by {post.author_name}</p>
                 </div>
                 {canEditAnnouncements && (
                   <div className="flex gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => onStartEditingPost(post)}
-                      className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-emerald-200 text-xs font-medium hover:bg-emerald-50"
+                      className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
                     >
                       Edit
                     </button>
@@ -2017,20 +2027,20 @@ export function AnnouncementsTab({
               </div>
 
               {(post.scripture_reference || post.scripture_text) && (
-                <blockquote className="border-l-4 border-emerald-500 bg-emerald-50/50 p-3 rounded-r-lg">
+                <blockquote className="border-l-4 border-emerald-500 bg-slate-50 p-3 rounded-r-lg">
                   {post.scripture_reference && (
                     <div className="text-xs font-bold text-emerald-800 mb-1">
                       {post.scripture_reference}
                     </div>
                   )}
                   {post.scripture_text && (
-                    <p className="text-sm italic text-emerald-950">{post.scripture_text}</p>
+                    <p className="text-sm italic text-slate-900">{post.scripture_text}</p>
                   )}
                 </blockquote>
               )}
 
               {post.flier_url && (
-                <div className="rounded-lg overflow-hidden border border-emerald-100 bg-emerald-50/30">
+                <div className="rounded-lg overflow-hidden border border-slate-200/80 bg-slate-50">
                   <img
                     src={post.flier_url}
                     alt={post.title}
@@ -2039,30 +2049,30 @@ export function AnnouncementsTab({
                 </div>
               )}
 
-              <p className="text-sm text-emerald-950/90 whitespace-pre-line">{post.body}</p>
+              <p className="text-sm text-slate-800 whitespace-pre-line">{post.body}</p>
 
-              <div className="pt-2 border-t border-emerald-100 flex items-center gap-4">
+              <div className="pt-2 border-t border-slate-100 flex items-center gap-4">
                 <button
                   type="button"
                   onClick={() => onToggleLike(post.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
                     post.liked_by_me
                       ? "bg-emerald-600 border-emerald-600 text-white"
-                      : "bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-50"
+                      : "bg-white border-slate-200 text-slate-800 hover:bg-slate-50"
                   }`}
                 >
                   {post.liked_by_me ? "Liked" : "Like"} ({post.likes_count})
                 </button>
-                <span className="text-xs text-emerald-700">
+                <span className="text-xs text-slate-500">
                   {post.comments?.length || 0} comments
                 </span>
               </div>
 
               <div className="space-y-2 pt-2">
                 {(post.comments || []).map((c) => (
-                  <div key={c.id} className="bg-emerald-50/50 rounded-lg px-3 py-2 text-xs">
-                    <span className="font-semibold text-emerald-950">{c.author_name}: </span>
-                    <span className="text-emerald-900">{c.content}</span>
+                  <div key={c.id} className="bg-slate-50 rounded-lg px-3 py-2 text-xs">
+                    <span className="font-semibold text-slate-900">{c.author_name}: </span>
+                    <span className="text-slate-700">{c.content}</span>
                   </div>
                 ))}
 
@@ -2075,7 +2085,7 @@ export function AnnouncementsTab({
                     value={commentDrafts?.[post.id] || ""}
                     onChange={(e) => onChangeCommentDraft(post.id, e.target.value)}
                     placeholder="Write a comment..."
-                    className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs"
+                    className="flex-1 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs"
                   />
                   <button
                     type="submit"
@@ -2121,8 +2131,8 @@ export function RolesTab({
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-emerald-950">Roles & Permissions</h2>
-        <p className="text-sm text-emerald-800/80">
+        <h2 className="text-xl font-bold text-slate-900">Roles & Permissions</h2>
+        <p className="text-sm text-slate-600">
           Assign system roles to users, create custom roles, and configure role permissions.
         </p>
       </div>
@@ -2135,16 +2145,16 @@ export function RolesTab({
 
       <form
         onSubmit={onAssignUserRole}
-        className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
+        className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs"
       >
-        <h3 className="font-semibold text-base text-emerald-950">Assign System Role to User</h3>
+        <h3 className="font-semibold text-base text-slate-900">Assign System Role to User</h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Select User</label>
+            <label className="block text-xs font-medium text-slate-700">Select User</label>
             <select
               value={selectedUserId}
               onChange={(e) => onSelectUserToAssign(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
             >
               {(users || []).length === 0 ? (
                 <option value="">No users loaded</option>
@@ -2165,11 +2175,11 @@ export function RolesTab({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Assign Role</label>
+            <label className="block text-xs font-medium text-slate-700">Assign Role</label>
             <select
               value={selectedUserRoleId}
               onChange={(e) => onChangeSelectedUserRoleId(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
             >
               {(roles || []).map((r) => (
                 <option key={r.id} value={r.id}>
@@ -2193,29 +2203,29 @@ export function RolesTab({
 
       <form
         onSubmit={onCreateCustomRole}
-        className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
+        className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs"
       >
-        <h3 className="font-semibold text-base text-emerald-950">Create Custom Role</h3>
+        <h3 className="font-semibold text-base text-slate-900">Create Custom Role</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Role Name</label>
+            <label className="block text-xs font-medium text-slate-700">Role Name</label>
             <input
               type="text"
               required
               value={newRoleName}
               onChange={(e) => onChangeNewRoleName(e.target.value)}
               placeholder="e.g., media_lead or welfare_officer"
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Description</label>
+            <label className="block text-xs font-medium text-slate-700">Description</label>
             <input
               type="text"
               value={newRoleDesc}
               onChange={(e) => onChangeNewRoleDesc(e.target.value)}
               placeholder="What this role is responsible for"
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
         </div>
@@ -2224,7 +2234,7 @@ export function RolesTab({
           {(allPermissions || []).map((perm) => (
             <label
               key={perm}
-              className="flex items-center gap-2 text-xs bg-emerald-50/50 p-2 rounded border border-emerald-100 break-all"
+              className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 p-2 rounded border border-slate-200/80 break-all"
             >
               <input
                 type="checkbox"
@@ -2246,16 +2256,16 @@ export function RolesTab({
 
       <form
         onSubmit={onSaveRolePermissions}
-        className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4"
+        className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs"
       >
-        <h3 className="font-semibold text-base text-emerald-950">Configure Role Permissions</h3>
+        <h3 className="font-semibold text-base text-slate-900">Configure Role Permissions</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Select Role</label>
+            <label className="block text-xs font-medium text-slate-700">Select Role</label>
             <select
               value={selectedRoleId}
               onChange={(e) => onSelectRoleToEdit(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
             >
               {(roles || []).map((r) => (
                 <option key={r.id} value={r.id}>
@@ -2265,12 +2275,12 @@ export function RolesTab({
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-emerald-800">Description</label>
+            <label className="block text-xs font-medium text-slate-700">Description</label>
             <input
               type="text"
               value={editRoleDesc}
               onChange={(e) => onChangeEditRoleDesc(e.target.value)}
-              className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+              className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
             />
           </div>
         </div>
@@ -2279,7 +2289,7 @@ export function RolesTab({
           {(allPermissions || []).map((perm) => (
             <label
               key={perm}
-              className="flex items-center gap-2 text-xs bg-emerald-50/50 p-2 rounded border border-emerald-100 break-all"
+              className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 p-2 rounded border border-slate-200/80 break-all"
             >
               <input
                 type="checkbox"

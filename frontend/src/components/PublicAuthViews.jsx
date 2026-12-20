@@ -449,17 +449,17 @@ export default function PublicAuthViews({
           className="absolute inset-0 bg-cover bg-center"
           style={{ backgroundImage: `url(${bgImageUrl})` }}
         />
-        <div className="absolute inset-0 bg-emerald-950/50" />
+        <div className="absolute inset-0 bg-slate-950/55" />
 
-        <div className="relative z-10 w-full max-w-lg bg-white/95 backdrop-blur-sm rounded-2xl border border-emerald-100 shadow-xl p-6 space-y-5">
-          <div className="border-b border-emerald-100 pb-4 text-center relative">
-            <h1 className="text-3xl font-extrabold tracking-tight text-emerald-950">
+        <div className="relative z-10 w-full max-w-lg bg-white/95 backdrop-blur-sm rounded-2xl border border-slate-200 shadow-xl p-6 space-y-5">
+          <div className="border-b border-slate-100 pb-4 text-center relative">
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
               {joinHeaderTitle}
             </h1>
             <p className="text-sm font-medium text-emerald-700 mt-1">Member Registration</p>
             <a
               href={`${window.location.origin}${window.location.pathname}`}
-              className="text-xs text-emerald-700 underline inline-block mt-1"
+              className="text-xs text-slate-600 underline inline-block mt-1 hover:text-slate-900"
             >
               Sign In
             </a>
@@ -477,7 +477,7 @@ export default function PublicAuthViews({
                 Welcome, {memberSignupResult.full_name}!
               </div>
               <p className="text-xs text-emerald-800">{memberSignupResult.message}</p>
-              <div className="p-2.5 rounded-lg bg-white border border-emerald-200 break-all text-xs">
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200 break-all text-xs">
                 <a
                   href={memberSignupResult.invite_url}
                   className="font-medium text-emerald-700 underline"
@@ -495,7 +495,7 @@ export default function PublicAuthViews({
                 <button
                   type="button"
                   onClick={() => setMemberSignupResult(null)}
-                  className="text-xs text-emerald-700 underline"
+                  className="text-xs text-slate-600 underline hover:text-slate-900"
                 >
                   Register Another Member
                 </button>
@@ -505,7 +505,7 @@ export default function PublicAuthViews({
             <form onSubmit={handleMemberSelfSignup} className="space-y-3">
               {scopedBranchDisplay && (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">
+                  <label className="block text-xs font-medium text-slate-700">
                     Branch Scope
                   </label>
                   <input
@@ -513,14 +513,14 @@ export default function PublicAuthViews({
                     readOnly
                     aria-readonly="true"
                     value={scopedBranchDisplay}
-                    className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-900 rounded-lg px-3 py-2 text-xs font-mono cursor-not-allowed"
+                    className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-xs font-mono cursor-not-allowed"
                   />
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">First Name</label>
+                  <label className="block text-xs font-medium text-slate-700">First Name</label>
                   <input
                     type="text"
                     required
@@ -528,11 +528,11 @@ export default function PublicAuthViews({
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, first_name: e.target.value }))
                     }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">Last Name</label>
+                  <label className="block text-xs font-medium text-slate-700">Last Name</label>
                   <input
                     type="text"
                     required
@@ -540,14 +540,14 @@ export default function PublicAuthViews({
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, last_name: e.target.value }))
                     }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">Phone Number</label>
+                  <label className="block text-xs font-medium text-slate-700">Phone Number</label>
                   <input
                     type="text"
                     required
@@ -555,11 +555,11 @@ export default function PublicAuthViews({
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, phone: e.target.value }))
                     }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">
+                  <label className="block text-xs font-medium text-slate-700">
                     Email (Optional)
                   </label>
                   <input
@@ -568,14 +568,14 @@ export default function PublicAuthViews({
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, email: e.target.value }))
                     }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">
+                  <label className="block text-xs font-medium text-slate-700">
                     Gender (Optional)
                   </label>
                   <select
@@ -583,7 +583,7 @@ export default function PublicAuthViews({
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, gender: e.target.value }))
                     }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Select gender</option>
                     <option value="male">Male</option>
@@ -591,7 +591,7 @@ export default function PublicAuthViews({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-950">
+                  <label className="block text-xs font-medium text-slate-700">
                     Date of Birth (Optional)
                   </label>
                   <input
@@ -600,19 +600,19 @@ export default function PublicAuthViews({
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, date_of_birth: e.target.value }))
                     }
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-emerald-950">
+                <label className="block text-xs font-medium text-slate-700">
                   Department (Optional)
                 </label>
                 <select
                   value={memberSignupDeptId}
                   onChange={(e) => setMemberSignupDeptId(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="">Select department</option>
                   {memberSignupDepartments.map((dept) => (
@@ -624,7 +624,7 @@ export default function PublicAuthViews({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-emerald-950">
+                <label className="block text-xs font-medium text-slate-700">
                   Residential Address (Optional)
                 </label>
                 <input
@@ -634,7 +634,7 @@ export default function PublicAuthViews({
                     setMemberSignupForm((p) => ({ ...p, address: e.target.value }))
                   }
                   placeholder="Street, suburb, city"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
               </div>
 
@@ -653,28 +653,30 @@ export default function PublicAuthViews({
 
   if (usherParams) {
     return (
-      <div className="min-h-screen bg-emerald-50/40 text-emerald-950 p-4 flex items-center justify-center">
-        <div className="w-full max-w-lg bg-white rounded-2xl border border-emerald-100 shadow-sm p-6 space-y-5">
-          <div className="border-b border-emerald-100 pb-3 flex items-start justify-between gap-2">
+      <div className="min-h-screen bg-slate-50 text-slate-900 p-4 flex items-center justify-center">
+        <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-5">
+          <div className="border-b border-slate-100 pb-3 flex items-start justify-between gap-2">
             <div>
               <span className="text-xs font-semibold uppercase text-emerald-700">
                 {usherEventInfo?.church_name || "The VineYard"} • Usher Check-In
               </span>
-              <h1 className="text-xl font-bold text-emerald-950 mt-0.5">
+              <h1 className="text-xl font-bold text-slate-900 mt-0.5">
                 {usherEventInfo?.title || "Event Gate Check-In"}
               </h1>
               {usherEventInfo && (
-                <p className="text-xs text-emerald-800 mt-0.5">
+                <p className="text-xs text-slate-600 mt-0.5">
                   {usherEventInfo.event_date}
                   {usherEventInfo.department_name ? ` • ${usherEventInfo.department_name}` : ""} •{" "}
-                  <span className="font-semibold">{usherEventInfo.attendance_count ?? 0}</span>{" "}
+                  <span className="font-semibold text-slate-900">
+                    {usherEventInfo.attendance_count ?? 0}
+                  </span>{" "}
                   checked in
                 </p>
               )}
             </div>
             <a
               href={`${window.location.origin}${window.location.pathname}`}
-              className="text-xs text-emerald-700 underline shrink-0"
+              className="text-xs text-slate-600 underline hover:text-slate-900 shrink-0"
             >
               Portal Login
             </a>
@@ -696,11 +698,11 @@ export default function PublicAuthViews({
             <>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-medium text-emerald-800">Status:</label>
+                  <label className="text-xs font-medium text-slate-700">Status:</label>
                   <select
                     value={usherStatus}
                     onChange={(e) => setUsherStatus(e.target.value)}
-                    className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                    className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
                   >
                     <option value="present">Present</option>
                     <option value="late">Late</option>
@@ -735,7 +737,7 @@ export default function PublicAuthViews({
                   value={usherQrInput}
                   onChange={(e) => setUsherQrInput(e.target.value)}
                   placeholder="Scan with camera or hardware scanner..."
-                  className="flex-1 border border-emerald-200 rounded-lg px-3 py-2 text-xs"
+                  className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-xs"
                 />
                 <button
                   type="submit"
@@ -758,11 +760,11 @@ export default function PublicAuthViews({
           className="absolute inset-0 bg-cover bg-center"
           style={{ backgroundImage: `url(${bgImageUrl})` }}
         />
-        <div className="absolute inset-0 bg-emerald-950/45" />
+        <div className="absolute inset-0 bg-slate-950/50" />
 
-        <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-emerald-100 shadow-xl p-6 space-y-5">
-          <div className="border-b border-emerald-100 pb-4 text-center">
-            <h1 className="text-3xl font-extrabold tracking-tight text-emerald-950">
+        <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-slate-200 shadow-xl p-6 space-y-5">
+          <div className="border-b border-slate-100 pb-4 text-center">
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
               The VineYard
             </h1>
             <p className="text-sm font-medium text-emerald-700 mt-1">
@@ -777,12 +779,12 @@ export default function PublicAuthViews({
           )}
 
           <form onSubmit={handleAcceptInvite} className="space-y-4">
-            <p className="text-xs text-emerald-800">
+            <p className="text-xs text-slate-600">
               Create a strong password to activate your member account and access your profile, QR
               pass, and contributions.
             </p>
             <div>
-              <label className="block text-sm font-medium text-emerald-950">New Password</label>
+              <label className="block text-sm font-medium text-slate-900">New Password</label>
               <PasswordInput
                 required
                 minLength={8}
@@ -791,12 +793,12 @@ export default function PublicAuthViews({
                 placeholder="At least 8 characters"
                 autoComplete="new-password"
                 className="mt-1"
-                inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
               />
               <PasswordStrengthChecklist password={invitePassword} />
             </div>
             <div>
-              <label className="block text-sm font-medium text-emerald-950">
+              <label className="block text-sm font-medium text-slate-900">
                 Confirm New Password
               </label>
               <PasswordInput
@@ -807,7 +809,7 @@ export default function PublicAuthViews({
                 placeholder="Re-enter your password"
                 autoComplete="new-password"
                 className="mt-1"
-                inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
+                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
               />
             </div>
             <button
@@ -826,7 +828,7 @@ export default function PublicAuthViews({
                   setInviteError("");
                   onClearInviteToken?.();
                 }}
-                className="text-xs font-medium text-emerald-700 underline"
+                className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
               >
                 Go to Sign In instead
               </button>
@@ -843,11 +845,11 @@ export default function PublicAuthViews({
         className="absolute inset-0 bg-cover bg-center"
         style={{ backgroundImage: `url(${bgImageUrl})` }}
       />
-      <div className="absolute inset-0 bg-emerald-950/45" />
+      <div className="absolute inset-0 bg-slate-950/50" />
 
-      <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-emerald-100 shadow-xl p-6 space-y-5">
-        <div className="border-b border-emerald-100 pb-4 text-center">
-          <h1 className="text-3xl font-extrabold tracking-tight text-emerald-950">
+      <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-slate-200 shadow-xl p-6 space-y-5">
+        <div className="border-b border-slate-100 pb-4 text-center">
+          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
             The VineYard
           </h1>
           <p className="text-sm font-medium text-emerald-700 mt-1">
@@ -875,12 +877,12 @@ export default function PublicAuthViews({
 
         {twoFactorChallengeToken ? (
           <form onSubmit={handleVerifyLoginTwoFactor} className="space-y-4">
-            <p className="text-xs text-emerald-800">
+            <p className="text-xs text-slate-600">
               Enter the 6-digit code from your authenticator app or a recovery code to finish signing
               in.
             </p>
             <div>
-              <label className="block text-sm font-medium text-emerald-950">
+              <label className="block text-sm font-medium text-slate-900">
                 Authenticator / Recovery Code
               </label>
               <input
@@ -890,7 +892,7 @@ export default function PublicAuthViews({
                 value={loginTwoFactorCode}
                 onChange={(e) => setLoginTwoFactorCode(e.target.value)}
                 placeholder="123456"
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none focus:border-emerald-500"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none focus:border-emerald-500"
               />
             </div>
             <button
@@ -909,7 +911,7 @@ export default function PublicAuthViews({
                   setLoginTwoFactorCode("");
                   setAuthError("");
                 }}
-                className="text-xs font-medium text-emerald-700 underline"
+                className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
               >
                 Back to Sign In
               </button>
@@ -919,19 +921,19 @@ export default function PublicAuthViews({
           authMode === "login" && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-emerald-950">Email or Phone</label>
+                <label className="block text-sm font-medium text-slate-900">Email or Phone</label>
                 <input
                   type="text"
                   required
                   disabled={isLoggingIn}
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-emerald-50/50"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
                 />
               </div>
               <div>
                 <div className="flex items-center justify-between">
-                  <label className="block text-sm font-medium text-emerald-950">Password</label>
+                  <label className="block text-sm font-medium text-slate-900">Password</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -953,7 +955,7 @@ export default function PublicAuthViews({
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete="current-password"
                   className="mt-1"
-                  inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-emerald-50/50"
+                  inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
                 />
               </div>
               <button
@@ -965,7 +967,7 @@ export default function PublicAuthViews({
                 <span>{isLoggingIn ? "Signing in..." : "Sign In"}</span>
               </button>
 
-              <p className="text-center text-xs text-emerald-900 pt-1">
+              <p className="text-center text-xs text-slate-600 pt-1">
                 Don&apos;t have an account yet?{" "}
                 <button
                   type="button"
@@ -987,7 +989,7 @@ export default function PublicAuthViews({
           <div className="space-y-4">
             <form onSubmit={handleRequestPasswordReset} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-950">
+                <label className="block text-xs font-medium text-slate-700">
                   Account Email or Phone
                 </label>
                 <input
@@ -996,7 +998,7 @@ export default function PublicAuthViews({
                   value={forgotIdentifier}
                   onChange={(e) => setForgotIdentifier(e.target.value)}
                   placeholder="Enter your email or phone number"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
               </div>
               <button
@@ -1015,21 +1017,21 @@ export default function PublicAuthViews({
 
             <form
               onSubmit={handleResetPassword}
-              className="space-y-3 pt-3 border-t border-emerald-100"
+              className="space-y-3 pt-3 border-t border-slate-100"
             >
               <div>
-                <label className="block text-xs font-medium text-emerald-950">Reset Token</label>
+                <label className="block text-xs font-medium text-slate-700">Reset Token</label>
                 <input
                   type="text"
                   required
                   value={resetTokenInput}
                   onChange={(e) => setResetTokenInput(e.target.value)}
                   placeholder="Paste reset token"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-950">New Password</label>
+                <label className="block text-xs font-medium text-slate-700">New Password</label>
                 <PasswordInput
                   required
                   minLength={8}
@@ -1038,7 +1040,7 @@ export default function PublicAuthViews({
                   placeholder="At least 8 characters"
                   autoComplete="new-password"
                   className="mt-1"
-                  inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
                 <PasswordStrengthChecklist
                   password={resetNewPassword}
@@ -1052,7 +1054,7 @@ export default function PublicAuthViews({
                     setAuthMode("login");
                     setAuthError("");
                   }}
-                  className="text-xs text-emerald-700 underline"
+                  className="text-xs text-slate-600 underline hover:text-slate-900"
                 >
                   Back to Sign In
                 </button>
@@ -1071,7 +1073,7 @@ export default function PublicAuthViews({
           <form onSubmit={handleChurchSignup} className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-950">Church Name</label>
+                <label className="block text-xs font-medium text-slate-700">Church Name</label>
                 <input
                   type="text"
                   required
@@ -1079,11 +1081,11 @@ export default function PublicAuthViews({
                   onChange={(e) =>
                     setSignupForm((p) => ({ ...p, church_name: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-950">
+                <label className="block text-xs font-medium text-slate-700">
                   Main Branch Name
                 </label>
                 <input
@@ -1093,12 +1095,12 @@ export default function PublicAuthViews({
                   onChange={(e) =>
                     setSignupForm((p) => ({ ...p, main_branch_name: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-950">
+              <label className="block text-xs font-medium text-slate-700">
                 Admin Full Name
               </label>
               <input
@@ -1108,35 +1110,35 @@ export default function PublicAuthViews({
                 onChange={(e) =>
                   setSignupForm((p) => ({ ...p, admin_full_name: e.target.value }))
                 }
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-950">Admin Email</label>
+                <label className="block text-xs font-medium text-slate-700">Admin Email</label>
                 <input
                   type="email"
                   value={signupForm.admin_email}
                   onChange={(e) =>
                     setSignupForm((p) => ({ ...p, admin_email: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-950">Admin Phone</label>
+                <label className="block text-xs font-medium text-slate-700">Admin Phone</label>
                 <input
                   type="text"
                   value={signupForm.admin_phone}
                   onChange={(e) =>
                     setSignupForm((p) => ({ ...p, admin_phone: e.target.value }))
                   }
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-emerald-950">Password</label>
+              <label className="block text-xs font-medium text-slate-700">Password</label>
               <PasswordInput
                 required
                 minLength={8}
@@ -1144,7 +1146,7 @@ export default function PublicAuthViews({
                 onChange={(e) => setSignupForm((p) => ({ ...p, password: e.target.value }))}
                 autoComplete="new-password"
                 className="mt-1"
-                inputClassName="border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
               />
               <PasswordStrengthChecklist
                 password={signupForm.password}
@@ -1169,7 +1171,7 @@ export default function PublicAuthViews({
                   setAuthMode("login");
                   setAuthError("");
                 }}
-                className="text-xs font-medium text-emerald-700 underline"
+                className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
               >
                 Already have an account? Sign in
               </button>
