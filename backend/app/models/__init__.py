@@ -20,5 +20,6 @@ from app.models.dept_finance import DepartmentCause, DepartmentContribution  # n
 from app.models.expense import Expense  # noqa: F401
 from app.models.member import Department, Member, MemberDepartment  # noqa: F401
 from app.models.member_invite import MemberInvite  # noqa: F401
+from app.models.push_subscription import PushSubscription  # noqa: F401
 from app.models.user import AuthToken, User  # noqa: F401
 from app.models.welfare import WelfareReport  # noqa: F401

@@ -92,6 +92,9 @@ function getPersonalAttendanceBadge(ev, memberAttendanceByEventId, memberJoinedA
 
 export default function EventsTab({
   events,
+  eventsViewMode: controlledEventsViewMode,
+  pastEventsCount = 0,
+  onChangeEventsViewMode,
   includeExpiredEvents: controlledIncludeExpired,
   onToggleIncludeExpiredEvents,
   memberAttendanceByEventId,
@@ -141,6 +144,23 @@ export default function EventsTab({
   truantMembers,
   onFollowUpTruantMember,
 }) {
+  const [localEventsViewMode, setLocalEventsViewMode] = useState("upcoming");
+  const eventsViewMode =
+    controlledEventsViewMode === "past" || controlledEventsViewMode === "upcoming"
+      ? controlledEventsViewMode
+      : localEventsViewMode;
+  const isPastView = eventsViewMode === "past";
+
+  function handleSetEventsViewMode(nextMode) {
+    if (typeof onChangeEventsViewMode === "function") {
+      onChangeEventsViewMode(nextMode);
+    } else {
+      setLocalEventsViewMode(nextMode);
+    }
+    setEventPage(1);
+    setEventSearchQuery("");
+  }
+
   const [localIncludeExpired, setLocalIncludeExpired] = useState(false);
   const includeExpired =
     typeof controlledIncludeExpired === "boolean"
@@ -169,14 +189,13 @@ export default function EventsTab({
   const [attendeeTypeFilter, setAttendeeTypeFilter] = useState("all"); // "all" | "member" | "guest"
   const [scannerInputOpen, setScannerInputOpen] = useState(false);
 
-  // Events list scaling controls for 100+ events
+  // Events list scaling controls
   const [eventScopeMode, setEventScopeMode] = useState("recent"); // "recent" | "all"
-  const [eventTimingFilter, setEventTimingFilter] = useState("all"); // "all" | "active" | "elapsed"
   const [eventSearchQuery, setEventSearchQuery] = useState("");
   const [eventPage, setEventPage] = useState(1);
   const [showAllEventsInSelect, setShowAllEventsInSelect] = useState(false);
 
-  // Local guest manual check-in state (also passed via submit event/payload if parent supports it)
+  // Local guest manual check-in state
   const [manualCheckInMode, setManualCheckInMode] = useState("member"); // "member" | "guest"
   const [guestName, setGuestName] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
@@ -209,13 +228,17 @@ export default function EventsTab({
       assignedDeptIds,
       leaderDeptIds,
       forAdminGeneralEventsTab: false,
-      includeExpiredOverOneMonth: includeExpired,
+      includeExpiredOverOneMonth: isPastView ? includeExpired : false,
     }).filter((ev) => {
+      const elapsed = hasEventElapsed(ev);
+      if (isPastView && !elapsed) return false;
+      if (!isPastView && elapsed) return false;
+
       const recordedStatus = (
         memberAttendanceByEventId?.[String(ev.id)] || ""
       ).toLowerCase();
       if (recordedStatus) return true;
-      if (hasEventElapsed(ev) && isEventBeforeMemberJoined(ev, memberJoinedAt)) {
+      if (elapsed && isEventBeforeMemberJoined(ev, memberJoinedAt)) {
         return false;
       }
       return true;
@@ -225,6 +248,7 @@ export default function EventsTab({
     events,
     assignedDeptIds,
     leaderDeptIds,
+    isPastView,
     includeExpired,
     memberAttendanceByEventId,
     memberJoinedAt,
@@ -232,27 +256,41 @@ export default function EventsTab({
 
   const scopedRawEvents = useMemo(() => {
     const list = Array.isArray(events) ? events : [];
-    if (isDeptOnlyOperator) {
-      const deptOnly = list.filter((ev) => {
-        const deptId = ev?.department_id ? String(ev.department_id) : "";
-        return deptId && allowedDeptSet.has(deptId);
-      });
-      return filterVisibleEvents(deptOnly, {
-        isGlobalAdmin: false,
+    const baseFiltered = isDeptOnlyOperator
+      ? filterVisibleEvents(
+          list.filter((ev) => {
+            const deptId = ev?.department_id ? String(ev.department_id) : "";
+            return deptId && allowedDeptSet.has(deptId);
+          }),
+          {
+            isGlobalAdmin: false,
+            assignedDeptIds,
+            leaderDeptIds,
+            forAdminGeneralEventsTab: false,
+            includeExpiredOverOneMonth: true,
+          }
+        )
+      : filterVisibleEvents(list, {
+          isGlobalAdmin: Boolean(isGlobalAdmin),
+          assignedDeptIds,
+          leaderDeptIds,
+          forAdminGeneralEventsTab: Boolean(isGlobalAdmin),
+          includeExpiredOverOneMonth: true,
+        });
+
+    if (isPastView) {
+      const pastOnly = baseFiltered.filter((ev) => hasEventElapsed(ev));
+      if (includeExpired) return pastOnly;
+      return filterVisibleEvents(pastOnly, {
+        isGlobalAdmin: Boolean(isGlobalAdmin),
         assignedDeptIds,
         leaderDeptIds,
-        forAdminGeneralEventsTab: false,
-        includeExpiredOverOneMonth: includeExpired,
+        forAdminGeneralEventsTab: Boolean(isGlobalAdmin) && !isDeptOnlyOperator,
+        includeExpiredOverOneMonth: false,
       });
     }
 
-    return filterVisibleEvents(list, {
-      isGlobalAdmin: Boolean(isGlobalAdmin),
-      assignedDeptIds,
-      leaderDeptIds,
-      forAdminGeneralEventsTab: Boolean(isGlobalAdmin),
-      includeExpiredOverOneMonth: includeExpired,
-    });
+    return baseFiltered.filter((ev) => !hasEventElapsed(ev));
   }, [
     events,
     isDeptOnlyOperator,
@@ -260,6 +298,7 @@ export default function EventsTab({
     isGlobalAdmin,
     assignedDeptIds,
     leaderDeptIds,
+    isPastView,
     includeExpired,
   ]);
 
@@ -273,25 +312,19 @@ export default function EventsTab({
 
   const filteredEventsList = useMemo(() => {
     const q = eventSearchQuery.trim().toLowerCase();
+    if (!q) return sortedEvents;
     return sortedEvents.filter((ev) => {
-      const elapsed = hasEventElapsed(ev);
-      if (eventTimingFilter === "active" && elapsed) return false;
-      if (eventTimingFilter === "elapsed" && !elapsed) return false;
-      if (q) {
-        const titleMatch = (ev.title || "").toLowerCase().includes(q);
-        const typeMatch = (ev.event_type || "").toLowerCase().includes(q);
-        const dateMatch = (ev.event_date || "").toLowerCase().includes(q);
-        const branchMatch = (branchNameById?.[String(ev.branch_id)] || "")
-          .toLowerCase()
-          .includes(q);
-        if (!titleMatch && !typeMatch && !dateMatch && !branchMatch) return false;
-      }
-      return true;
+      const titleMatch = (ev.title || "").toLowerCase().includes(q);
+      const typeMatch = (ev.event_type || "").toLowerCase().includes(q);
+      const dateMatch = (ev.event_date || "").toLowerCase().includes(q);
+      const branchMatch = (branchNameById?.[String(ev.branch_id)] || "")
+        .toLowerCase()
+        .includes(q);
+      return titleMatch || typeMatch || dateMatch || branchMatch;
     });
-  }, [sortedEvents, eventTimingFilter, eventSearchQuery, branchNameById]);
+  }, [sortedEvents, eventSearchQuery, branchNameById]);
 
-  const hasActiveListFilter =
-    eventTimingFilter !== "all" || Boolean(eventSearchQuery.trim());
+  const hasActiveListFilter = Boolean(eventSearchQuery.trim());
 
   const scopedEvents = useMemo(() => {
     if (eventScopeMode === "all" || hasActiveListFilter) {
@@ -411,7 +444,7 @@ export default function EventsTab({
   function handleRowClick(ev) {
     const idStr = String(ev.id);
     onSelectEvent(idStr);
-    if (hasEventElapsed(ev)) {
+    if (isPastView || hasEventElapsed(ev)) {
       setElapsedSheetEventId(idStr);
     } else {
       setElapsedSheetEventId("");
@@ -513,8 +546,32 @@ export default function EventsTab({
         className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-50 shrink-0"
       >
         {includeExpired
-          ? "Hide Expired Events (> 1 Month)"
-          : "Show Past / Expired Events (> 1 Month)"}
+          ? "Hide Older Events (> 1 Month)"
+          : "Include Older Events (> 1 Month)"}
+      </button>
+    );
+  }
+
+  function renderViewSwitchButton() {
+    if (isPastView) {
+      return (
+        <button
+          type="button"
+          onClick={() => handleSetEventsViewMode("upcoming")}
+          className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs sm:text-sm font-medium hover:bg-emerald-50 shrink-0"
+        >
+          ← Back to Current & Upcoming Events
+        </button>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => handleSetEventsViewMode("past")}
+        className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-emerald-200 bg-white text-emerald-900 text-xs sm:text-sm font-medium hover:bg-emerald-50 shrink-0"
+      >
+        Past Events & Attendance{pastEventsCount > 0 ? ` (${pastEventsCount})` : ""}
       </button>
     );
   }
@@ -527,17 +584,21 @@ export default function EventsTab({
             <h3 className="text-lg font-bold text-emerald-950">{title}</h3>
             <p className="text-sm text-emerald-800/80">
               {subtitle ||
-                "Branch events and your department events (expired events over 1 month are hidden by default). Your attendance updates automatically to Attended or Missed once an event's date and time pass."}
+                (isPastView
+                  ? "Your historical attendance record for past branch and department events."
+                  : "Current and upcoming branch and department events. View previous services on the Past Events page.")}
             </p>
           </div>
-          {!isStaffCheckInOperator && renderExpiredToggleButton()}
+          {!isStaffCheckInOperator && isPastView && renderExpiredToggleButton()}
         </div>
 
         {/* Mobile Personal Attendance Cards */}
         <div className="md:hidden space-y-2.5">
           {personalVisibleEvents.length === 0 ? (
             <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
-              No events to display.
+              {isPastView
+                ? "No past events to display."
+                : "No current or upcoming events to display."}
             </div>
           ) : (
             personalVisibleEvents.map((ev) => {
@@ -604,7 +665,9 @@ export default function EventsTab({
                     colSpan={5}
                     className="py-6 px-4 text-center text-emerald-800/70"
                   >
-                    No events to display.
+                    {isPastView
+                      ? "No past events to display."
+                      : "No current or upcoming events to display."}
                   </td>
                 </tr>
               ) : (
@@ -656,18 +719,22 @@ export default function EventsTab({
   if (!isStaffCheckInOperator) {
     return (
       <section className="space-y-6">
-        <div>
-          <h2 className="text-xl font-bold text-emerald-950">Events</h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-emerald-950">
+              {isPastView ? "Past Events & Attendance" : "Events"}
+            </h2>
+          </div>
+          {renderViewSwitchButton()}
         </div>
         {renderPersonalAttendanceSection(
-          "My Attendance",
-          "Branch events and your department events (expired events over 1 month are hidden by default). Your attendance updates automatically to Attended or Missed once an event's date and time pass."
+          isPastView ? "Past Events Attendance" : "Upcoming Events & My Attendance"
         )}
       </section>
     );
   }
 
-  // Dedicated Attendance Sheet Page for an Event
+  // Dedicated Attendance Sheet Page for a Past / Selected Event
   if (elapsedSheetEventId) {
     const sheetTitle = activeSheetEvent?.title || "Event Attendance Sheet";
     const sheetDate = activeSheetEvent?.event_date || "";
@@ -716,6 +783,8 @@ export default function EventsTab({
           >
             {hasDepartmentBackTarget
               ? "← Back to Department"
+              : isPastView
+              ? "← Back to Past Events"
               : "← Back to Events & Attendance"}
           </button>
 
@@ -942,17 +1011,20 @@ export default function EventsTab({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-emerald-950">
-            Events & Attendance
+            {isPastView ? "Past Events & Attendance" : "Events & Attendance"}
           </h2>
           <p className="text-sm text-emerald-800/80">
-            {isDeptOnlyOperator
-              ? "Events and attendance for your assigned department(s), plus your personal attendance below."
-              : "General branch events and attendance (departmental events are managed inside each department workspace). Events older than 1 month are hidden unless you show past events."}
+            {isPastView
+              ? "Historical events and their recorded attendance sheets. Tap any past event to view, export, or print its full attendance roster."
+              : isDeptOnlyOperator
+              ? "Current and upcoming events for your assigned department(s). View historical attendance on the Past Events page."
+              : "Current and upcoming branch events and live check-in. View completed events and attendance sheets on the Past Events page."}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-          {renderExpiredToggleButton()}
-          {canWriteEvents && (
+          {isPastView && renderExpiredToggleButton()}
+          {renderViewSwitchButton()}
+          {!isPastView && canWriteEvents && (
             <button
               type="button"
               onClick={() => onOpenCreateEventModal("", lockedBranchId || "")}
@@ -995,7 +1067,7 @@ export default function EventsTab({
             },
             {
               key: "all",
-              label: `All Events (${filteredEventsList.length})`,
+              label: `${isPastView ? "All Past Events" : "All Upcoming"} (${filteredEventsList.length})`,
             },
           ].map((scope) => {
             const active = eventScopeMode === scope.key && !hasActiveListFilter;
@@ -1017,33 +1089,6 @@ export default function EventsTab({
               </button>
             );
           })}
-
-          <span className="hidden sm:inline-block h-4 w-px bg-emerald-100 mx-0.5" />
-
-          {[
-            { key: "all", label: "All Timing" },
-            { key: "active", label: "Active / Upcoming" },
-            { key: "elapsed", label: "Elapsed" },
-          ].map((t) => {
-            const active = eventTimingFilter === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => {
-                  setEventTimingFilter(t.key);
-                  setEventPage(1);
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
-                  active
-                    ? "bg-emerald-100 border-emerald-300 text-emerald-950 font-semibold"
-                    : "bg-white border-emerald-200 text-emerald-800 hover:bg-emerald-50"
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
         </div>
 
         <input
@@ -1053,8 +1098,8 @@ export default function EventsTab({
             setEventSearchQuery(e.target.value);
             setEventPage(1);
           }}
-          placeholder="Filter events by title, date, or branch..."
-          className="w-full sm:w-64 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
+          placeholder={`Filter ${isPastView ? "past" : "upcoming"} events by title, date, or branch...`}
+          className="w-full sm:w-72 border border-emerald-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white"
         />
       </div>
 
@@ -1063,9 +1108,11 @@ export default function EventsTab({
         {visibleTableEvents.length === 0 ? (
           <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
             {sortedEvents.length === 0
-              ? isDeptOnlyOperator
-                ? "No department events scheduled for your department yet."
-                : "No branch events to display."
+              ? isPastView
+                ? "No past events found for this filter."
+                : isDeptOnlyOperator
+                ? "No upcoming department events scheduled yet."
+                : "No current or upcoming branch events scheduled."
               : "No events match your current filter."}
           </div>
         ) : (
@@ -1101,9 +1148,9 @@ export default function EventsTab({
                   <span>
                     {ev.event_type} • {branchNameById[String(ev.branch_id)] || "—"}
                   </span>
-                  {elapsed ? (
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
-                      Elapsed • View Sheet
+                  {isPastView || elapsed ? (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200">
+                      View Attendance Sheet →
                     </span>
                   ) : (
                     <span className="text-[11px] font-medium text-emerald-700">
@@ -1167,9 +1214,11 @@ export default function EventsTab({
                   className="py-6 px-4 text-center text-emerald-800/70"
                 >
                   {sortedEvents.length === 0
-                    ? isDeptOnlyOperator
-                      ? "No department events scheduled for your department yet."
-                      : "No branch events to display."
+                    ? isPastView
+                      ? "No past events found for this filter."
+                      : isDeptOnlyOperator
+                      ? "No upcoming department events scheduled yet."
+                      : "No current or upcoming branch events scheduled."
                     : "No events match your current filter."}
                 </td>
               </tr>
@@ -1188,9 +1237,9 @@ export default function EventsTab({
                   >
                     <td className="py-3 px-4 font-medium whitespace-nowrap">
                       <span>{ev.title}</span>
-                      {elapsed && (
-                        <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
-                          Elapsed • View Sheet
+                      {(isPastView || elapsed) && (
+                        <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200">
+                          View Attendance Sheet
                         </span>
                       )}
                     </td>
@@ -1251,7 +1300,7 @@ export default function EventsTab({
         )}
       </div>
 
-      {selectedEventId && (
+      {!isPastView && selectedEventId && (
         <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <h3 className="font-semibold text-base text-emerald-950">
@@ -1490,7 +1539,7 @@ export default function EventsTab({
 
       {renderPersonalAttendanceSection()}
 
-      {isGlobalAdmin && (
+      {!isPastView && isGlobalAdmin && (
         <div className="bg-white rounded-xl border border-emerald-100 p-4 sm:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>

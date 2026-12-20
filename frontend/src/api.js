@@ -1,5 +1,10 @@
 const STORAGE_KEY = 'vineyard_session';
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const ACCESS_TOKEN_KEY = 'vy_access_token';
+const REFRESH_TOKEN_KEY = 'vy_refresh_token';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(
+  /\/+$/,
+  ''
+);
 
 function buildApiUrl(path) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -8,6 +13,15 @@ function buildApiUrl(path) {
 
 export function getSession() {
   try {
+    const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY) || '';
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY) || '';
+    if (accessToken || refreshToken) {
+      return {
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      };
+    }
+
     const raw = localStorage.getItem(STORAGE_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
@@ -16,10 +30,28 @@ export function getSession() {
 }
 
 export function setSession(session) {
-  if (session) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-  } else {
-    localStorage.removeItem(STORAGE_KEY);
+  try {
+    if (session) {
+      if (session.access_token) {
+        localStorage.setItem(ACCESS_TOKEN_KEY, session.access_token);
+      } else {
+        localStorage.removeItem(ACCESS_TOKEN_KEY);
+      }
+
+      if (session.refresh_token) {
+        localStorage.setItem(REFRESH_TOKEN_KEY, session.refresh_token);
+      } else {
+        localStorage.removeItem(REFRESH_TOKEN_KEY);
+      }
+
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    } else {
+      localStorage.removeItem(ACCESS_TOKEN_KEY);
+      localStorage.removeItem(REFRESH_TOKEN_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 

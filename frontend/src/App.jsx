@@ -8,8 +8,10 @@ import FinanceTab, { formatMoney } from "./components/FinanceTab";
 import ExpensesTab from "./components/ExpensesTab";
 import AssetsTab from "./components/AssetsTab";
 import SecurityTab from "./components/SecurityTab";
+import PushNotificationToggle from "./components/PushNotificationToggle";
 import PlatformAdminConsole from "./components/PlatformAdminConsole";
 import PublicAuthViews from "./components/PublicAuthViews";
+import { listenForPushSubscriptionChanges } from "./pushNotifications";
 import {
   MyProfileTab,
   MyContributionsTab,
@@ -42,6 +44,12 @@ function normalizeIdArg(val) {
     return String(val).trim();
   }
   return "";
+}
+
+function isPastEvent(ev) {
+  if (!ev?.event_date) return false;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  return String(ev.event_date).slice(0, 10) < todayStr;
 }
 
 function pickFirstCreatedBranch(branchList) {
@@ -310,9 +318,11 @@ export default function App() {
   }, []);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState(
-    () => localStorage.getItem("vy_active_tab") || "overview"
-  );
+  const [activeTab, setActiveTab] = useState(() => {
+    const saved = localStorage.getItem("vy_active_tab") || "overview";
+    return saved === "security" ? "settings" : saved;
+  });
+  const [settingsSubTab, setSettingsSubTab] = useState("notifications");
 
   const [me, setMe] = useState(null);
   const [myProfile, setMyProfile] = useState(null);
@@ -377,6 +387,7 @@ export default function App() {
 
   // Events & attendance
   const [events, setEvents] = useState([]);
+  const [eventsViewMode, setEventsViewMode] = useState("upcoming"); // "upcoming" | "past"
   const [includeExpiredEvents, setIncludeExpiredEvents] = useState(false);
   const [memberAttendanceByEventId, setMemberAttendanceByEventId] = useState({});
   const [eventModalOpen, setEventModalOpen] = useState(false);
@@ -526,6 +537,11 @@ export default function App() {
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    if (!token) return undefined;
+    return listenForPushSubscriptionChanges();
+  }, [token]);
+
   const jwtClaims = useMemo(() => decodeJwtPayload(token), [token]);
 
   const roleName = useMemo(() => {
@@ -632,12 +648,26 @@ export default function App() {
         ? events
         : [];
 
-    return filterVisibleEvents(branchFiltered, {
+    const scoped = filterVisibleEvents(branchFiltered, {
       isGlobalAdmin,
       assignedDeptIds,
       leaderDeptIds,
       forAdminGeneralEventsTab: isGlobalAdmin,
-      includeExpiredOverOneMonth: includeExpiredEvents,
+      includeExpiredOverOneMonth: true,
+    });
+
+    if (eventsViewMode === "past") {
+      return scoped.filter((ev) => isPastEvent(ev));
+    }
+
+    const upcomingOrToday = scoped.filter((ev) => !isPastEvent(ev));
+    if (includeExpiredEvents) return upcomingOrToday;
+    return filterVisibleEvents(upcomingOrToday, {
+      isGlobalAdmin,
+      assignedDeptIds,
+      leaderDeptIds,
+      forAdminGeneralEventsTab: isGlobalAdmin,
+      includeExpiredOverOneMonth: false,
     });
   }, [
     events,
@@ -646,10 +676,37 @@ export default function App() {
     isGlobalAdmin,
     assignedDeptIds,
     leaderDeptIds,
+    eventsViewMode,
     includeExpiredEvents,
   ]);
 
   const sortedEvents = useMemo(() => sortEventsNewestFirst(visibleEvents), [visibleEvents]);
+
+  const pastEventsCount = useMemo(() => {
+    const branchFiltered =
+      canSwitchDashboardBranches && overviewBranchFilter
+        ? (Array.isArray(events) ? events : []).filter(
+            (ev) => String(ev?.branch_id || "") === String(overviewBranchFilter)
+          )
+        : Array.isArray(events)
+        ? events
+        : [];
+    const scoped = filterVisibleEvents(branchFiltered, {
+      isGlobalAdmin,
+      assignedDeptIds,
+      leaderDeptIds,
+      forAdminGeneralEventsTab: isGlobalAdmin,
+      includeExpiredOverOneMonth: true,
+    });
+    return scoped.filter((ev) => isPastEvent(ev)).length;
+  }, [
+    events,
+    canSwitchDashboardBranches,
+    overviewBranchFilter,
+    isGlobalAdmin,
+    assignedDeptIds,
+    leaderDeptIds,
+  ]);
 
   const selectedEventObj = useMemo(
     () => sortedEvents.find((ev) => String(ev.id) === String(selectedEventId)) || null,
@@ -955,7 +1012,8 @@ export default function App() {
     setRefreshToken(data.refresh_token || "");
     if (data.user) setMe(data.user);
     const savedTab = localStorage.getItem("vy_active_tab");
-    setActiveTab(savedTab || "overview");
+    const resolvedTab = savedTab === "security" ? "settings" : savedTab;
+    setActiveTab(resolvedTab || "overview");
     try {
       window.history.replaceState({}, document.title, window.location.pathname);
     } catch {
@@ -3083,16 +3141,17 @@ export default function App() {
   const navItems = useMemo(() => {
     const items = [
       { key: "overview", label: "Dashboard Overview", allowed: hasPermission("dashboard.view") },
-      { key: "my_profile", label: "My Profile & QR Pass", allowed: true },
-      { key: "members", label: "Members & Directory", allowed: hasPermission("members.view") },
       { key: "announcements", label: "Newsletter & Announcements", allowed: true },
-      { key: "departments", label: "Departments & Projects", allowed: canViewDepartments },
+      { key: "assets", label: "Asset Registry", allowed: canViewAssets },
+      { key: "branches", label: "Branches & Settings", allowed: canManageBranchesAndChurch },
+      { key: "departments", label: "Departments", allowed: canViewDepartments },
       {
         key: "events",
         label: isStaffCheckInOperator ? "Events & Attendance" : "Events",
         allowed: true,
       },
-      { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
+      { key: "finance", label: "Finance", allowed: canViewFinance },
+      { key: "members", label: "Members & Directory", allowed: hasPermission("members.view") },
       {
         key: "my_contributions",
         label: memberPortalSummary?.dashboard_label || "My Contributions",
@@ -3100,18 +3159,19 @@ export default function App() {
           (!canViewAllContributions || roleName === "member") &&
           memberPortalSummary?.dashboard_label !== null,
       },
-      { key: "finance", label: "Finance", allowed: canViewFinance },
-      { key: "assets", label: "Asset Registry", allowed: canViewAssets },
+      { key: "my_profile", label: "My Profile", allowed: true },
       {
         key: "reports",
         label: "Reports & Audits",
         allowed: hasPermission("reports.view") || hasPermission("audit.view"),
       },
-      { key: "branches", label: "Branches & Settings", allowed: canManageBranchesAndChurch },
       { key: "roles", label: "Roles & Permissions", allowed: canManageRoles },
-      { key: "security", label: "Security", allowed: true },
+      { key: "settings", label: "Settings", allowed: true },
+      { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
     ];
-    return items.filter((item) => item.allowed);
+    return items
+      .filter((item) => item.allowed)
+      .sort((a, b) => a.label.localeCompare(b.label));
   }, [
     permissions,
     canViewDepartments,
@@ -3876,6 +3936,13 @@ export default function App() {
           {activeTab === "events" && (
             <EventsTab
               events={sortedEvents}
+              eventsViewMode={eventsViewMode}
+              pastEventsCount={pastEventsCount}
+              onChangeEventsViewMode={(nextMode) => {
+                setEventsViewMode(nextMode);
+                setOpenAttendanceSheetEventId("");
+                setSheetTargetEvent(null);
+              }}
               includeExpiredEvents={includeExpiredEvents}
               onToggleIncludeExpiredEvents={setIncludeExpiredEvents}
               members={members}
@@ -4403,15 +4470,62 @@ export default function App() {
             />
           )}
 
-          {activeTab === "security" && (
-            <SecurityTab
-              userEmail={me?.email || me?.phone || ""}
-              twoFactorEnabled={Boolean(me?.totp_enabled)}
-              onChangePassword={handleSecurityChangePassword}
-              onStartTotpSetup={handleStartTotpSetup}
-              onVerifyTotpSetup={handleVerifyTotpSetup}
-              onDisableTotp={handleDisableTotp}
-            />
+          {activeTab === "settings" && (
+            <section className="space-y-4">
+              <div className="bg-white rounded-xl border border-emerald-100 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-emerald-950">Settings</h2>
+                  <p className="text-xs text-emerald-700">
+                    Manage push notification preferences and account security.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSubTab("notifications")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                      settingsSubTab === "notifications"
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-50"
+                    }`}
+                  >
+                    Notifications
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSubTab("security")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                      settingsSubTab === "security"
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-50"
+                    }`}
+                  >
+                    Security
+                  </button>
+                </div>
+              </div>
+
+              {settingsSubTab === "notifications" && (
+                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
+                  <h3 className="text-sm font-semibold text-emerald-950">Push Notifications</h3>
+                  <p className="text-xs text-emerald-700">
+                    Opt in or out of browser/device alerts for announcements and reminders.
+                  </p>
+                  <PushNotificationToggle showTestButton />
+                </div>
+              )}
+
+              {settingsSubTab === "security" && (
+                <SecurityTab
+                  userEmail={me?.email || me?.phone || ""}
+                  twoFactorEnabled={Boolean(me?.totp_enabled)}
+                  onChangePassword={handleSecurityChangePassword}
+                  onStartTotpSetup={handleStartTotpSetup}
+                  onVerifyTotpSetup={handleVerifyTotpSetup}
+                  onDisableTotp={handleDisableTotp}
+                />
+              )}
+            </section>
           )}
         </main>
       </div>
