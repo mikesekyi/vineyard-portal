@@ -21,6 +21,42 @@ function uint8ArraysEqual(a, b) {
   return true;
 }
 
+function waitForWorkerActivation(worker, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    if (!worker) {
+      resolve();
+      return;
+    }
+    if (worker.state === 'activated') {
+      resolve();
+      return;
+    }
+    if (worker.state === 'redundant') {
+      reject(new Error('Service worker became redundant before activation.'));
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      worker.removeEventListener('statechange', onStateChange);
+      reject(new Error('Service worker activation timed out.'));
+    }, timeoutMs);
+
+    function onStateChange() {
+      if (worker.state === 'activated') {
+        window.clearTimeout(timer);
+        worker.removeEventListener('statechange', onStateChange);
+        resolve();
+      } else if (worker.state === 'redundant') {
+        window.clearTimeout(timer);
+        worker.removeEventListener('statechange', onStateChange);
+        reject(new Error('Service worker became redundant before activation.'));
+      }
+    }
+
+    worker.addEventListener('statechange', onStateChange);
+  });
+}
+
 export function isIosSafari() {
   const ua = window.navigator.userAgent || '';
   const isApple = /iPad|iPhone|iPod/.test(ua);
@@ -46,7 +82,19 @@ export function isPushSupported() {
 
 export async function registerPushServiceWorker() {
   if (!('serviceWorker' in navigator)) return null;
-  return navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+
+  if (registration.active) {
+    return registration;
+  }
+
+  const pendingWorker = registration.installing || registration.waiting;
+  if (pendingWorker) {
+    await waitForWorkerActivation(pendingWorker);
+  }
+
+  const readyReg = await navigator.serviceWorker.ready;
+  return readyReg?.active ? readyReg : registration;
 }
 
 export async function getCurrentPushSubscription() {
