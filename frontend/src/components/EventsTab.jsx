@@ -92,6 +92,7 @@ function getPersonalAttendanceBadge(ev, memberAttendanceByEventId, memberJoinedA
 
 export default function EventsTab({
   events,
+  hasLinkedMemberProfile = false,
   eventsViewMode: controlledEventsViewMode,
   pastEventsCount = 0,
   onChangeEventsViewMode,
@@ -223,6 +224,7 @@ export default function EventsTab({
   }, [leaderDeptIds, assignedDeptIds]);
 
   const personalVisibleEvents = useMemo(() => {
+    if (!hasLinkedMemberProfile) return [];
     const filtered = filterVisibleEvents(events, {
       isGlobalAdmin: false,
       assignedDeptIds,
@@ -245,6 +247,7 @@ export default function EventsTab({
     });
     return sortEventsNewestFirst(filtered);
   }, [
+    hasLinkedMemberProfile,
     events,
     assignedDeptIds,
     leaderDeptIds,
@@ -577,28 +580,37 @@ export default function EventsTab({
   }
 
   function renderPersonalAttendanceSection(title = "My Attendance", subtitle = "") {
+    const emptyMessage = !hasLinkedMemberProfile
+      ? "This account is not linked to any member profile."
+      : isPastView
+      ? "No past events to display."
+      : "No current or upcoming events to display.";
+
     return (
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="text-lg font-bold text-emerald-950">{title}</h3>
             <p className="text-sm text-emerald-800/80">
-              {subtitle ||
-                (isPastView
-                  ? "Your historical attendance record for past branch and department events."
-                  : "Current and upcoming branch and department events. View previous services on the Past Events page.")}
+              {!hasLinkedMemberProfile
+                ? "This account is not linked to any member profile."
+                : subtitle ||
+                  (isPastView
+                    ? "Your historical attendance record for past branch and department events."
+                    : "Current and upcoming branch and department events. View previous services on the Past Events page.")}
             </p>
           </div>
-          {!isStaffCheckInOperator && isPastView && renderExpiredToggleButton()}
+          {!isStaffCheckInOperator &&
+            isPastView &&
+            hasLinkedMemberProfile &&
+            renderExpiredToggleButton()}
         </div>
 
         {/* Mobile Personal Attendance Cards */}
         <div className="md:hidden space-y-2.5">
           {personalVisibleEvents.length === 0 ? (
             <div className="bg-white rounded-xl border border-emerald-100 p-6 text-center text-sm text-emerald-800/70">
-              {isPastView
-                ? "No past events to display."
-                : "No current or upcoming events to display."}
+              {emptyMessage}
             </div>
           ) : (
             personalVisibleEvents.map((ev) => {
@@ -665,9 +677,7 @@ export default function EventsTab({
                     colSpan={5}
                     className="py-6 px-4 text-center text-emerald-800/70"
                   >
-                    {isPastView
-                      ? "No past events to display."
-                      : "No current or upcoming events to display."}
+                    {emptyMessage}
                   </td>
                 </tr>
               ) : (

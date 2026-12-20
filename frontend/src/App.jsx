@@ -3139,8 +3139,14 @@ export default function App() {
   }, [workspaceDeptId, deptWorkspace, departments]);
 
   const navItems = useMemo(() => {
+    const pinnedOrder = new Map([
+      ["overview", 0],
+      ["my_profile", 1],
+    ]);
+
     const items = [
       { key: "overview", label: "Dashboard Overview", allowed: hasPermission("dashboard.view") },
+      { key: "my_profile", label: "My Profile", allowed: true },
       { key: "announcements", label: "Newsletter & Announcements", allowed: true },
       { key: "assets", label: "Asset Registry", allowed: canViewAssets },
       { key: "branches", label: "Branches & Settings", allowed: canManageBranchesAndChurch },
@@ -3159,7 +3165,6 @@ export default function App() {
           (!canViewAllContributions || roleName === "member") &&
           memberPortalSummary?.dashboard_label !== null,
       },
-      { key: "my_profile", label: "My Profile", allowed: true },
       {
         key: "reports",
         label: "Reports & Audits",
@@ -3169,9 +3174,15 @@ export default function App() {
       { key: "settings", label: "Settings", allowed: true },
       { key: "welfare", label: "Welfare", allowed: hasPermission("welfare.view") },
     ];
+
     return items
       .filter((item) => item.allowed)
-      .sort((a, b) => a.label.localeCompare(b.label));
+      .sort((a, b) => {
+        const pinA = pinnedOrder.has(a.key) ? pinnedOrder.get(a.key) : Number.MAX_SAFE_INTEGER;
+        const pinB = pinnedOrder.has(b.key) ? pinnedOrder.get(b.key) : Number.MAX_SAFE_INTEGER;
+        if (pinA !== pinB) return pinA - pinB;
+        return a.label.localeCompare(b.label);
+      });
   }, [
     permissions,
     canViewDepartments,
@@ -3936,6 +3947,7 @@ export default function App() {
           {activeTab === "events" && (
             <EventsTab
               events={sortedEvents}
+              hasLinkedMemberProfile={Boolean(myProfile?.id)}
               eventsViewMode={eventsViewMode}
               pastEventsCount={pastEventsCount}
               onChangeEventsViewMode={(nextMode) => {
