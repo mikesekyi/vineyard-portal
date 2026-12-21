@@ -16,28 +16,26 @@ export function buildQrPassCardHtml(
   if (!qrPayload) return "";
 
   const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
-  const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=3&data=${encodeURIComponent(
+  const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=3&data=${encodeURIComponent(
     qrPayload
   )}`;
 
   return `
     <div class="pass-card${bulk ? " bulk-card" : ""}">
-      <div class="card-header">
+      <div class="card-info">
         <div class="church">${escapePassHtml(organizationName)}</div>
         <div class="branch">(${escapePassHtml(branchName || "Main Branch")})</div>
         <div class="name">${escapePassHtml(fullName)}</div>
+        <div class="payload">${escapePassHtml(qrPayload)}</div>
       </div>
       <div class="qr-wrap">
         <img src="${qrImgUrl}" alt="QR Code for ${escapePassHtml(fullName)}" />
-      </div>
-      <div class="card-footer">
-        <div class="payload">${escapePassHtml(qrPayload)}</div>
       </div>
     </div>
   `;
 }
 
-export function renderIdCardPortraitPrintDocument({ title, cardsHtml, autoPrint = true }) {
+export function renderIdCardLandscapePrintDocument({ title, cardsHtml, autoPrint = true }) {
   return `
     <!doctype html>
     <html>
@@ -45,7 +43,7 @@ export function renderIdCardPortraitPrintDocument({ title, cardsHtml, autoPrint 
         <title>${escapePassHtml(title)}</title>
         <style>
           @page {
-            size: 55mm 85mm portrait;
+            size: 85mm 55mm landscape;
             margin: 0;
           }
           *, *::before, *::after {
@@ -59,28 +57,30 @@ export function renderIdCardPortraitPrintDocument({ title, cardsHtml, autoPrint 
             color: #0f172a;
           }
           .pass-card {
-            width: 55mm;
-            height: 85mm;
-            padding: 4mm 3mm;
+            width: 85mm;
+            height: 55mm;
+            padding: 3mm 3.5mm;
             background: #ffffff;
             border: 0.35mm solid #059669;
-            border-radius: 2.5mm;
+            border-radius: 2.2mm;
             display: flex;
-            flex-direction: column;
+            flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            text-align: center;
+            gap: 2.5mm;
             overflow: hidden;
             page-break-inside: avoid;
             break-inside: avoid;
           }
-          .card-header {
-            width: 100%;
+          .card-info {
+            flex: 1;
+            min-width: 0;
             display: flex;
             flex-direction: column;
-            align-items: center;
-            gap: 0.7mm;
-            flex-shrink: 0;
+            align-items: flex-start;
+            justify-content: center;
+            gap: 1.4mm;
+            text-align: left;
           }
           .church {
             font-size: 6.5pt;
@@ -105,16 +105,27 @@ export function renderIdCardPortraitPrintDocument({ title, cardsHtml, autoPrint 
             text-overflow: ellipsis;
           }
           .name {
-            font-size: 8.8pt;
+            font-size: 9pt;
             font-weight: 700;
-            line-height: 1.18;
+            line-height: 1.2;
             color: #0f172a;
-            margin-top: 0.5mm;
             max-width: 100%;
             display: -webkit-box;
             -webkit-line-clamp: 2;
             -webkit-box-orient: vertical;
             overflow: hidden;
+          }
+          .payload {
+            margin-top: 0.6mm;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 4.9pt;
+            line-height: 1.2;
+            max-width: 100%;
+            word-break: break-all;
+            background: #f1f5f9;
+            padding: 0.9mm 1.3mm;
+            border-radius: 1mm;
+            color: #0f172a;
           }
           .qr-wrap {
             display: flex;
@@ -123,33 +134,13 @@ export function renderIdCardPortraitPrintDocument({ title, cardsHtml, autoPrint 
             flex-shrink: 0;
           }
           img {
-            width: 34mm;
-            height: 34mm;
+            width: 31mm;
+            height: 31mm;
             border: 0.25mm solid #cbd5e1;
             border-radius: 1.4mm;
             padding: 0.6mm;
             background: #ffffff;
             object-fit: contain;
-          }
-          .card-footer {
-            width: 100%;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            flex-shrink: 0;
-          }
-          .payload {
-            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-            font-size: 4.9pt;
-            line-height: 1.15;
-            max-width: 100%;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            background: #f1f5f9;
-            padding: 0.8mm 1.4mm;
-            border-radius: 1mm;
-            color: #0f172a;
           }
           .bulk-card {
             page-break-after: always;
@@ -201,8 +192,8 @@ export function renderIdCardPortraitPrintDocument({ title, cardsHtml, autoPrint 
   `;
 }
 
-// Keep alias exported in case any test or caller imports renderCr80LandscapePrintDocument
-export const renderCr80LandscapePrintDocument = renderIdCardPortraitPrintDocument;
+// Keep alias exported for compatibility with any caller/test importing renderCr80LandscapePrintDocument
+export const renderCr80LandscapePrintDocument = renderIdCardLandscapePrintDocument;
 
 export function printMemberPassWindow({
   member,
@@ -219,14 +210,14 @@ export function printMemberPassWindow({
   }
 
   const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
-  const printWin = window.open("", "_blank", "width=340,height=520");
+  const printWin = window.open("", "_blank", "width=520,height=360");
   if (!printWin) {
     onError?.("Pop-up blocked. Allow pop-ups to print the member QR pass.");
     return false;
   }
 
   printWin.document.write(
-    renderIdCardPortraitPrintDocument({
+    renderIdCardLandscapePrintDocument({
       title: `Member QR Pass - ${fullName}`,
       cardsHtml: buildQrPassCardHtml(member, { organizationName, branchName, bulk: false }),
     })
@@ -259,14 +250,14 @@ export function bulkPrintMemberPassesWindow({
     )
     .join("");
 
-  const printWin = window.open("", "_blank", "width=380,height=560");
+  const printWin = window.open("", "_blank", "width=560,height=400");
   if (!printWin) {
     onError?.("Pop-up blocked. Allow pop-ups to bulk print member QR passes.");
     return false;
   }
 
   printWin.document.write(
-    renderIdCardPortraitPrintDocument({
+    renderIdCardLandscapePrintDocument({
       title: `Bulk Member QR Passes (${printableMembers.length})`,
       cardsHtml,
     })
