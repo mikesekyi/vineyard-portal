@@ -29,6 +29,7 @@ import {
   filterVisibleEvents,
   sortEventsNewestFirst,
 } from "./utils/eventFilters";
+import { hasEventElapsed } from "./utils/formatters";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour of inactivity
@@ -44,12 +45,6 @@ function normalizeIdArg(val) {
     return String(val).trim();
   }
   return "";
-}
-
-function isPastEvent(ev) {
-  if (!ev?.event_date) return false;
-  const todayStr = new Date().toISOString().slice(0, 10);
-  return String(ev.event_date).slice(0, 10) < todayStr;
 }
 
 function pickFirstCreatedBranch(branchList) {
@@ -584,6 +579,17 @@ export default function App() {
     hasPermission("events.write") ||
     isAnyDeptLeader;
 
+  const isDeptOnlyOperator = Boolean(
+    isStaffCheckInOperator && !isGlobalAdmin && isAnyDeptLeader
+  );
+
+  const allowedDeptSet = useMemo(() => {
+    const merged = new Set();
+    for (const id of leaderDeptIds || []) merged.add(String(id));
+    for (const id of assignedDeptIds || []) merged.add(String(id));
+    return merged;
+  }, [leaderDeptIds, assignedDeptIds]);
+
   const canViewDepartments =
     hasPermission("departments.view") || isAnyDeptLeader || assignedDeptIds.size > 0;
 
@@ -638,75 +644,70 @@ export default function App() {
   const canWriteFinance = canWriteContributions || hasPermission("expenses.write");
   const canVoidFinance = canVoidContributions || hasPermission("expenses.void");
 
-  const visibleEvents = useMemo(() => {
+  const baseScopedEvents = useMemo(() => {
+    const list = Array.isArray(events) ? events : [];
     const branchFiltered =
       canSwitchDashboardBranches && overviewBranchFilter
-        ? (Array.isArray(events) ? events : []).filter(
+        ? list.filter(
             (ev) => String(ev?.branch_id || "") === String(overviewBranchFilter)
           )
-        : Array.isArray(events)
-        ? events
-        : [];
+        : list;
 
-    const scoped = filterVisibleEvents(branchFiltered, {
-      isGlobalAdmin,
+    const deptFiltered = isDeptOnlyOperator
+      ? branchFiltered.filter((ev) => {
+          const deptId = ev?.department_id ? String(ev.department_id) : "";
+          return deptId && allowedDeptSet.has(deptId);
+        })
+      : branchFiltered;
+
+    return filterVisibleEvents(deptFiltered, {
+      isGlobalAdmin: Boolean(isGlobalAdmin),
       assignedDeptIds,
       leaderDeptIds,
-      forAdminGeneralEventsTab: isGlobalAdmin,
+      forAdminGeneralEventsTab: Boolean(isGlobalAdmin) && !isDeptOnlyOperator,
       includeExpiredOverOneMonth: true,
-    });
-
-    if (eventsViewMode === "past") {
-      return scoped.filter((ev) => isPastEvent(ev));
-    }
-
-    const upcomingOrToday = scoped.filter((ev) => !isPastEvent(ev));
-    if (includeExpiredEvents) return upcomingOrToday;
-    return filterVisibleEvents(upcomingOrToday, {
-      isGlobalAdmin,
-      assignedDeptIds,
-      leaderDeptIds,
-      forAdminGeneralEventsTab: isGlobalAdmin,
-      includeExpiredOverOneMonth: false,
     });
   }, [
     events,
     canSwitchDashboardBranches,
     overviewBranchFilter,
+    isDeptOnlyOperator,
+    allowedDeptSet,
     isGlobalAdmin,
     assignedDeptIds,
     leaderDeptIds,
+  ]);
+
+  const pastEventsCount = useMemo(
+    () => baseScopedEvents.filter((ev) => hasEventElapsed(ev)).length,
+    [baseScopedEvents]
+  );
+
+  const visibleEvents = useMemo(() => {
+    if (eventsViewMode === "past") {
+      const pastOnly = baseScopedEvents.filter((ev) => hasEventElapsed(ev));
+      if (includeExpiredEvents) return pastOnly;
+      return filterVisibleEvents(pastOnly, {
+        isGlobalAdmin: Boolean(isGlobalAdmin),
+        assignedDeptIds,
+        leaderDeptIds,
+        forAdminGeneralEventsTab: Boolean(isGlobalAdmin) && !isDeptOnlyOperator,
+        includeExpiredOverOneMonth: false,
+      });
+    }
+
+    return baseScopedEvents.filter((ev) => !hasEventElapsed(ev));
+  }, [
+    baseScopedEvents,
     eventsViewMode,
     includeExpiredEvents,
+    isGlobalAdmin,
+    assignedDeptIds,
+    leaderDeptIds,
+    isDeptOnlyOperator,
   ]);
 
   const sortedEvents = useMemo(() => sortEventsNewestFirst(visibleEvents), [visibleEvents]);
-
-  const pastEventsCount = useMemo(() => {
-    const branchFiltered =
-      canSwitchDashboardBranches && overviewBranchFilter
-        ? (Array.isArray(events) ? events : []).filter(
-            (ev) => String(ev?.branch_id || "") === String(overviewBranchFilter)
-          )
-        : Array.isArray(events)
-        ? events
-        : [];
-    const scoped = filterVisibleEvents(branchFiltered, {
-      isGlobalAdmin,
-      assignedDeptIds,
-      leaderDeptIds,
-      forAdminGeneralEventsTab: isGlobalAdmin,
-      includeExpiredOverOneMonth: true,
-    });
-    return scoped.filter((ev) => isPastEvent(ev)).length;
-  }, [
-    events,
-    canSwitchDashboardBranches,
-    overviewBranchFilter,
-    isGlobalAdmin,
-    assignedDeptIds,
-    leaderDeptIds,
-  ]);
 
   const selectedEventObj = useMemo(
     () => sortedEvents.find((ev) => String(ev.id) === String(selectedEventId)) || null,
