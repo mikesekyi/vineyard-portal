@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { formatMoney } from "./FinanceTab";
 import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
 import { filterVisibleEvents } from "../utils/eventFilters";
+import EventsTab from "./EventsTab";
 
 function getRoleBadgeStyle(role) {
   const r = (role || "member").toLowerCase();
@@ -76,7 +77,14 @@ export default function DepartmentsTab({
   projectDesc,
   onChangeProjectDesc,
   onCreateDepartmentProject,
+  // Optional props forwarded to the department-scoped EventsTab sub-page
+  eventsTabProps = null,
+  onSelectDeptEvent = null,
 }) {
+  const [activeSubView, setActiveSubView] = useState("hub"); // "hub" | "members" | "events" | "announcements" | "projects" | "welfare"
+  const [deptEventsViewMode, setDeptEventsViewMode] = useState("upcoming"); // "upcoming" | "past"
+  const [deptIncludeExpiredEvents, setDeptIncludeExpiredEvents] = useState(false);
+
   const [contribCauseId, setContribCauseId] = useState("");
   const [contribMemberId, setContribMemberId] = useState("");
   const [contribAmount, setContribAmount] = useState("");
@@ -158,10 +166,15 @@ export default function DepartmentsTab({
       assignedDeptIds,
       leaderDeptIds,
       forAdminGeneralEventsTab: false,
-      includeExpiredOverOneMonth: false,
+      includeExpiredOverOneMonth: true,
     });
     return sortEventsNewestFirst(visibleDeptEvents);
   }, [workspaceDeptObj, deptWorkspace, assignedDeptIds, leaderDeptIds]);
+
+  const deptPastEventsCount = useMemo(
+    () => workspaceEvents.filter((ev) => hasEventElapsed(ev)).length,
+    [workspaceEvents]
+  );
 
   const workspaceAnnouncements = useMemo(() => {
     if (!workspaceDeptObj) return [];
@@ -195,6 +208,31 @@ export default function DepartmentsTab({
     return workspaceCauses[0];
   }, [workspaceCauses, contribCauseId]);
 
+  const workspaceMemberSelectList = useMemo(() => {
+    if (workspaceMembers.length > 0) {
+      return workspaceMembers.map((m) => ({
+        id: m.member_id || m.id,
+        first_name: m.full_name,
+        last_name: "",
+      }));
+    }
+    return members || [];
+  }, [workspaceMembers, members]);
+
+  const selectedDeptEventId = useMemo(() => {
+    const currentId = eventsTabProps?.selectedEventId;
+    if (currentId && workspaceEvents.some((ev) => String(ev.id) === String(currentId))) {
+      return String(currentId);
+    }
+    return workspaceEvents[0] ? String(workspaceEvents[0].id) : "";
+  }, [eventsTabProps?.selectedEventId, workspaceEvents]);
+
+  const selectedDeptEventObj = useMemo(
+    () =>
+      workspaceEvents.find((ev) => String(ev.id) === String(selectedDeptEventId)) || null,
+    [workspaceEvents, selectedDeptEventId]
+  );
+
   async function handleDeptContributionSubmit(e) {
     e.preventDefault();
     if (!workspaceDeptObj || !activeCauseForContrib || !contribAmount) return;
@@ -218,10 +256,19 @@ export default function DepartmentsTab({
     }
   }
 
+  function handleSelectDeptEvent(evId) {
+    if (typeof onSelectDeptEvent === "function") {
+      onSelectDeptEvent(evId, workspaceDeptObj?.id);
+    } else if (typeof eventsTabProps?.onSelectEvent === "function") {
+      eventsTabProps.onSelectEvent(evId);
+    }
+  }
+
   return (
     <section className="space-y-6">
       {workspaceDeptObj ? (
         <>
+          {/* Header */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="text-xs font-semibold uppercase text-emerald-700">
@@ -238,64 +285,21 @@ export default function DepartmentsTab({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {canManageCurrentWorkspace && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenCreateEventModal?.(
-                        String(workspaceDeptObj.id),
-                        workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
-                      )
-                    }
-                    className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                  >
-                    + Create Department Event
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenCreateAnnouncementModal?.(
-                        String(workspaceDeptObj.id),
-                        workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
-                      )
-                    }
-                    className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
-                  >
-                    + Post Announcement
-                  </button>
-                </>
-              )}
-              {canAssignDeptRoles && (
+              {activeSubView !== "hub" && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onChangeAssignDeptId?.(String(workspaceDeptObj.id));
-                    onOpenDeptModal?.("assign");
-                  }}
+                  onClick={() => setActiveSubView("hub")}
                   className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                 >
-                  Assign Member / HOD
-                </button>
-              )}
-              {canManageCurrentWorkspace && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeProjectDeptId?.(String(workspaceDeptObj.id));
-                    if (!isBranchScopedUser && workspaceDeptObj.branch_id) {
-                      onChangeProjectBranchId?.(String(workspaceDeptObj.branch_id));
-                    }
-                    onOpenDeptModal?.("project");
-                  }}
-                  className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
-                >
-                  New Department Project
+                  ← Workspace Overview
                 </button>
               )}
               <button
                 type="button"
-                onClick={onExitWorkspace}
+                onClick={() => {
+                  setActiveSubView("hub");
+                  onExitWorkspace?.();
+                }}
                 className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
               >
                 ← All Departments
@@ -309,339 +313,415 @@ export default function DepartmentsTab({
             </div>
           )}
 
+          {/* Enlarged Clickable Metric Gateways (Always accessible to jump between sub-pages) */}
           <div
-            className={`grid grid-cols-2 ${
-              canManageCurrentWorkspace ? "sm:grid-cols-5" : "sm:grid-cols-4"
-            } gap-3`}
+            className={`grid grid-cols-1 sm:grid-cols-2 ${
+              canManageCurrentWorkspace ? "lg:grid-cols-5" : "lg:grid-cols-4"
+            } gap-4`}
           >
-            <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-              <div className="text-xs font-medium text-slate-500">Members</div>
-              <div className="text-2xl font-bold text-slate-900 mt-1">
-                {workspaceMembers.length}
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-              <div className="text-xs font-medium text-slate-500">Department Events</div>
-              <div className="text-2xl font-bold text-slate-900 mt-1">
-                {workspaceEvents.length}
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-              <div className="text-xs font-medium text-slate-500">Announcements</div>
-              <div className="text-2xl font-bold text-slate-900 mt-1">
-                {workspaceAnnouncements.length}
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-              <div className="text-xs font-medium text-slate-500">Projects / Causes</div>
-              <div className="text-2xl font-bold text-slate-900 mt-1">
-                {workspaceCauses.length}
-              </div>
-            </div>
-            {canManageCurrentWorkspace && (
-              <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-2xs">
-                <div className="text-xs font-medium text-slate-500">Welfare Reports</div>
-                <div className="text-2xl font-bold text-slate-900 mt-1">
-                  {workspaceWelfare.length}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Department Members & Roles */}
-          <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
-            <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-slate-900">
-                Department Members ({workspaceMembers.length})
-              </h3>
-              {canAssignDeptRoles && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeAssignDeptId?.(String(workspaceDeptObj.id));
-                    onOpenDeptModal?.("assign");
-                  }}
-                  className="text-xs font-medium text-emerald-700 underline"
-                >
-                  + Assign Role
-                </button>
-              )}
-            </div>
-            <div className="divide-y divide-slate-100 text-sm">
-              {workspaceMembers.length === 0 ? (
-                <div className="p-4 text-slate-500 text-xs">
-                  No members assigned to this department yet.
-                </div>
-              ) : (
-                workspaceMembers.map((m) => (
-                  <div
-                    key={`${m.member_id}-${m.role}`}
-                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+            {[
+              {
+                key: "members",
+                label: "Members",
+                count: workspaceMembers.length,
+                hint: "View roster & HOD roles",
+                show: true,
+              },
+              {
+                key: "events",
+                label: "Department Events",
+                count: workspaceEvents.length,
+                hint: "Camera, QR & manual check-in",
+                show: true,
+              },
+              {
+                key: "announcements",
+                label: "Announcements",
+                count: workspaceAnnouncements.length,
+                hint: "Department updates & fliers",
+                show: true,
+              },
+              {
+                key: "projects",
+                label: "Projects / Causes",
+                count: workspaceCauses.length,
+                hint: "Targets & gifts",
+                show: true,
+              },
+              {
+                key: "welfare",
+                label: "Welfare Reports",
+                count: workspaceWelfare.length,
+                hint: "Member care cases",
+                show: canManageCurrentWorkspace,
+              },
+            ]
+              .filter((card) => card.show)
+              .map((card) => {
+                const isActive = activeSubView === card.key;
+                return (
+                  <button
+                    key={card.key}
+                    type="button"
+                    onClick={() => setActiveSubView(card.key)}
+                    className={`min-h-[124px] text-left rounded-2xl border p-5 flex flex-col justify-between transition shadow-2xs cursor-pointer ${
+                      isActive
+                        ? "bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-500/20"
+                        : "bg-white border-slate-200/80 hover:border-emerald-300 hover:bg-slate-50/60"
+                    }`}
                   >
-                    <div>
-                      <span className="font-medium text-slate-900">{m.full_name}</span>
-                      {(m.phone || m.email) && (
-                        <span className="text-xs text-slate-500 ml-2">
-                          {m.phone || m.email}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${getRoleBadgeStyle(
-                          m.role
-                        )}`}
-                      >
-                        {m.role}
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        {card.label}
                       </span>
-                      {m.is_primary && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          Primary
-                        </span>
-                      )}
+                      <span className="text-xs font-semibold text-emerald-700">Open →</span>
                     </div>
-                  </div>
-                ))
-              )}
-            </div>
+                    <div className="my-2">
+                      <div className="text-3xl font-bold tabular-nums text-slate-900">
+                        {card.count}
+                      </div>
+                    </div>
+                    <div className="text-xs text-slate-600">{card.hint}</div>
+                  </button>
+                );
+              })}
           </div>
 
-          {/* Department Events */}
-          <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
-            <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-slate-900">
-                Department Events ({workspaceEvents.length})
-              </h3>
-              {canManageCurrentWorkspace && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenCreateEventModal?.(
-                      String(workspaceDeptObj.id),
-                      workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
-                    )
-                  }
-                  className="text-xs font-medium text-emerald-700 underline"
-                >
-                  + Create Event
-                </button>
-              )}
+          {/* Hub Quick Actions (no stacked lists) */}
+          {activeSubView === "hub" && (
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Quick Actions</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Select any metric card above to open its dedicated page, or create a new item
+                  directly.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canManageCurrentWorkspace && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenCreateEventModal?.(
+                          String(workspaceDeptObj.id),
+                          workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    >
+                      + Create Event
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenCreateAnnouncementModal?.(
+                          String(workspaceDeptObj.id),
+                          workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                    >
+                      + Post Announcement
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeProjectDeptId?.(String(workspaceDeptObj.id));
+                        if (!isBranchScopedUser && workspaceDeptObj.branch_id) {
+                          onChangeProjectBranchId?.(String(workspaceDeptObj.branch_id));
+                        }
+                        onOpenDeptModal?.("project");
+                      }}
+                      className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                    >
+                      + New Project
+                    </button>
+                  </>
+                )}
+                {canAssignDeptRoles && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeAssignDeptId?.(String(workspaceDeptObj.id));
+                      onOpenDeptModal?.("assign");
+                    }}
+                    className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                  >
+                    Assign Member / HOD
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="divide-y divide-slate-100 text-sm">
-              {workspaceEvents.length === 0 ? (
-                <div className="p-4 text-slate-500 text-xs">
-                  No events scheduled for this department yet.
-                </div>
-              ) : (
-                workspaceEvents.map((ev) => {
-                  const elapsed = hasEventElapsed(ev);
-                  return (
+          )}
+
+          {/* Sub-Page 1: Department Members */}
+          {activeSubView === "members" && (
+            <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
+              <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
+                <h3 className="font-semibold text-sm text-slate-900">
+                  Department Members ({workspaceMembers.length})
+                </h3>
+                {canAssignDeptRoles && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeAssignDeptId?.(String(workspaceDeptObj.id));
+                      onOpenDeptModal?.("assign");
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    + Assign Role
+                  </button>
+                )}
+              </div>
+              <div className="divide-y divide-slate-100 text-sm">
+                {workspaceMembers.length === 0 ? (
+                  <div className="p-5 text-slate-500 text-xs">
+                    No members assigned to this department yet.
+                  </div>
+                ) : (
+                  workspaceMembers.map((m) => (
                     <div
-                      key={ev.id}
+                      key={`${m.member_id}-${m.role}`}
                       className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
-                        <span className="font-medium text-slate-900">{ev.title}</span>
-                        <span className="text-xs text-slate-600 ml-2">
-                          {ev.event_date}
-                          {ev.start_time ? ` • ${ev.start_time}` : ""}
+                        <span className="font-medium text-slate-900">{m.full_name}</span>
+                        {(m.phone || m.email) && (
+                          <span className="text-xs text-slate-500 ml-2">
+                            {m.phone || m.email}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${getRoleBadgeStyle(
+                            m.role
+                          )}`}
+                        >
+                          {m.role}
                         </span>
-                        {elapsed && (
-                          <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                            Elapsed
+                        {m.is_primary && (
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            Primary
                           </span>
                         )}
                       </div>
-                      {canManageCurrentWorkspace && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-slate-700">
-                            {ev.attendance_count ?? 0} checked in
-                          </span>
-                          {ev.qr_token && typeof onCopyUsherCheckInLink === "function" && (
-                            <button
-                              type="button"
-                              onClick={() => onCopyUsherCheckInLink(ev)}
-                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
-                            >
-                              Copy Link
-                            </button>
-                          )}
-                          {typeof onOpenEventInAttendance === "function" && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenEventInAttendance(ev)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                            >
-                              Attendance
-                            </button>
-                          )}
-                        </div>
-                      )}
                     </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Department Announcements */}
-          <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
-            <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-slate-900">
-                Department Announcements ({workspaceAnnouncements.length})
-              </h3>
-              {canManageCurrentWorkspace && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenCreateAnnouncementModal?.(
-                      String(workspaceDeptObj.id),
-                      workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
-                    )
-                  }
-                  className="text-xs font-medium text-emerald-700 underline"
-                >
-                  + Post Announcement
-                </button>
-              )}
-            </div>
-            <div className="divide-y divide-slate-100 text-sm">
-              {workspaceAnnouncements.length === 0 ? (
-                <div className="p-4 text-slate-500 text-xs">
-                  No announcements posted for this department yet.
-                </div>
-              ) : (
-                workspaceAnnouncements.map((post) => (
-                  <div key={post.id} className="p-4 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-900">{post.title}</span>
-                      <span className="text-[11px] uppercase font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                        {post.category || "announcement"}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-700 whitespace-pre-line">{post.body}</p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Department Projects / Causes */}
-          <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-semibold text-sm text-slate-900">
-                Department Projects / Causes ({workspaceCauses.length})
-              </h3>
-              {canManageCurrentWorkspace && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeProjectDeptId?.(String(workspaceDeptObj.id));
-                    if (!isBranchScopedUser && workspaceDeptObj.branch_id) {
-                      onChangeProjectBranchId?.(String(workspaceDeptObj.branch_id));
-                    }
-                    onOpenDeptModal?.("project");
-                  }}
-                  className="text-xs font-medium text-emerald-700 underline"
-                >
-                  + New Project
-                </button>
-              )}
-            </div>
-
-            {workspaceCauses.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                No projects or causes created for this department yet.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {workspaceCauses.map((c) => {
-                  const curr = getCauseCurrency(c, getBranchCurrency);
-                  const collected = Number(c.collected_amount || 0);
-                  const target = Number(c.target_amount || 0);
-                  return (
-                    <div
-                      key={c.id}
-                      className="rounded-xl border border-slate-200/80 p-3.5 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div>
-                        <div className="font-semibold text-sm text-slate-900">{c.title}</div>
-                        {c.description && (
-                          <div className="text-xs text-slate-600 mt-0.5">{c.description}</div>
-                        )}
-                      </div>
-                      <div className="text-right text-xs font-semibold text-slate-900">
-                        <div>
-                          Raised: {formatMoney(collected, curr)}
-                          {target > 0 ? ` / ${formatMoney(target, curr)}` : ""}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {typeof onRecordDeptContribution === "function" && (
-                  <form
-                    onSubmit={handleDeptContributionSubmit}
-                    className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-5 gap-2"
-                  >
-                    <select
-                      value={activeCauseForContrib?.id || ""}
-                      onChange={(e) => setContribCauseId(e.target.value)}
-                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
-                    >
-                      {workspaceCauses.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.title}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={contribMemberId}
-                      onChange={(e) => setContribMemberId(e.target.value)}
-                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
-                    >
-                      <option value="">Anonymous / Dept Gift</option>
-                      {(members || []).map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.first_name} {m.last_name}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      required
-                      value={contribAmount}
-                      onChange={(e) => setContribAmount(e.target.value)}
-                      placeholder="Amount"
-                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
-                    />
-                    <select
-                      value={contribMethod}
-                      onChange={(e) => setContribMethod(e.target.value)}
-                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
-                    >
-                      <option value="cash">Cash</option>
-                      <option value="mobile_money">Mobile Money</option>
-                      <option value="bank_transfer">Bank Transfer</option>
-                    </select>
-                    <button
-                      type="submit"
-                      disabled={submittingContrib}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      {submittingContrib ? "Saving..." : "Record Gift"}
-                    </button>
-                  </form>
+                  ))
                 )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* Department Welfare & Care — restricted to department leaders and admins */}
-          {canManageCurrentWorkspace && (
+          {/* Sub-Page 2: Department-Scoped Events (Camera, QR & Manual Check-Ins + Past/Current Tabs) */}
+          {activeSubView === "events" && (
+            <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 shadow-2xs">
+              <EventsTab
+                {...(eventsTabProps || {})}
+                events={workspaceEvents}
+                eventsViewMode={deptEventsViewMode}
+                pastEventsCount={deptPastEventsCount}
+                onChangeEventsViewMode={setDeptEventsViewMode}
+                includeExpiredEvents={deptIncludeExpiredEvents}
+                onToggleIncludeExpiredEvents={setDeptIncludeExpiredEvents}
+                members={workspaceMemberSelectList}
+                manualMemberId={
+                  eventsTabProps?.manualMemberId ||
+                  (workspaceMemberSelectList[0] ? String(workspaceMemberSelectList[0].id) : "")
+                }
+                isStaffCheckInOperator={canManageCurrentWorkspace}
+                isGlobalAdmin={false}
+                isAnyDeptLeader={true}
+                leaderDeptIds={new Set([String(workspaceDeptObj.id)])}
+                assignedDeptIds={new Set([String(workspaceDeptObj.id)])}
+                canWriteEvents={canManageCurrentWorkspace}
+                isBranchScopedUser={Boolean(workspaceDeptObj.branch_id)}
+                scopedBranchId={
+                  workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
+                }
+                branches={branches}
+                branchNameById={branchNameById}
+                attendanceMsg={deptMsg || eventsTabProps?.attendanceMsg || ""}
+                selectedEventId={selectedDeptEventId}
+                selectedEventObj={selectedDeptEventObj}
+                onSelectEvent={handleSelectDeptEvent}
+                onOpenCreateEventModal={() =>
+                  onOpenCreateEventModal?.(
+                    String(workspaceDeptObj.id),
+                    workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
+                  )
+                }
+                onCopyUsherCheckInLink={onCopyUsherCheckInLink}
+                hasDepartmentBackTarget={false}
+                onClearOpenAttendanceSheet={() => {}}
+              />
+            </div>
+          )}
+
+          {/* Sub-Page 3: Department Announcements */}
+          {activeSubView === "announcements" && (
+            <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
+              <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
+                <h3 className="font-semibold text-sm text-slate-900">
+                  Department Announcements ({workspaceAnnouncements.length})
+                </h3>
+                {canManageCurrentWorkspace && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenCreateAnnouncementModal?.(
+                        String(workspaceDeptObj.id),
+                        workspaceDeptObj.branch_id ? String(workspaceDeptObj.branch_id) : ""
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    + Post Announcement
+                  </button>
+                )}
+              </div>
+              <div className="divide-y divide-slate-100 text-sm">
+                {workspaceAnnouncements.length === 0 ? (
+                  <div className="p-5 text-slate-500 text-xs">
+                    No announcements posted for this department yet.
+                  </div>
+                ) : (
+                  workspaceAnnouncements.map((post) => (
+                    <div key={post.id} className="p-4 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900">{post.title}</span>
+                        <span className="text-[11px] uppercase font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                          {post.category || "announcement"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-700 whitespace-pre-line">{post.body}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Sub-Page 4: Department Projects / Causes */}
+          {activeSubView === "projects" && (
+            <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold text-sm text-slate-900">
+                  Department Projects / Causes ({workspaceCauses.length})
+                </h3>
+                {canManageCurrentWorkspace && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeProjectDeptId?.(String(workspaceDeptObj.id));
+                      if (!isBranchScopedUser && workspaceDeptObj.branch_id) {
+                        onChangeProjectBranchId?.(String(workspaceDeptObj.branch_id));
+                      }
+                      onOpenDeptModal?.("project");
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    + New Project
+                  </button>
+                )}
+              </div>
+
+              {workspaceCauses.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No projects or causes created for this department yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {workspaceCauses.map((c) => {
+                    const curr = getCauseCurrency(c, getBranchCurrency);
+                    const collected = Number(c.collected_amount || 0);
+                    const target = Number(c.target_amount || 0);
+                    return (
+                      <div
+                        key={c.id}
+                        className="rounded-xl border border-slate-200/80 p-3.5 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="font-semibold text-sm text-slate-900">{c.title}</div>
+                          {c.description && (
+                            <div className="text-xs text-slate-600 mt-0.5">{c.description}</div>
+                          )}
+                        </div>
+                        <div className="text-right text-xs font-semibold text-slate-900">
+                          <div>
+                            Raised: {formatMoney(collected, curr)}
+                            {target > 0 ? ` / ${formatMoney(target, curr)}` : ""}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {typeof onRecordDeptContribution === "function" && (
+                    <form
+                      onSubmit={handleDeptContributionSubmit}
+                      className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-5 gap-2"
+                    >
+                      <select
+                        value={activeCauseForContrib?.id || ""}
+                        onChange={(e) => setContribCauseId(e.target.value)}
+                        className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                      >
+                        {workspaceCauses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.title}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={contribMemberId}
+                        onChange={(e) => setContribMemberId(e.target.value)}
+                        className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                      >
+                        <option value="">Anonymous / Dept Gift</option>
+                        {(members || []).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.first_name} {m.last_name}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        value={contribAmount}
+                        onChange={(e) => setContribAmount(e.target.value)}
+                        placeholder="Amount"
+                        className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      />
+                      <select
+                        value={contribMethod}
+                        onChange={(e) => setContribMethod(e.target.value)}
+                        className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                      >
+                        <option value="cash">Cash</option>
+                        <option value="mobile_money">Mobile Money</option>
+                        <option value="bank_transfer">Bank Transfer</option>
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={submittingContrib}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {submittingContrib ? "Saving..." : "Record Gift"}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Sub-Page 5: Department Welfare & Care */}
+          {activeSubView === "welfare" && canManageCurrentWorkspace && (
             <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-2xs">
               <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50 flex items-center justify-between">
                 <h3 className="font-semibold text-sm text-slate-900">
@@ -650,7 +730,7 @@ export default function DepartmentsTab({
               </div>
               <div className="divide-y divide-slate-100 text-sm">
                 {workspaceWelfare.length === 0 ? (
-                  <div className="p-4 text-slate-500 text-xs">
+                  <div className="p-5 text-slate-500 text-xs">
                     No welfare reports for this department.
                   </div>
                 ) : (
@@ -766,7 +846,10 @@ export default function DepartmentsTab({
                     <div className="flex justify-end pt-2 border-t border-slate-100">
                       <button
                         type="button"
-                        onClick={() => onEnterWorkspace?.(dept)}
+                        onClick={() => {
+                          setActiveSubView("hub");
+                          onEnterWorkspace?.(dept);
+                        }}
                         className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                       >
                         Open Workspace →

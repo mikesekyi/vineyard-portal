@@ -1224,6 +1224,12 @@ export default function App() {
     try {
       const ws = await apiFetch(`/api/departments/${dept.id}/workspace`);
       setDeptWorkspace(ws);
+      const firstEvId = ws?.events?.[0]?.id ? String(ws.events[0].id) : "";
+      if (firstEvId) {
+        setSelectedEventId(firstEvId);
+        const attRows = await apiFetch(`/api/events/${firstEvId}/attendance`).catch(() => []);
+        setEventAttendance(Array.isArray(attRows) ? attRows : []);
+      }
     } catch (err) {
       setDeptMsg(err.message);
     } finally {
@@ -2789,6 +2795,9 @@ export default function App() {
       if (effectiveDeptId && workspaceDeptId) {
         setDeptMsg(`Created department event "${created.title}".`);
         await loadDepartmentsAndWorkspace(String(effectiveDeptId), true);
+        setSelectedEventId(String(created.id));
+        const attRows = await apiFetch(`/api/events/${created.id}/attendance`).catch(() => []);
+        setEventAttendance(Array.isArray(attRows) ? attRows : []);
       } else {
         setAttendanceMsg(`Created event "${created.title}".`);
         await loadEventsAndAttendance(String(created.id));
@@ -2832,6 +2841,10 @@ export default function App() {
         isGuest ? `Guest "${body.guest_name}" attendance recorded.` : "Manual attendance recorded."
       );
       await loadEventsAndAttendance(selectedEventId);
+      if (workspaceDeptId) {
+        const ws = await apiFetch(`/api/departments/${workspaceDeptId}/workspace`).catch(() => null);
+        if (ws) setDeptWorkspace(ws);
+      }
     } catch (err) {
       setAttendanceMsg(err.message);
     }
@@ -2852,6 +2865,10 @@ export default function App() {
       setMemberQrPayloadInput("");
       setAttendanceMsg(`Checked in ${res.member_name} (${res.status}) via QR.`);
       await loadEventsAndAttendance(selectedEventId);
+      if (workspaceDeptId) {
+        const ws = await apiFetch(`/api/departments/${workspaceDeptId}/workspace`).catch(() => null);
+        if (ws) setDeptWorkspace(ws);
+      }
     } catch (err) {
       setAttendanceMsg(err.message);
     }
@@ -3943,6 +3960,48 @@ export default function App() {
               projectDesc={projectDesc}
               onChangeProjectDesc={setProjectDesc}
               onCreateDepartmentProject={handleCreateDepartmentProject}
+              onSelectDeptEvent={async (evId) => {
+                if (!evId) return;
+                const evIdStr = String(evId);
+                setSelectedEventId(evIdStr);
+                const attRows = await apiFetch(`/api/events/${evIdStr}/attendance`).catch(
+                  () => []
+                );
+                setEventAttendance(Array.isArray(attRows) ? attRows : []);
+              }}
+              eventsTabProps={{
+                hasLinkedMemberProfile: Boolean(myProfile?.id),
+                memberAttendanceByEventId,
+                memberJoinedAt: myProfile?.created_at || me?.created_at || "",
+                attendanceMsg,
+                selectedEventId,
+                eventAttendance,
+                attendeeSearch,
+                onChangeAttendeeSearch: setAttendeeSearch,
+                attendeeStatusFilter,
+                onChangeAttendeeStatusFilter: setAttendeeStatusFilter,
+                manualMemberId,
+                onChangeManualMemberId: setManualMemberId,
+                manualStatus,
+                onChangeManualStatus: setManualStatus,
+                qrCameraOpen,
+                onToggleQrCamera: (nextVal) =>
+                  setQrCameraOpen((prev) => (typeof nextVal === "boolean" ? nextVal : !prev)),
+                memberQrPayloadInput,
+                onChangeMemberQrPayloadInput: setMemberQrPayloadInput,
+                scanStatus,
+                onChangeScanStatus: setScanStatus,
+                onScanMemberQr: handleScanMemberQr,
+                onSubmitScannedQrPayload: submitScannedQrPayload,
+                onRecordManualAttendance: handleRecordManualAttendance,
+                truancyStreakFilter,
+                truantMembers,
+                onChangeTruancyStreakFilter: (nextStreak) => {
+                  setTruancyStreakFilter(nextStreak);
+                  loadTruancyMembers(nextStreak, effectiveSelectedBranchId);
+                },
+                onFollowUpTruantMember: handleFollowUpTruantMember,
+              }}
             />
           )}
 
