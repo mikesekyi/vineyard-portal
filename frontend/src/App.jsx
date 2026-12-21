@@ -825,13 +825,13 @@ export default function App() {
     const bName = branchNameById[String(branchId)] || branchId || "Assigned Branch";
     return (
       <div>
-        <label className="block text-xs font-medium text-emerald-800">{label}</label>
+        <label className="block text-xs font-medium text-slate-700">{label}</label>
         <input
           type="text"
           readOnly
           aria-readonly="true"
           value={bName}
-          className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+          className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
         />
       </div>
     );
@@ -3267,7 +3267,7 @@ export default function App() {
             width: 380px;
             max-width: 100%;
             box-shadow: none !important;
-            border: 1px solid #064e3b !important;
+            border: 1px solid #0f172a !important;
           }
           .no-print {
             display: none !important;
@@ -3275,13 +3275,13 @@ export default function App() {
         }
       `}</style>
 
-      <header className="no-print bg-white border-b border-emerald-100 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3">
+      <header className="no-print bg-white border-b border-slate-200/80 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             aria-label="Toggle navigation menu"
             onClick={() => setDrawerOpen((v) => !v)}
-            className="p-2 rounded-lg border border-emerald-200 text-emerald-800 hover:bg-emerald-50 shrink-0"
+            className="p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 shrink-0"
           >
             <svg
               className="w-5 h-5"
@@ -3298,7 +3298,7 @@ export default function App() {
               <line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
-          <span className="font-semibold text-sm sm:text-base text-emerald-950 truncate">
+          <span className="font-semibold text-sm sm:text-base text-slate-900 truncate">
             {appBarTitle}
           </span>
         </div>
@@ -3309,7 +3309,7 @@ export default function App() {
               aria-label="Select active branch"
               value={overviewBranchFilter}
               onChange={(e) => applyDashboardBranchFilter(e.target.value)}
-              className="border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm bg-white text-emerald-950 max-w-[165px] sm:max-w-[220px]"
+              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm bg-white text-slate-900 max-w-[165px] sm:max-w-[220px]"
             >
               <option value="">All Branches</option>
               {(branches || []).map((b) => (
@@ -3334,13 +3334,13 @@ export default function App() {
       </header>
 
       {postModalOpen && (canEditAnnouncements || canManageDeptWorkspace(workspaceDeptId || postDeptId)) && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
             onSubmit={handleSaveAnnouncement}
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-lg w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-lg w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-base text-emerald-950">
+              <h3 className="font-semibold text-base text-slate-900">
                 {editingPostId
                   ? "Edit Post"
                   : postDeptId
@@ -3353,7 +3353,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={closePostModal}
-                className="text-xs text-emerald-700 underline"
+                className="text-xs text-slate-600 underline"
               >
                 Cancel
               </button>
@@ -3361,11 +3361,11 @@ export default function App() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Category</label>
+                <label className="block text-xs font-medium text-slate-700">Category</label>
                 <select
                   value={postCategory}
                   onChange={(e) => setPostCategory(e.target.value)}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="announcement">Announcement</option>
                   <option value="newsletter">Newsletter</option>
@@ -3377,13 +3377,13 @@ export default function App() {
                 renderLockedBranchField(postBranchId || scopedBranchId, "Branch")
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">
+                  <label className="block text-xs font-medium text-slate-700">
                     Branch (Optional)
                   </label>
                   <select
                     value={postBranchId}
                     onChange={(e) => setPostBranchId(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
                     <option value="">All Branches</option>
                     {branches.map((b) => (
@@ -3398,7 +3398,7 @@ export default function App() {
 
             {postDeptId && (
               <div>
-                <label className="block text-xs font-medium text-emerald-800">Department</label>
+                <label className="block text-xs font-medium text-slate-700">Department</label>
                 <input
                   type="text"
                   readOnly
@@ -3406,25 +3406,25 @@ export default function App() {
                     departments.find((d) => String(d.id) === String(postDeptId))?.name ||
                     "Assigned Department"
                   }
-                  className="mt-1 w-full border border-emerald-200 bg-emerald-50/70 text-emerald-950 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Title</label>
+              <label className="block text-xs font-medium text-slate-700">Title</label>
               <input
                 type="text"
                 required
                 value={postTitle}
                 onChange={(e) => setPostTitle(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Scripture Reference (Optional)
                 </label>
                 <input
@@ -3432,42 +3432,42 @@ export default function App() {
                   value={scriptureRef}
                   onChange={(e) => setScriptureRef(e.target.value)}
                   placeholder="e.g., Psalm 23:1"
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-emerald-800">
+                <label className="block text-xs font-medium text-slate-700">
                   Flier Image (Optional)
                 </label>
                 <input
                   type="file"
                   accept="image/*"
                   onChange={handleFlierFileChange}
-                  className="mt-1 w-full border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">
+              <label className="block text-xs font-medium text-slate-700">
                 Scripture Text (Optional)
               </label>
               <textarea
                 rows={2}
                 value={scriptureText}
                 onChange={(e) => setScriptureText(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-emerald-800">Message</label>
+              <label className="block text-xs font-medium text-slate-700">Message</label>
               <textarea
                 rows={4}
                 required
                 value={postBody}
                 onChange={(e) => setPostBody(e.target.value)}
-                className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
 
@@ -3475,7 +3475,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={closePostModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Cancel
               </button>
@@ -3491,28 +3491,30 @@ export default function App() {
       )}
 
       {receiptModalData && (
-        <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
           <div
             id="printable-receipt-card"
-            className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-md w-full p-6 space-y-4"
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4"
           >
-            <div className="flex items-start justify-between border-b border-emerald-100 pb-3">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
                 <span className="text-xs font-semibold uppercase text-emerald-700">
                   {organizationName}
                 </span>
-                <h3 className="text-lg font-bold text-emerald-950">
+                <h3 className="text-lg font-bold text-slate-900">
                   Official Contribution Receipt
                 </h3>
-                <p className="text-xs text-emerald-800">
+                <p className="text-xs text-slate-600">
                   Receipt #:{" "}
-                  <span className="font-semibold">{receiptModalData.receiptNumber}</span>
+                  <span className="font-semibold text-slate-900">
+                    {receiptModalData.receiptNumber}
+                  </span>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setReceiptModalData(null)}
-                className="no-print text-xs text-emerald-700 underline"
+                className="no-print text-xs text-slate-600 underline"
               >
                 Close
               </button>
@@ -3520,38 +3522,38 @@ export default function App() {
 
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
-                <span className="text-emerald-700">Date:</span>
-                <span className="font-medium">{receiptModalData.transactionDate}</span>
+                <span className="text-slate-500">Date:</span>
+                <span className="font-medium text-slate-900">{receiptModalData.transactionDate}</span>
               </div>
               {receiptModalData.branchName && (
                 <div className="flex justify-between">
-                  <span className="text-emerald-700">Branch:</span>
-                  <span className="font-medium">{receiptModalData.branchName}</span>
+                  <span className="text-slate-500">Branch:</span>
+                  <span className="font-medium text-slate-900">{receiptModalData.branchName}</span>
                 </div>
               )}
               <div className="flex justify-between">
-                <span className="text-emerald-700">Category:</span>
-                <span className="font-medium">{receiptModalData.categoryName}</span>
+                <span className="text-slate-500">Category:</span>
+                <span className="font-medium text-slate-900">{receiptModalData.categoryName}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-emerald-700">Contributor:</span>
-                <span className="font-medium">{receiptModalData.contributorName}</span>
+                <span className="text-slate-500">Contributor:</span>
+                <span className="font-medium text-slate-900">{receiptModalData.contributorName}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-emerald-700">Payment Method:</span>
-                <span className="font-medium">{receiptModalData.paymentMethod}</span>
+                <span className="text-slate-500">Payment Method:</span>
+                <span className="font-medium text-slate-900">{receiptModalData.paymentMethod}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-emerald-700">Status:</span>
-                <span className="font-medium">{receiptModalData.status}</span>
+                <span className="text-slate-500">Status:</span>
+                <span className="font-medium text-slate-900">{receiptModalData.status}</span>
               </div>
               {receiptModalData.referenceNumber && (
                 <div className="flex justify-between">
-                  <span className="text-emerald-700">Reference:</span>
-                  <span className="font-medium">{receiptModalData.referenceNumber}</span>
+                  <span className="text-slate-500">Reference:</span>
+                  <span className="font-medium text-slate-900">{receiptModalData.referenceNumber}</span>
                 </div>
               )}
-              <div className="flex justify-between pt-2 border-t border-emerald-100 text-base font-bold text-emerald-950">
+              <div className="flex justify-between pt-2 border-t border-slate-100 text-base font-bold text-slate-900">
                 <span>Amount:</span>
                 <span>{formatMoney(receiptModalData.amount, receiptModalData.currency)}</span>
               </div>
@@ -3561,7 +3563,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setReceiptModalData(null)}
-                className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
               >
                 Close
               </button>
@@ -3580,13 +3582,13 @@ export default function App() {
       {eventModalOpen &&
         (canWriteEvents ||
           (eventLockedDeptId && canManageDeptWorkspace(eventLockedDeptId))) && (
-          <div className="fixed inset-0 z-50 bg-emerald-950/40 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
             <form
               onSubmit={handleCreateEvent}
-              className="bg-white rounded-xl border border-emerald-100 shadow-xl max-w-xl w-full p-6 space-y-4"
+              className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-xl w-full p-6 space-y-4"
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-semibold text-base text-emerald-950">
+                <h3 className="font-semibold text-base text-slate-900">
                   {eventLockedDeptId ? "Create Department Event" : "Create Event / Service"}
                 </h3>
                 <button
@@ -3595,7 +3597,7 @@ export default function App() {
                     setEventLockedDeptId("");
                     setEventModalOpen(false);
                   }}
-                  className="text-xs text-emerald-700 underline"
+                  className="text-xs text-slate-600 underline"
                 >
                   Cancel
                 </button>
@@ -3605,12 +3607,12 @@ export default function App() {
                   renderLockedBranchField(eventBranchId || scopedBranchId, "Branch")
                 ) : (
                   <div>
-                    <label className="block text-xs font-medium text-emerald-800">Branch</label>
+                    <label className="block text-xs font-medium text-slate-700">Branch</label>
                     <select
                       required
                       value={eventBranchId}
                       onChange={(e) => setEventBranchId(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                     >
                       {branches.map((b) => (
                         <option key={b.id} value={b.id}>
@@ -3621,41 +3623,41 @@ export default function App() {
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Title</label>
+                  <label className="block text-xs font-medium text-slate-700">Title</label>
                   <input
                     type="text"
                     required
                     value={eventTitle}
                     onChange={(e) => setEventTitle(e.target.value)}
                     placeholder="e.g., Choir Rehearsal or Sunday Service"
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">Date</label>
+                  <label className="block text-xs font-medium text-slate-700">Date</label>
                   <input
                     type="date"
                     required
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">
+                  <label className="block text-xs font-medium text-slate-700">
                     Event Type
                   </label>
                   <input
                     type="text"
                     value={eventType}
                     onChange={(e) => setEventType(e.target.value)}
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">
+                  <label className="block text-xs font-medium text-slate-700">
                     Department
                   </label>
                   {eventLockedDeptId ? (
@@ -3666,13 +3668,13 @@ export default function App() {
                         departments.find((d) => String(d.id) === String(eventLockedDeptId))
                           ?.name || "Assigned Department"
                       }
-                      className="mt-1 w-full border border-emerald-200 bg-emerald-50/60 rounded-lg px-3 py-2 text-sm text-emerald-950"
+                      className="mt-1 w-full border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-sm text-slate-900"
                     />
                   ) : (
                     <select
                       value={eventDeptId}
                       onChange={(e) => setEventDeptId(e.target.value)}
-                      className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                     >
                       <option value="">All Church / General</option>
                       {departments.map((d) => (
@@ -3684,7 +3686,7 @@ export default function App() {
                   )}
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-emerald-800">
+                  <label className="block text-xs font-medium text-slate-700">
                     Start Time
                   </label>
                   <input
@@ -3692,7 +3694,7 @@ export default function App() {
                     value={eventStartTime}
                     onChange={(e) => setEventStartTime(e.target.value)}
                     placeholder="e.g., 08:00 AM or 5pm"
-                    className="mt-1 w-full border border-emerald-200 rounded-lg px-3 py-2 text-sm"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
               </div>
@@ -3703,7 +3705,7 @@ export default function App() {
                     setEventLockedDeptId("");
                     setEventModalOpen(false);
                   }}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-medium"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
                 >
                   Cancel
                 </button>
@@ -3720,7 +3722,7 @@ export default function App() {
 
       <div className="flex">
         {drawerOpen && (
-          <aside className="no-print sticky top-0 h-screen w-64 bg-white border-r border-emerald-100 p-3 flex flex-col justify-between overflow-hidden shrink-0">
+          <aside className="no-print sticky top-0 h-screen w-64 bg-white border-r border-slate-200/80 p-3 flex flex-col justify-between overflow-hidden shrink-0">
             <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1">
               {navItems.map((item) => (
                 <button
@@ -3733,7 +3735,7 @@ export default function App() {
                   className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium ${
                     activeTab === item.key
                       ? "bg-emerald-50 text-emerald-800 font-semibold"
-                      : "text-emerald-950 hover:bg-emerald-50/60"
+                      : "text-slate-700 hover:bg-slate-50"
                   }`}
                 >
                   {item.label}
@@ -3741,8 +3743,8 @@ export default function App() {
               ))}
             </div>
 
-            <div className="pt-3 border-t border-emerald-100 space-y-2 shrink-0 bg-white">
-              <div className="px-3 py-1 text-xs font-medium text-emerald-900 truncate">
+            <div className="pt-3 border-t border-slate-100 space-y-2 shrink-0 bg-white">
+              <div className="px-3 py-1 text-xs font-medium text-slate-700 truncate">
                 {me?.full_name || "User"} ({roleName || "role"})
               </div>
               <button
@@ -3751,7 +3753,7 @@ export default function App() {
                   setDrawerOpen(false);
                   handleLogout();
                 }}
-                className="w-full text-left px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
+                className="w-full text-left px-3 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
               >
                 Sign Out
               </button>
@@ -3761,7 +3763,7 @@ export default function App() {
 
         <main className="flex-1 max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
           {isTabLoading && (
-            <div className="bg-white rounded-xl border border-emerald-100 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-emerald-800">
+            <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-slate-700 shadow-2xs">
               <SpinnerIcon className="w-4 h-4 text-emerald-600" />
               <span>Loading tab data...</span>
             </div>
@@ -4484,10 +4486,10 @@ export default function App() {
 
           {activeTab === "settings" && (
             <section className="space-y-4">
-              <div className="bg-white rounded-xl border border-emerald-100 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="bg-white rounded-xl border border-slate-200/80 p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
                 <div>
-                  <h2 className="text-lg font-bold text-emerald-950">Settings</h2>
-                  <p className="text-xs text-emerald-700">
+                  <h2 className="text-lg font-bold text-slate-900">Settings</h2>
+                  <p className="text-xs text-slate-600">
                     Manage push notification preferences and account security.
                   </p>
                 </div>
@@ -4498,7 +4500,7 @@ export default function App() {
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
                       settingsSubTab === "notifications"
                         ? "bg-emerald-600 text-white border-emerald-600"
-                        : "bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-50"
+                        : "bg-white text-slate-800 border-slate-200 hover:bg-slate-50"
                     }`}
                   >
                     Notifications
@@ -4509,7 +4511,7 @@ export default function App() {
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
                       settingsSubTab === "security"
                         ? "bg-emerald-600 text-white border-emerald-600"
-                        : "bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-50"
+                        : "bg-white text-slate-800 border-slate-200 hover:bg-slate-50"
                     }`}
                   >
                     Security
@@ -4518,9 +4520,9 @@ export default function App() {
               </div>
 
               {settingsSubTab === "notifications" && (
-                <div className="bg-white rounded-xl border border-emerald-100 p-5 space-y-3">
-                  <h3 className="text-sm font-semibold text-emerald-950">Push Notifications</h3>
-                  <p className="text-xs text-emerald-700">
+                <div className="bg-white rounded-xl border border-slate-200/80 p-5 space-y-3 shadow-2xs">
+                  <h3 className="text-sm font-semibold text-slate-900">Push Notifications</h3>
+                  <p className="text-xs text-slate-600">
                     Opt in or out of browser/device alerts for announcements and reminders.
                   </p>
                   <PushNotificationToggle />

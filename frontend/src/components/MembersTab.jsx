@@ -97,7 +97,7 @@ export default function MembersTab({
   }
 
   const [bulkPrintModalOpen, setBulkPrintModalOpen] = useState(false);
-  const [cardsPerSheet, setCardsPerSheet] = useState(10); // 10 (2x5) or 8 (2x4) CR80 landscape cards per A4
+  const [cardsPerSheet, setCardsPerSheet] = useState(9); // 9 (3x3) or 6 (3x2) 55x85mm portrait cards per A4
   const [bulkActiveOnly, setBulkActiveOnly] = useState(true);
   const [bulkPrintNotice, setBulkPrintNotice] = useState("");
 
@@ -179,8 +179,8 @@ export default function MembersTab({
       return;
     }
 
-    const perPage = Number(cardsPerSheet) === 8 ? 8 : 10;
-    const rowGapMm = perPage === 8 ? "8mm" : "3mm";
+    const perPage = Number(cardsPerSheet) === 6 ? 6 : 9;
+    const rowGapMm = perPage === 6 ? "14mm" : "5mm";
     const orgSafe = escapeHtml(organizationName || "The VineYard");
 
     const pages = [];
@@ -197,7 +197,7 @@ export default function MembersTab({
             const qrPayload =
               m.qr_payload || (m.qr_token ? `VY-MEM:${m.id}:${m.qr_token}` : "");
             const branchLabel = branchNameById?.[String(m.branch_id)] || "Main Branch";
-            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=2&data=${encodeURIComponent(
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=2&data=${encodeURIComponent(
               qrPayload
             )}`;
 
@@ -205,7 +205,7 @@ export default function MembersTab({
               <div class="qr-card">
                 <div class="card-header">
                   <div class="card-org">${orgSafe}</div>
-                  <div class="card-branch">(${escapeHtml(branchLabel)})</div>
+                  <div class="card-branch">${escapeHtml(branchLabel)}</div>
                   <div class="card-name">${escapeHtml(fullName)}</div>
                 </div>
                 <div class="card-qr-wrap">
@@ -243,11 +243,11 @@ export default function MembersTab({
       <!doctype html>
       <html>
         <head>
-          <title>Bulk Member QR Passes (${printableMembers.length} CR80 Landscape Cards)</title>
+          <title>Bulk Member QR Passes (${printableMembers.length} ID Cards • 55mm × 85mm)</title>
           <style>
             @page {
               size: A4 portrait;
-              margin: 7mm;
+              margin: 8mm;
             }
             *, *::before, *::after {
               box-sizing: border-box;
@@ -260,7 +260,7 @@ export default function MembersTab({
               color: #0f172a;
             }
             .toolbar {
-              max-width: 196mm;
+              max-width: 194mm;
               margin: 0 auto 12px;
               padding: 10px 14px;
               background: #ffffff;
@@ -284,11 +284,11 @@ export default function MembersTab({
               flex-shrink: 0;
             }
             .sheet {
-              width: 196mm;
-              height: 282mm;
+              width: 194mm;
+              height: 280mm;
               margin: 0 auto 16px;
               background: #ffffff;
-              padding: 2mm;
+              padding: 3mm;
               box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
             }
             .sheet-break {
@@ -298,23 +298,22 @@ export default function MembersTab({
             .cards-grid {
               width: 100%;
               display: grid;
-              grid-template-columns: repeat(2, 85.6mm);
-              column-gap: 8mm;
+              grid-template-columns: repeat(3, 55mm);
+              column-gap: 6mm;
               justify-content: center;
               align-content: start;
             }
-            /* Standard CR80 / ISO ID-1 Landscape: 85.6mm x 54mm (3.375in x 2.125in) */
+            /* Portrait ID Card: 55mm x 85mm */
             .qr-card {
-              width: 85.6mm;
-              height: 54mm;
-              padding: 1.8mm 2.5mm;
+              width: 55mm;
+              height: 85mm;
+              padding: 4mm 3mm;
               border: 0.35mm dashed #94a3b8;
-              border-radius: 2.5mm;
+              border-radius: 3mm;
               display: flex;
               flex-direction: column;
               align-items: center;
-              justify-content: center;
-              gap: 1.4mm;
+              justify-content: space-between;
               text-align: center;
               background: #ffffff;
               overflow: hidden;
@@ -326,40 +325,42 @@ export default function MembersTab({
               display: flex;
               flex-direction: column;
               align-items: center;
-              gap: 0.3mm;
+              gap: 0.8mm;
               flex-shrink: 0;
             }
             .card-org {
-              font-size: 6.2pt;
+              font-size: 6.5pt;
               font-weight: 800;
               text-transform: uppercase;
               letter-spacing: 0.04em;
               color: #047857;
-              line-height: 1.1;
+              line-height: 1.15;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-branch {
-              font-size: 5.8pt;
+              font-size: 6pt;
               font-weight: 600;
               color: #475569;
-              line-height: 1.1;
+              line-height: 1.15;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
             }
             .card-name {
-              font-size: 8.5pt;
+              font-size: 9pt;
               font-weight: 700;
               color: #0f172a;
-              line-height: 1.15;
+              line-height: 1.2;
+              margin-top: 0.6mm;
               max-width: 100%;
-              white-space: nowrap;
+              display: -webkit-box;
+              -webkit-line-clamp: 2;
+              -webkit-box-orient: vertical;
               overflow: hidden;
-              text-overflow: ellipsis;
             }
             .card-qr-wrap {
               display: flex;
@@ -368,11 +369,11 @@ export default function MembersTab({
               flex-shrink: 0;
             }
             .card-qr {
-              width: 26mm;
-              height: 26mm;
-              border: 0.25mm solid #e2e8f0;
-              border-radius: 1.2mm;
-              padding: 0.4mm;
+              width: 34mm;
+              height: 34mm;
+              border: 0.3mm solid #e2e8f0;
+              border-radius: 1.5mm;
+              padding: 0.8mm;
               background: #ffffff;
               object-fit: contain;
             }
@@ -385,15 +386,15 @@ export default function MembersTab({
             }
             .card-payload {
               font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-              font-size: 5.2pt;
-              line-height: 1.15;
+              font-size: 4.8pt;
+              line-height: 1.2;
               max-width: 100%;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
               color: #0f172a;
               background: #f1f5f9;
-              padding: 0.6mm 1.2mm;
+              padding: 0.8mm 1.4mm;
               border-radius: 1mm;
             }
             @media print {
@@ -417,7 +418,7 @@ export default function MembersTab({
         <body>
           <div class="toolbar">
             <div>
-              <strong>${printableMembers.length}</strong> CR80 landscape ID passes (85.6mm × 54mm)
+              <strong>${printableMembers.length}</strong> portrait ID passes (55mm × 85mm)
               across <strong>${pages.length}</strong> sheet(s). Set print scale to
               <strong>100% (Actual Size)</strong> for exact ID card dimensions.
             </div>
@@ -604,11 +605,11 @@ export default function MembersTab({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Bulk Print Member QR Passes (CR80 ID Size)
+                  Bulk Print Member QR Passes (55mm × 85mm ID Size)
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Generates landscape ID cards (85.6mm × 54mm / 3.375&quot; × 2.125&quot;) ready to
-                  print at 100% scale or save as PDF.
+                  Generates portrait ID cards (55mm × 85mm) ready to print at 100% scale or save as
+                  PDF.
                 </p>
               </div>
               <button
@@ -629,15 +630,15 @@ export default function MembersTab({
             <div className="space-y-3 text-sm">
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Landscape ID Cards Per A4 Sheet
+                  Portrait ID Cards Per A4 Sheet
                 </label>
                 <select
                   value={cardsPerSheet}
                   onChange={(e) => setCardsPerSheet(Number(e.target.value))}
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
-                  <option value={10}>10 cards per sheet (2 × 5 — Standard A4 CR80 packing)</option>
-                  <option value={8}>8 cards per sheet (2 × 4 — Extra trim spacing)</option>
+                  <option value={9}>9 cards per sheet (3 × 3 — Standard A4 55×85mm packing)</option>
+                  <option value={6}>6 cards per sheet (3 × 2 — Extra trim spacing)</option>
                 </select>
               </div>
 
@@ -651,7 +652,7 @@ export default function MembersTab({
               </label>
 
               <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 text-xs text-slate-900">
-                <strong>{printableMembers.length}</strong> member ID pass(es) (85.6mm × 54mm) from
+                <strong>{printableMembers.length}</strong> member ID pass(es) (55mm × 85mm) from
                 the current directory filter will be packed into{" "}
                 <strong>{Math.max(1, Math.ceil(printableMembers.length / cardsPerSheet))}</strong>{" "}
                 sheet(s).
