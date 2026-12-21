@@ -22,14 +22,16 @@ export function buildQrPassCardHtml(
 
   return `
     <div class="pass-card${bulk ? " bulk-card" : ""}">
-      <div class="card-info">
+      <div class="card-header">
         <div class="church">${escapePassHtml(organizationName)}</div>
         <div class="branch">(${escapePassHtml(branchName || "Main Branch")})</div>
         <div class="name">${escapePassHtml(fullName)}</div>
-        <div class="payload">${escapePassHtml(qrPayload)}</div>
       </div>
       <div class="qr-wrap">
         <img src="${qrImgUrl}" alt="QR Code for ${escapePassHtml(fullName)}" />
+      </div>
+      <div class="card-footer">
+        <div class="payload">${escapePassHtml(qrPayload)}</div>
       </div>
     </div>
   `;
@@ -59,36 +61,35 @@ export function renderIdCardLandscapePrintDocument({ title, cardsHtml, autoPrint
           .pass-card {
             width: 85mm;
             height: 55mm;
-            padding: 3mm 3.5mm;
+            padding: 1.8mm 2.5mm;
             background: #ffffff;
             border: 0.35mm solid #059669;
             border-radius: 2.2mm;
             display: flex;
-            flex-direction: row;
+            flex-direction: column;
             align-items: center;
-            justify-content: space-between;
-            gap: 2.5mm;
+            justify-content: center;
+            gap: 1.4mm;
+            text-align: center;
             overflow: hidden;
             page-break-inside: avoid;
             break-inside: avoid;
           }
-          .card-info {
-            flex: 1;
-            min-width: 0;
+          .card-header {
+            width: 100%;
             display: flex;
             flex-direction: column;
-            align-items: flex-start;
-            justify-content: center;
-            gap: 1.4mm;
-            text-align: left;
+            align-items: center;
+            gap: 0.3mm;
+            flex-shrink: 0;
           }
           .church {
-            font-size: 6.5pt;
+            font-size: 6.2pt;
             font-weight: 800;
             text-transform: uppercase;
             letter-spacing: 0.04em;
             color: #047857;
-            line-height: 1.15;
+            line-height: 1.1;
             max-width: 100%;
             white-space: nowrap;
             overflow: hidden;
@@ -98,34 +99,21 @@ export function renderIdCardLandscapePrintDocument({ title, cardsHtml, autoPrint
             font-size: 5.8pt;
             font-weight: 600;
             color: #475569;
-            line-height: 1.15;
+            line-height: 1.1;
             max-width: 100%;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
           }
           .name {
-            font-size: 9pt;
+            font-size: 8.5pt;
             font-weight: 700;
-            line-height: 1.2;
+            line-height: 1.15;
             color: #0f172a;
             max-width: 100%;
-            display: -webkit-box;
-            -webkit-line-clamp: 2;
-            -webkit-box-orient: vertical;
+            white-space: nowrap;
             overflow: hidden;
-          }
-          .payload {
-            margin-top: 0.6mm;
-            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-            font-size: 4.9pt;
-            line-height: 1.2;
-            max-width: 100%;
-            word-break: break-all;
-            background: #f1f5f9;
-            padding: 0.9mm 1.3mm;
-            border-radius: 1mm;
-            color: #0f172a;
+            text-overflow: ellipsis;
           }
           .qr-wrap {
             display: flex;
@@ -134,13 +122,33 @@ export function renderIdCardLandscapePrintDocument({ title, cardsHtml, autoPrint
             flex-shrink: 0;
           }
           img {
-            width: 31mm;
-            height: 31mm;
+            width: 26mm;
+            height: 26mm;
             border: 0.25mm solid #cbd5e1;
-            border-radius: 1.4mm;
-            padding: 0.6mm;
+            border-radius: 1.2mm;
+            padding: 0.4mm;
             background: #ffffff;
             object-fit: contain;
+          }
+          .card-footer {
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            flex-shrink: 0;
+          }
+          .payload {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 5.2pt;
+            line-height: 1.15;
+            max-width: 100%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            background: #f1f5f9;
+            padding: 0.6mm 1.2mm;
+            border-radius: 1mm;
+            color: #0f172a;
           }
           .bulk-card {
             page-break-after: always;
@@ -210,7 +218,7 @@ export function printMemberPassWindow({
   }
 
   const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
-  const printWin = window.open("", "_blank", "width=520,height=360");
+  const printWin = window.open("", "_blank", "width=460,height=340");
   if (!printWin) {
     onError?.("Pop-up blocked. Allow pop-ups to print the member QR pass.");
     return false;
@@ -250,7 +258,7 @@ export function bulkPrintMemberPassesWindow({
     )
     .join("");
 
-  const printWin = window.open("", "_blank", "width=560,height=400");
+  const printWin = window.open("", "_blank", "width=520,height=420");
   if (!printWin) {
     onError?.("Pop-up blocked. Allow pop-ups to bulk print member QR passes.");
     return false;
