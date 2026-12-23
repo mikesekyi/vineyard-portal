@@ -6,6 +6,7 @@ export default function ExpensesTab({
   financeSummary,
   branches,
   departments,
+  expenseCategories = [],
   isBranchScopedUser = false,
   scopedBranchId = "",
   canWriteFinance,
@@ -18,6 +19,16 @@ export default function ExpensesTab({
   expenseModalOpen,
   onOpenExpenseModal,
   onCloseExpenseModal,
+  expenseCategoryModalOpen = false,
+  onOpenExpenseCategoryModal,
+  onCloseExpenseCategoryModal,
+  newExpenseCategoryName = "",
+  onChangeNewExpenseCategoryName,
+  newExpenseCategoryDesc = "",
+  onChangeNewExpenseCategoryDesc,
+  onCreateExpenseCategory,
+  expenseCategoryId = "",
+  onChangeExpenseCategoryId,
   expenseBranchId,
   onChangeExpenseBranchId,
   expenseDepartmentId,
@@ -47,6 +58,14 @@ export default function ExpensesTab({
     ? (branches || []).find((b) => String(b.id) === lockedBranchId)?.name || lockedBranchId
     : "";
 
+  const categoryNameById = useMemo(() => {
+    const map = {};
+    for (const c of expenseCategories || []) {
+      map[String(c.id)] = c.name;
+    }
+    return map;
+  }, [expenseCategories]);
+
   const currency = useMemo(() => {
     if (financeSummary?.currency) return String(financeSummary.currency).toUpperCase();
     const effectiveBranch = lockedBranchId || financeBranchFilter;
@@ -63,6 +82,10 @@ export default function ExpensesTab({
         return false;
       }
       if (!q) return true;
+      const catLabel =
+        exp.expense_category_name ||
+        categoryNameById[String(exp.expense_category_id || "")] ||
+        "";
       const haystack = [
         exp.title,
         exp.payee_name,
@@ -71,13 +94,14 @@ export default function ExpensesTab({
         exp.notes,
         exp.branch_name,
         exp.department_name,
+        catLabel,
       ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [expenses, financeStatusFilter, searchQuery]);
+  }, [expenses, financeStatusFilter, searchQuery, categoryNameById]);
 
   return (
     <section className="space-y-6">
@@ -92,19 +116,28 @@ export default function ExpensesTab({
           </button>
           <h2 className="text-xl font-bold text-slate-900">Expenses</h2>
           <p className="text-sm text-slate-600">
-            Record church and branch expenses, filter by status, and void erroneous entries.
+            Record church and branch expenses, manage categories, filter by status, and void erroneous entries.
           </p>
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
           {canWriteFinance && (
-            <button
-              type="button"
-              onClick={onOpenExpenseModal}
-              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
-            >
-              Record Expense
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onOpenExpenseCategoryModal}
+                className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-sm font-medium hover:bg-slate-50 shrink-0"
+              >
+                Add Category
+              </button>
+              <button
+                type="button"
+                onClick={onOpenExpenseModal}
+                className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 shrink-0"
+              >
+                Record Expense
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -145,7 +178,7 @@ export default function ExpensesTab({
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search expense title, payee, method, or ref..."
+          placeholder="Search expense title, category, payee, method, or ref..."
           className="w-full sm:w-72 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-slate-900"
         />
       </div>
@@ -163,6 +196,10 @@ export default function ExpensesTab({
                 ? getBranchCurrency(exp.branch_id, currency)
                 : currency;
             const isVoided = exp.status === "voided";
+            const catLabel =
+              exp.expense_category_name ||
+              categoryNameById[String(exp.expense_category_id || "")] ||
+              "";
             return (
               <div
                 key={exp.id}
@@ -176,6 +213,7 @@ export default function ExpensesTab({
                       <span className="capitalize">
                         {(exp.payment_method || "cash").replace(/_/g, " ")}
                       </span>
+                      {catLabel ? ` • ${catLabel}` : ""}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
@@ -246,6 +284,7 @@ export default function ExpensesTab({
             <tr>
               <th className="py-3 px-4 whitespace-nowrap">Date</th>
               <th className="py-3 px-4 whitespace-nowrap">Expense / Payee</th>
+              <th className="py-3 px-4 whitespace-nowrap">Category</th>
               <th className="py-3 px-4 whitespace-nowrap">Method</th>
               <th className="py-3 px-4 whitespace-nowrap">Branch / Dept</th>
               <th className="py-3 px-4 whitespace-nowrap">Amount</th>
@@ -257,7 +296,7 @@ export default function ExpensesTab({
             {filteredExpenses.length === 0 ? (
               <tr>
                 <td
-                  colSpan={canVoidFinance ? 7 : 6}
+                  colSpan={canVoidFinance ? 8 : 7}
                   className="py-6 px-4 text-center text-slate-500"
                 >
                   No expenses recorded yet.
@@ -270,6 +309,10 @@ export default function ExpensesTab({
                     ? getBranchCurrency(exp.branch_id, currency)
                     : currency;
                 const isVoided = exp.status === "voided";
+                const catLabel =
+                  exp.expense_category_name ||
+                  categoryNameById[String(exp.expense_category_id || "")] ||
+                  "—";
                 return (
                   <tr key={exp.id} className="hover:bg-slate-50/80 align-top">
                     <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-600">
@@ -289,6 +332,9 @@ export default function ExpensesTab({
                           Void reason: {exp.void_reason}
                         </div>
                       )}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-700">
+                      {catLabel}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-600 capitalize">
                       {(exp.payment_method || "cash").replace(/_/g, " ")}
@@ -333,6 +379,68 @@ export default function ExpensesTab({
           </tbody>
         </table>
       </div>
+
+      {/* Add Expense Category Modal */}
+      {expenseCategoryModalOpen && canWriteFinance && (
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
+          <form
+            onSubmit={onCreateExpenseCategory}
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-base text-slate-900">Add Expense Category</h3>
+              <button
+                type="button"
+                onClick={onCloseExpenseCategoryModal}
+                className="text-xs text-slate-600 underline"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Category Name</label>
+              <input
+                type="text"
+                required
+                value={newExpenseCategoryName}
+                onChange={(e) => onChangeNewExpenseCategoryName?.(e.target.value)}
+                placeholder="e.g., Utilities, Media & Sound, Welfare"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Description (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={newExpenseCategoryDesc}
+                onChange={(e) => onChangeNewExpenseCategoryDesc?.(e.target.value)}
+                placeholder="Optional notes for budgeting and reporting..."
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+              <button
+                type="button"
+                onClick={onCloseExpenseCategoryModal}
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                Save Category
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Record Expense Modal */}
       {expenseModalOpen && canWriteFinance && (
@@ -437,18 +545,23 @@ export default function ExpensesTab({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Payee / Vendor (Optional)
+                  Category (Optional)
                 </label>
-                <input
-                  type="text"
-                  value={expensePayeeName}
-                  onChange={(e) => onChangeExpensePayeeName(e.target.value)}
-                  placeholder="Recipient or vendor"
-                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
-                />
+                <select
+                  value={expenseCategoryId}
+                  onChange={(e) => onChangeExpenseCategoryId?.(e.target.value)}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Uncategorized</option>
+                  {(expenseCategories || []).map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -467,6 +580,21 @@ export default function ExpensesTab({
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Payee / Vendor (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={expensePayeeName}
+                  onChange={(e) => onChangeExpensePayeeName(e.target.value)}
+                  placeholder="Recipient or vendor"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+                />
               </div>
 
               <div>

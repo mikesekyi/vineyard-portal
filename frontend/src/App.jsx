@@ -389,7 +389,7 @@ export default function App() {
 
   // Events & attendance
   const [events, setEvents] = useState([]);
-  const [eventsViewMode, setEventsViewMode] = useState("upcoming"); // "upcoming" | "past"
+  const [eventsViewMode, setEventsViewMode] = useState("upcoming");
   const [includeExpiredEvents, setIncludeExpiredEvents] = useState(false);
   const [memberAttendanceByEventId, setMemberAttendanceByEventId] = useState({});
   const [eventModalOpen, setEventModalOpen] = useState(false);
@@ -480,6 +480,11 @@ export default function App() {
   // Finance & expenses
   const [financeSummary, setFinanceSummary] = useState(null);
   const [expenses, setExpenses] = useState([]);
+  const [expenseCategories, setExpenseCategories] = useState([]);
+  const [expenseCategoryId, setExpenseCategoryId] = useState("");
+  const [expenseCategoryModalOpen, setExpenseCategoryModalOpen] = useState(false);
+  const [newExpenseCategoryName, setNewExpenseCategoryName] = useState("");
+  const [newExpenseCategoryDesc, setNewExpenseCategoryDesc] = useState("");
   const [financeBranchFilter, setFinanceBranchFilter] = useState("");
   const [financeStatusFilter, setFinanceStatusFilter] = useState("all");
   const [financePeriodPreset, setFinancePeriodPreset] = useState("all");
@@ -877,6 +882,11 @@ export default function App() {
     setReturnToDeptWorkspaceId("");
     setOverviewBranchFilter("");
     setFinanceBranchFilter("");
+    setExpenseCategories([]);
+    setExpenseCategoryId("");
+    setExpenseCategoryModalOpen(false);
+    setNewExpenseCategoryName("");
+    setNewExpenseCategoryDesc("");
     setActiveTab("overview");
     if (notice) {
       setSessionNotice(notice);
@@ -1978,12 +1988,42 @@ export default function App() {
     if (activeEnd) listParams.set("end_date", activeEnd);
     const listQs = listParams.toString() ? `?${listParams.toString()}` : "";
 
-    const [sumData, expRows] = await Promise.all([
+    const [sumData, expRows, catRows] = await Promise.all([
       apiFetch(`/api/expenses/summary${sumQs}`).catch(() => null),
       apiFetch(`/api/expenses${listQs}`).catch(() => []),
+      apiFetch("/api/expenses/categories").catch(() => []),
     ]);
     setFinanceSummary(sumData);
     setExpenses(Array.isArray(expRows) ? expRows : []);
+    const catList = Array.isArray(catRows) ? catRows : [];
+    setExpenseCategories(catList);
+    if (!expenseCategoryId && catList.length > 0) {
+      setExpenseCategoryId(String(catList[0].id));
+    }
+  }
+
+  async function handleCreateExpenseCategory(e) {
+    e.preventDefault();
+    const trimmedName = newExpenseCategoryName.trim();
+    if (!trimmedName) return;
+    setFinanceMsg("");
+    try {
+      const created = await apiFetch("/api/expenses/categories", {
+        method: "POST",
+        body: JSON.stringify({
+          name: trimmedName,
+          description: newExpenseCategoryDesc.trim() || null,
+        }),
+      });
+      setNewExpenseCategoryName("");
+      setNewExpenseCategoryDesc("");
+      setExpenseCategoryModalOpen(false);
+      setFinanceMsg(`Added expense category "${created?.name || trimmedName}".`);
+      await loadFinanceData();
+      if (created?.id) setExpenseCategoryId(String(created.id));
+    } catch (err) {
+      setFinanceMsg(err.message);
+    }
   }
 
   function handleChangeFinancePeriod({ preset, startDate, endDate }) {
@@ -2012,6 +2052,7 @@ export default function App() {
         body: JSON.stringify({
           branch_id: targetBranch,
           department_id: expenseDepartmentId || null,
+          expense_category_id: expenseCategoryId || null,
           title: expenseTitle.trim(),
           payee_name: expensePayeeName.trim() || null,
           amount: Number(expenseAmount),
@@ -4262,6 +4303,7 @@ export default function App() {
               financeSummary={financeSummary}
               branches={branches}
               departments={departments}
+              expenseCategories={expenseCategories}
               canSwitchBranches={canSwitchDashboardBranches}
               isBranchScopedUser={isBranchScopedUser}
               scopedBranchId={scopedBranchId}
@@ -4294,6 +4336,21 @@ export default function App() {
                 setExpenseModalOpen(true);
               }}
               onCloseExpenseModal={() => setExpenseModalOpen(false)}
+              expenseCategoryModalOpen={expenseCategoryModalOpen}
+              onOpenExpenseCategoryModal={() => {
+                setFinanceMsg("");
+                setNewExpenseCategoryName("");
+                setNewExpenseCategoryDesc("");
+                setExpenseCategoryModalOpen(true);
+              }}
+              onCloseExpenseCategoryModal={() => setExpenseCategoryModalOpen(false)}
+              newExpenseCategoryName={newExpenseCategoryName}
+              onChangeNewExpenseCategoryName={setNewExpenseCategoryName}
+              newExpenseCategoryDesc={newExpenseCategoryDesc}
+              onChangeNewExpenseCategoryDesc={setNewExpenseCategoryDesc}
+              onCreateExpenseCategory={handleCreateExpenseCategory}
+              expenseCategoryId={expenseCategoryId}
+              onChangeExpenseCategoryId={setExpenseCategoryId}
               expenseBranchId={expenseBranchId}
               onChangeExpenseBranchId={setExpenseBranchId}
               expenseDepartmentId={expenseDepartmentId}
