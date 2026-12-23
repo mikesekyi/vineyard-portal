@@ -48,6 +48,7 @@ export default function BudgetTab({
   const [expenseCategories, setExpenseCategories] = useState([]);
   const [selectedBudgetId, setSelectedBudgetId] = useState("");
   const [variance, setVariance] = useState(null);
+  const [varianceTab, setVarianceTab] = useState("revenue"); // "revenue" | "expense"
   const [asOfDate, setAsOfDate] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
 
@@ -73,11 +74,6 @@ export default function BudgetTab({
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState([{ ...EMPTY_LINE }]);
   const [saving, setSaving] = useState(false);
-
-  // Quick expense category creator
-  const [newExpCatName, setNewExpCatName] = useState("");
-  const [newExpCatDesc, setNewExpCatDesc] = useState("");
-  const [creatingCat, setCreatingCat] = useState(false);
 
   const requestJson = useCallback(
     async (path, options = {}) => {
@@ -185,32 +181,6 @@ export default function BudgetTab({
     );
   };
 
-  const handleCreateExpenseCategory = async (e) => {
-    e.preventDefault();
-    if (!newExpCatName.trim()) return;
-    setCreatingCat(true);
-    setError("");
-    setNotice("");
-    try {
-      const created = await requestJson("/api/expenses/categories", {
-        method: "POST",
-        body: JSON.stringify({
-          name: newExpCatName.trim(),
-          description: newExpCatDesc.trim() || null,
-          branch_id: selectedBranchId || null,
-        }),
-      });
-      setExpenseCategories((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
-      setNewExpCatName("");
-      setNewExpCatDesc("");
-      setNotice(`Added expense category "${created.name}".`);
-    } catch (err) {
-      setError(err.message || "Could not create expense category");
-    } finally {
-      setCreatingCat(false);
-    }
-  };
-
   const handleCreateBudget = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -276,6 +246,8 @@ export default function BudgetTab({
 
   const currency = variance?.budget?.currency || "GHS";
   const overview = variance?.overview;
+  const revenueLines = variance?.revenue_lines || [];
+  const expenseLines = variance?.expense_lines || [];
 
   const draftTotals = useMemo(() => {
     return lines.reduce(
@@ -520,103 +492,66 @@ export default function BudgetTab({
       )}
 
       {/* Budget Selector + Snapshot Date Controls */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-[220px] flex-1">
-              <label className="block text-xs font-medium text-slate-500">Active Period Budget</label>
+      <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[220px] flex-1">
+            <label className="block text-xs font-medium text-slate-500">Active Period Budget</label>
+            <select
+              value={selectedBudgetId}
+              onChange={(e) => setSelectedBudgetId(e.target.value)}
+              disabled={loading || budgets.length === 0}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+            >
+              {budgets.length === 0 ? (
+                <option value="">No budgets found</option>
+              ) : (
+                budgets.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.start_date} → {b.end_date}) · {b.branch_name}
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500">
+              As-Of Date (Mid / End Period)
+            </label>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                type="date"
+                value={asOfDate}
+                onChange={(e) => setAsOfDate(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+              {asOfDate && (
+                <button
+                  type="button"
+                  onClick={() => setAsOfDate("")}
+                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs text-slate-600 hover:bg-slate-50"
+                >
+                  Full Period
+                </button>
+              )}
+            </div>
+          </div>
+
+          {canWrite && selectedBudgetId && (
+            <div>
+              <label className="block text-xs font-medium text-slate-500">Period Status</label>
               <select
-                value={selectedBudgetId}
-                onChange={(e) => setSelectedBudgetId(e.target.value)}
-                disabled={loading || budgets.length === 0}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                value={variance?.budget?.status || "active"}
+                onChange={(e) => handleBudgetStatusChange(e.target.value)}
+                className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                {budgets.length === 0 ? (
-                  <option value="">No budgets found</option>
-                ) : (
-                  budgets.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.start_date} → {b.end_date}) · {b.branch_name}
-                    </option>
-                  ))
-                )}
+                <option value="draft">Draft</option>
+                <option value="active">Active</option>
+                <option value="closed">Closed</option>
               </select>
             </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-500">
-                As-Of Date (Mid / End Period)
-              </label>
-              <div className="mt-1 flex items-center gap-2">
-                <input
-                  type="date"
-                  value={asOfDate}
-                  onChange={(e) => setAsOfDate(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                />
-                {asOfDate && (
-                  <button
-                    type="button"
-                    onClick={() => setAsOfDate("")}
-                    className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs text-slate-600 hover:bg-slate-50"
-                  >
-                    Full Period
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {canWrite && selectedBudgetId && (
-              <div>
-                <label className="block text-xs font-medium text-slate-500">Period Status</label>
-                <select
-                  value={variance?.budget?.status || "active"}
-                  onChange={(e) => handleBudgetStatusChange(e.target.value)}
-                  className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="draft">Draft</option>
-                  <option value="active">Active</option>
-                  <option value="closed">Closed</option>
-                </select>
-              </div>
-            )}
-          </div>
+          )}
         </div>
-
-        {/* Quick Expense Category Manager */}
-        {canWrite && (
-          <form
-            onSubmit={handleCreateExpenseCategory}
-            className="rounded-xl border border-slate-200 bg-white p-4 space-y-2"
-          >
-            <div className="text-xs font-semibold uppercase tracking-wide text-slate-600">
-              Add Expense Category
-            </div>
-            <input
-              type="text"
-              placeholder="e.g., Utilities, Media, Welfare"
-              value={newExpCatName}
-              onChange={(e) => setNewExpCatName(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
-            />
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="Optional description"
-                value={newExpCatDesc}
-                onChange={(e) => setNewExpCatDesc(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={creatingCat}
-                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-              >
-                {creatingCat ? "..." : "Add"}
-              </button>
-            </div>
-          </form>
-        )}
       </div>
 
       {/* Overview Analysis Cards */}
@@ -681,131 +616,169 @@ export default function BudgetTab({
             </div>
           </div>
 
-          {/* Revenue Lines Table */}
+          {/* Tabbed Variance Breakdown */}
           <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <div className="border-b border-slate-200 px-4 py-3">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Revenue Variance (Contribution Categories)
-              </h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
-                  <tr>
-                    <th className="px-4 py-2.5">Category</th>
-                    <th className="px-4 py-2.5 text-right">Budgeted</th>
-                    <th className="px-4 py-2.5 text-right">Actual</th>
-                    <th className="px-4 py-2.5 text-right">Variance (Actual - Budget)</th>
-                    <th className="px-4 py-2.5 text-right">Usage %</th>
-                    <th className="px-4 py-2.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {(variance.revenue_lines || []).length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
-                        No revenue budget lines configured.
-                      </td>
-                    </tr>
-                  ) : (
-                    variance.revenue_lines.map((row) => {
-                      const badge = statusBadge(row.status, true);
-                      return (
-                        <tr key={row.line_id}>
-                          <td className="px-4 py-2.5 font-medium text-slate-900">
-                            {row.category_name}
-                          </td>
-                          <td className="px-4 py-2.5 text-right">
-                            {formatMoney(row.budgeted, currency)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right">
-                            {formatMoney(row.actual, currency)}
-                          </td>
-                          <td
-                            className={`px-4 py-2.5 text-right font-medium ${
-                              Number(row.variance) >= 0 ? "text-emerald-700" : "text-slate-700"
-                            }`}
-                          >
-                            {formatMoney(row.variance, currency)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right">{formatPct(row.usage_pct)}</td>
-                          <td className="px-4 py-2.5">
-                            <span
-                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.cls}`}
-                            >
-                              {badge.label}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+                <button
+                  type="button"
+                  onClick={() => setVarianceTab("revenue")}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    varianceTab === "revenue"
+                      ? "bg-[#044729] text-white"
+                      : "text-slate-700 hover:bg-white"
+                  }`}
+                >
+                  <span>Revenue Variance</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] ${
+                      varianceTab === "revenue"
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {revenueLines.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVarianceTab("expense")}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    varianceTab === "expense"
+                      ? "bg-emerald-700 text-white"
+                      : "text-slate-700 hover:bg-white"
+                  }`}
+                >
+                  <span>Expenditure Variance</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] ${
+                      varianceTab === "expense"
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {expenseLines.length}
+                  </span>
+                </button>
+              </div>
 
-          {/* Expense Lines Table */}
-          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <div className="border-b border-slate-200 px-4 py-3">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Expenditure Variance (Expense Categories)
-              </h3>
+              <span className="text-xs text-slate-500">
+                {varianceTab === "revenue"
+                  ? "Contribution categories"
+                  : "Expense categories"}
+              </span>
             </div>
+
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
-                  <tr>
-                    <th className="px-4 py-2.5">Category</th>
-                    <th className="px-4 py-2.5 text-right">Budgeted</th>
-                    <th className="px-4 py-2.5 text-right">Actual</th>
-                    <th className="px-4 py-2.5 text-right">Variance (Budget - Actual)</th>
-                    <th className="px-4 py-2.5 text-right">Usage %</th>
-                    <th className="px-4 py-2.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {(variance.expense_lines || []).length === 0 ? (
+              {varianceTab === "revenue" ? (
+                <table className="min-w-full divide-y divide-slate-200 text-sm">
+                  <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
                     <tr>
-                      <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
-                        No expense budget lines configured.
-                      </td>
+                      <th className="px-4 py-2.5">Category</th>
+                      <th className="px-4 py-2.5 text-right">Budgeted</th>
+                      <th className="px-4 py-2.5 text-right">Actual</th>
+                      <th className="px-4 py-2.5 text-right">Variance (Actual - Budget)</th>
+                      <th className="px-4 py-2.5 text-right">Usage %</th>
+                      <th className="px-4 py-2.5">Status</th>
                     </tr>
-                  ) : (
-                    variance.expense_lines.map((row) => {
-                      const badge = statusBadge(row.status, false);
-                      return (
-                        <tr key={row.line_id}>
-                          <td className="px-4 py-2.5 font-medium text-slate-900">
-                            {row.category_name}
-                          </td>
-                          <td className="px-4 py-2.5 text-right">
-                            {formatMoney(row.budgeted, currency)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right">
-                            {formatMoney(row.actual, currency)}
-                          </td>
-                          <td
-                            className={`px-4 py-2.5 text-right font-medium ${
-                              Number(row.variance) < 0 ? "text-rose-700" : "text-emerald-700"
-                            }`}
-                          >
-                            {formatMoney(row.variance, currency)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right">{formatPct(row.usage_pct)}</td>
-                          <td className="px-4 py-2.5">
-                            <span
-                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.cls}`}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {revenueLines.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
+                          No revenue budget lines configured.
+                        </td>
+                      </tr>
+                    ) : (
+                      revenueLines.map((row) => {
+                        const badge = statusBadge(row.status, true);
+                        return (
+                          <tr key={row.line_id}>
+                            <td className="px-4 py-2.5 font-medium text-slate-900">
+                              {row.category_name}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              {formatMoney(row.budgeted, currency)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              {formatMoney(row.actual, currency)}
+                            </td>
+                            <td
+                              className={`px-4 py-2.5 text-right font-medium ${
+                                Number(row.variance) >= 0 ? "text-emerald-700" : "text-slate-700"
+                              }`}
                             >
-                              {badge.label}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                              {formatMoney(row.variance, currency)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">{formatPct(row.usage_pct)}</td>
+                            <td className="px-4 py-2.5">
+                              <span
+                                className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="min-w-full divide-y divide-slate-200 text-sm">
+                  <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-4 py-2.5">Category</th>
+                      <th className="px-4 py-2.5 text-right">Budgeted</th>
+                      <th className="px-4 py-2.5 text-right">Actual</th>
+                      <th className="px-4 py-2.5 text-right">Variance (Budget - Actual)</th>
+                      <th className="px-4 py-2.5 text-right">Usage %</th>
+                      <th className="px-4 py-2.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {expenseLines.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-4 text-center text-slate-500">
+                          No expense budget lines configured.
+                        </td>
+                      </tr>
+                    ) : (
+                      expenseLines.map((row) => {
+                        const badge = statusBadge(row.status, false);
+                        return (
+                          <tr key={row.line_id}>
+                            <td className="px-4 py-2.5 font-medium text-slate-900">
+                              {row.category_name}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              {formatMoney(row.budgeted, currency)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              {formatMoney(row.actual, currency)}
+                            </td>
+                            <td
+                              className={`px-4 py-2.5 text-right font-medium ${
+                                Number(row.variance) < 0 ? "text-rose-700" : "text-emerald-700"
+                              }`}
+                            >
+                              {formatMoney(row.variance, currency)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right">{formatPct(row.usage_pct)}</td>
+                            <td className="px-4 py-2.5">
+                              <span
+                                className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
         </>
