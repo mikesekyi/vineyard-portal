@@ -12,7 +12,7 @@ from app.database.connection import get_db
 from app.models.audit import AuditLog
 from app.models.church import Branch, Church, Role
 from app.models.contribution import Contribution
-from app.models.expense import Expense
+from app.models.expense import Expense, ExpenseCategory
 from app.models.member import Department
 from app.models.user import User
 from app.security.dependencies import require_roles, require_writable_church_subscription
@@ -28,9 +28,23 @@ FINANCE_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer
 CHURCH_WIDE_ROLES = {"super_admin", "church_admin"}
 
 
+class ExpenseCategoryCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=500)
+    branch_id: Optional[uuid.UUID] = None
+    is_active: bool = True
+
+
+class ExpenseCategoryUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=500)
+    is_active: Optional[bool] = None
+
+
 class ExpenseCreateRequest(BaseModel):
     branch_id: Optional[uuid.UUID] = None
     department_id: Optional[uuid.UUID] = None
+    expense_category_id: Optional[uuid.UUID] = None
     title: str = Field(..., min_length=1, max_length=200)
     payee_name: Optional[str] = Field(default=None, max_length=200)
     amount: Decimal = Field(..., gt=Decimal("0.00"))
@@ -110,10 +124,24 @@ def _normalize_method_key(raw_method: Optional[str]) -> str:
     return cleaned or "other"
 
 
+def _serialize_category(category: ExpenseCategory) -> dict:
+    return {
+        "id": str(category.id),
+        "church_id": str(category.church_id),
+        "branch_id": str(category.branch_id) if category.branch_id else None,
+        "name": category.name,
+        "description": category.description,
+        "is_active": category.is_active,
+        "created_at": category.created_at.isoformat(),
+        "updated_at": category.updated_at.isoformat(),
+    }
+
+
 def _serialize_expense(
     expense: Expense,
     branch: Optional[Branch] = None,
     department: Optional[Department] = None,
+    category: Optional[ExpenseCategory] = None,
 ) -> dict:
     return {
         "id": str(expense.id),
@@ -122,6 +150,8 @@ def _serialize_expense(
         "branch_name": branch.name if branch else None,
         "department_id": str(expense.department_id) if expense.department_id else None,
         "department_name": department.name if department else None,
+        "expense_category_id": str(expense.expense_category_id) if expense.expense_category_id else None,
+        "expense_category_name": category.name if category else None,
         "title": expense.title,
         "payee_name": expense.payee_name,
         "amount": str(Decimal(expense.amount).quantize(Decimal("0.01"))),
@@ -137,6 +167,115 @@ def _serialize_expense(
         "created_at": expense.created_at.isoformat(),
         "updated_at": expense.updated_at.isoformat(),
     }
+
+
+@router.get("/categories")
+def list_expense_categories(
+    include_inactive: bool = Query(default=False),
+    current_user: User = Depends(require_roles(*FINANCE_VIEW_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    stmt = select(ExpenseCategory).where(ExpenseCategory.church_id == current_user.church_id)
+    if not include_inactive:
+        stmt = stmt.where(ExpenseCategory.is_active.is_(True))
+    rows = db.scalars(stmt.order_by(ExpenseCategory.name.asc())).all()
+    return [_serialize_category(cat) for cat in rows]
+
+
+@router.post("/categories", status_code=status.HTTP_201_CREATED)
+def create_expense_category(
+    payload: ExpenseCategoryCreateRequest,
+    current_user: User = Depends(require_roles(*FINANCE_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    clean_name = payload.name.strip()
+    existing = db.scalar(
+        select(ExpenseCategory).where(
+            ExpenseCategory.church_id == current_user.church_id,
+            func.lower(ExpenseCategory.name) == clean_name.lower(),
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An expense category with this name already exists",
+        )
+
+    target_branch_id = _resolve_effective_branch_id(
+        db,
+        user=current_user,
+        requested_branch_id=payload.branch_id,
+        require_branch=False,
+    )
+
+    category = ExpenseCategory(
+        church_id=current_user.church_id,
+        branch_id=target_branch_id,
+        name=clean_name,
+        description=payload.description.strip() if payload.description else None,
+        is_active=payload.is_active,
+    )
+    db.add(category)
+    db.flush()
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=target_branch_id,
+            user_id=current_user.id,
+            action="expense_category.created",
+            table_name="expense_categories",
+            record_id=category.id,
+            new_value={"name": category.name, "is_active": category.is_active},
+        )
+    )
+    db.commit()
+    db.refresh(category)
+    return _serialize_category(category)
+
+
+@router.patch("/categories/{category_id}")
+def update_expense_category(
+    category_id: uuid.UUID,
+    payload: ExpenseCategoryUpdateRequest,
+    current_user: User = Depends(require_roles(*FINANCE_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    category = db.scalar(
+        select(ExpenseCategory).where(
+            ExpenseCategory.id == category_id,
+            ExpenseCategory.church_id == current_user.church_id,
+        )
+    )
+    if category is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Expense category not found",
+        )
+
+    if payload.name is not None:
+        clean_name = payload.name.strip()
+        duplicate = db.scalar(
+            select(ExpenseCategory).where(
+                ExpenseCategory.church_id == current_user.church_id,
+                func.lower(ExpenseCategory.name) == clean_name.lower(),
+                ExpenseCategory.id != category.id,
+            )
+        )
+        if duplicate is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An expense category with this name already exists",
+            )
+        category.name = clean_name
+    if payload.description is not None:
+        category.description = payload.description.strip() or None
+    if payload.is_active is not None:
+        category.is_active = payload.is_active
+
+    db.commit()
+    db.refresh(category)
+    return _serialize_category(category)
 
 
 @router.get("/summary")
@@ -278,6 +417,7 @@ def get_finance_summary(
 @router.get("")
 def list_expenses(
     branch_id: Optional[uuid.UUID] = Query(default=None),
+    expense_category_id: Optional[uuid.UUID] = Query(default=None),
     status_filter: Optional[str] = Query(default=None, alias="status", pattern="^(posted|voided)$"),
     current_user: User = Depends(require_roles(*FINANCE_VIEW_ROLES)),
     db: Session = Depends(get_db),
@@ -290,18 +430,21 @@ def list_expenses(
     )
 
     stmt = (
-        select(Expense, Branch, Department)
+        select(Expense, Branch, Department, ExpenseCategory)
         .outerjoin(Branch, Branch.id == Expense.branch_id)
         .outerjoin(Department, Department.id == Expense.department_id)
+        .outerjoin(ExpenseCategory, ExpenseCategory.id == Expense.expense_category_id)
         .where(Expense.church_id == current_user.church_id)
     )
     if effective_branch_id is not None:
         stmt = stmt.where(Expense.branch_id == effective_branch_id)
+    if expense_category_id is not None:
+        stmt = stmt.where(Expense.expense_category_id == expense_category_id)
     if status_filter:
         stmt = stmt.where(Expense.status == status_filter)
 
     rows = db.execute(stmt.order_by(Expense.expense_date.desc(), Expense.created_at.desc())).all()
-    return [_serialize_expense(exp, br, dept) for exp, br, dept in rows]
+    return [_serialize_expense(exp, br, dept, cat) for exp, br, dept, cat in rows]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -331,6 +474,20 @@ def create_expense(
                 detail="Department not found in this church",
             )
 
+    category: Optional[ExpenseCategory] = None
+    if payload.expense_category_id is not None:
+        category = db.scalar(
+            select(ExpenseCategory).where(
+                ExpenseCategory.id == payload.expense_category_id,
+                ExpenseCategory.church_id == current_user.church_id,
+            )
+        )
+        if category is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Expense category not found in this church",
+            )
+
     clean_method = payload.payment_method.strip().lower().replace(" ", "_") or "cash"
     exp_date = payload.expense_date or date.today()
     quantized_amount = Decimal(payload.amount).quantize(Decimal("0.01"))
@@ -339,6 +496,7 @@ def create_expense(
         church_id=current_user.church_id,
         branch_id=target_branch_id,
         department_id=dept.id if dept else None,
+        expense_category_id=category.id if category else None,
         title=payload.title.strip(),
         payee_name=payload.payee_name.strip() if payload.payee_name else None,
         amount=quantized_amount,
@@ -365,6 +523,7 @@ def create_expense(
                 "amount": str(quantized_amount),
                 "payment_method": expense.payment_method,
                 "expense_date": exp_date.isoformat(),
+                "expense_category_id": str(category.id) if category else None,
             },
         )
     )
@@ -372,7 +531,7 @@ def create_expense(
     db.refresh(expense)
 
     branch = db.scalar(select(Branch).where(Branch.id == expense.branch_id))
-    return _serialize_expense(expense, branch, dept)
+    return _serialize_expense(expense, branch, dept, category)
 
 
 @router.post("/{expense_id}/void")
@@ -435,4 +594,9 @@ def void_expense(
         if expense.department_id
         else None
     )
-    return _serialize_expense(expense, branch, dept)
+    category = (
+        db.scalar(select(ExpenseCategory).where(ExpenseCategory.id == expense.expense_category_id))
+        if expense.expense_category_id
+        else None
+    )
+    return _serialize_expense(expense, branch, dept, category)

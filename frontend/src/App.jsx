@@ -78,6 +78,8 @@ const ALL_PERMISSIONS = [
   "expenses.view",
   "expenses.write",
   "expenses.void",
+  "budgets.view",
+  "budgets.write",
   "assets.view",
   "assets.write",
   "receipts.view",
@@ -112,6 +114,8 @@ const FALLBACK_PERMS_BY_ROLE = {
     "expenses.view",
     "expenses.write",
     "expenses.void",
+    "budgets.view",
+    "budgets.write",
     "assets.view",
     "assets.write",
     "receipts.view",
@@ -134,6 +138,8 @@ const FALLBACK_PERMS_BY_ROLE = {
     "expenses.view",
     "expenses.write",
     "expenses.void",
+    "budgets.view",
+    "budgets.write",
     "assets.view",
     "assets.write",
     "receipts.view",
@@ -145,6 +151,7 @@ const FALLBACK_PERMS_BY_ROLE = {
     "members.view",
     "contributions.view",
     "expenses.view",
+    "budgets.view",
     "assets.view",
     "receipts.view",
     "audit.view",
@@ -640,8 +647,10 @@ export default function App() {
   const canVoidContributions =
     isGlobalAdmin || roleName === "treasurer" || hasPermission("contributions.void");
 
-  const canViewFinance = canViewAllContributions || hasPermission("expenses.view");
-  const canWriteFinance = canWriteContributions || hasPermission("expenses.write");
+  const canViewFinance =
+    canViewAllContributions || hasPermission("expenses.view") || hasPermission("budgets.view");
+  const canWriteFinance =
+    canWriteContributions || hasPermission("expenses.write") || hasPermission("budgets.write");
   const canVoidFinance = canVoidContributions || hasPermission("expenses.void");
 
   const baseScopedEvents = useMemo(() => {
@@ -4091,6 +4100,7 @@ export default function App() {
 
           {activeTab === "finance" && canViewFinance && (
             <FinanceTab
+              apiFetch={apiFetch}
               financeSummary={financeSummary}
               branches={branches}
               canSwitchBranches={canSwitchDashboardBranches}

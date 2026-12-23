@@ -11,6 +11,7 @@ from app.routes import (
     assets as assets_routes,
     attendance as attendance_routes,
     auth,
+    budgets as budgets_routes,
     contributions,
     dept_finance as dept_finance_routes,
     directory,
@@ -55,6 +56,7 @@ app.include_router(directory.router)
 app.include_router(members.router)
 app.include_router(contributions.router)
 app.include_router(expenses_routes.router)
+app.include_router(budgets_routes.router)
 app.include_router(reports.router)
 app.include_router(reports.audit_router)
 app.include_router(exports.router)

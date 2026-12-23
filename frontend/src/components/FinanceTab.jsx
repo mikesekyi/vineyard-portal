@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import BudgetTab from "./BudgetTab";
 
 export function formatMoney(amount, currency = "GHS") {
   const num = Number(amount ?? 0);
@@ -141,6 +142,8 @@ export default function FinanceTab({
   financeSummary,
   canWriteFinance = false,
   financeBranchFilter,
+  branches = [],
+  apiFetch,
   financePeriodPreset = "all",
   financeStartDate = "",
   financeEndDate = "",
@@ -150,6 +153,7 @@ export default function FinanceTab({
   onOpenExpenseModal,
   getBranchCurrency,
 }) {
+  const [financeView, setFinanceView] = useState("overview"); // "overview" | "budgets"
   const [localPreset, setLocalPreset] = useState(financePeriodPreset || "all");
   const [localStartDate, setLocalStartDate] = useState(financeStartDate || "");
   const [localEndDate, setLocalEndDate] = useState(financeEndDate || "");
@@ -241,61 +245,40 @@ export default function FinanceTab({
 
   return (
     <section className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900">Finance</h2>
-        <p className="text-sm text-slate-600">
-          View cash, MoMo, and bank assets, expenses, and net balance, or open Contributions and
-          Expenses.
-        </p>
-      </div>
-
-      {/* Period Filter Bar */}
-      <div className="bg-white rounded-xl border border-slate-200/80 p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { key: "all", label: "All Time" },
-            { key: "today", label: "Today" },
-            { key: "this_week", label: "This Week" },
-            { key: "this_month", label: "This Month" },
-            { key: "this_year", label: "This Year" },
-            { key: "custom", label: "Custom Range" },
-          ].map((item) => {
-            const active = activePreset === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => applyPreset(item.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                  active
-                    ? "bg-emerald-700 text-white"
-                    : "bg-slate-100 text-slate-800 hover:bg-slate-200/70"
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">Finance</h2>
+          <p className="text-sm text-slate-600">
+            View cash, MoMo, and bank assets, expenses, and net balance, or open Contributions,
+            Expenses, and Budgets.
+          </p>
         </div>
 
-        {(activePreset === "custom" || activeStart || activeEnd) && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label className="text-slate-600 font-medium">From</label>
-            <input
-              type="date"
-              value={activeStart}
-              onChange={(e) => handleCustomDateChange(e.target.value, activeEnd)}
-              className="border border-slate-200 rounded-lg px-2.5 py-1 text-xs bg-white text-slate-900"
-            />
-            <label className="text-slate-600 font-medium">To</label>
-            <input
-              type="date"
-              value={activeEnd}
-              onChange={(e) => handleCustomDateChange(activeStart, e.target.value)}
-              className="border border-slate-200 rounded-lg px-2.5 py-1 text-xs bg-white text-slate-900"
-            />
-          </div>
-        )}
+        {/* Finance Sub-Nav Gateway */}
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setFinanceView("overview")}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+              financeView === "overview"
+                ? "bg-[#044729] text-white"
+                : "text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            Overview & Channels
+          </button>
+          <button
+            type="button"
+            onClick={() => setFinanceView("budgets")}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+              financeView === "budgets"
+                ? "bg-emerald-700 text-white"
+                : "text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            Budgets & Variance
+          </button>
+        </div>
       </div>
 
       {financeMsg && (
@@ -304,232 +287,312 @@ export default function FinanceTab({
         </div>
       )}
 
-      {/* Financial Overview */}
-      <div className="space-y-3">
-        <h3 className="text-base font-bold text-slate-900">Financial Overview</h3>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Total Inflow */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[136px] shadow-2xs">
-            <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
-                <InflowArrowIcon />
-              </span>
-              <span className="text-sm font-semibold text-slate-900">Total Inflow</span>
+      {financeView === "budgets" ? (
+        <BudgetTab
+          apiFetch={apiFetch}
+          branches={branches}
+          selectedBranchId={financeBranchFilter || ""}
+          canWrite={canWriteFinance}
+          onBackToFinance={() => setFinanceView("overview")}
+        />
+      ) : (
+        <>
+          {/* Period Filter Bar */}
+          <div className="bg-white rounded-xl border border-slate-200/80 p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: "all", label: "All Time" },
+                { key: "today", label: "Today" },
+                { key: "this_week", label: "This Week" },
+                { key: "this_month", label: "This Month" },
+                { key: "this_year", label: "This Year" },
+                { key: "custom", label: "Custom Range" },
+              ].map((item) => {
+                const active = activePreset === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => applyPreset(item.key)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      active
+                        ? "bg-emerald-700 text-white"
+                        : "bg-slate-100 text-slate-800 hover:bg-slate-200/70"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="mt-4 flex items-baseline gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {currency}
-              </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
-                {formatAmountNumber(totalInflow)}
-              </span>
-            </div>
-
-            <div className="mt-3 text-xs text-slate-500">Across all payment channels</div>
+            {(activePreset === "custom" || activeStart || activeEnd) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="text-slate-600 font-medium">From</label>
+                <input
+                  type="date"
+                  value={activeStart}
+                  onChange={(e) => handleCustomDateChange(e.target.value, activeEnd)}
+                  className="border border-slate-200 rounded-lg px-2.5 py-1 text-xs bg-white text-slate-900"
+                />
+                <label className="text-slate-600 font-medium">To</label>
+                <input
+                  type="date"
+                  value={activeEnd}
+                  onChange={(e) => handleCustomDateChange(activeStart, e.target.value)}
+                  className="border border-slate-200 rounded-lg px-2.5 py-1 text-xs bg-white text-slate-900"
+                />
+              </div>
+            )}
           </div>
 
-          {/* Total Outflow */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[136px] shadow-2xs">
-            <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200/70 flex items-center justify-center shrink-0">
-                <OutflowArrowIcon />
-              </span>
-              <span className="text-sm font-semibold text-slate-900">Total Outflow</span>
-            </div>
+          {/* Financial Overview */}
+          <div className="space-y-3">
+            <h3 className="text-base font-bold text-slate-900">Financial Overview</h3>
 
-            <div className="mt-4 flex items-baseline gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {currency}
-              </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
-                {formatAmountNumber(totalOutflow)}
-              </span>
-            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Total Inflow */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[136px] shadow-2xs">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
+                    <InflowArrowIcon />
+                  </span>
+                  <span className="text-sm font-semibold text-slate-900">Total Inflow</span>
+                </div>
 
-            <div className="mt-3 text-xs text-slate-500">
-              {expenseCount} posted {expenseCount === 1 ? "expense record" : "expense records"}
-            </div>
-          </div>
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    {currency}
+                  </span>
+                  <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
+                    {formatAmountNumber(totalInflow)}
+                  </span>
+                </div>
 
-          {/* Current Balance (Dark Forest Green Hero Card) */}
-          <div className="relative overflow-hidden rounded-2xl bg-[#044729] text-white p-5 flex flex-col justify-between min-h-[136px] shadow-sm">
-            <svg
-              className="pointer-events-none absolute -right-4 -bottom-6 w-36 h-36 text-emerald-300/15"
-              viewBox="0 0 140 140"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M20 135V75C20 44.6243 44.6243 20 75 20H135"
-                stroke="currentColor"
-                strokeWidth="2.5"
-              />
-              <path
-                d="M42 135V82C42 59.9086 59.9086 42 82 42H135"
-                stroke="currentColor"
-                strokeWidth="2.5"
-              />
-              <path
-                d="M64 135V89C64 75.1929 75.1929 64 89 64H135"
-                stroke="currentColor"
-                strokeWidth="2.5"
-              />
-            </svg>
+                <div className="mt-3 text-xs text-slate-500">Across all payment channels</div>
+              </div>
 
-            <div className="relative flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
-                <WalletCardIcon className="w-4 h-4 text-white" />
-              </span>
-              <span className="text-sm font-semibold text-white">Current Balance</span>
-            </div>
+              {/* Total Outflow */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[136px] shadow-2xs">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200/70 flex items-center justify-center shrink-0">
+                    <OutflowArrowIcon />
+                  </span>
+                  <span className="text-sm font-semibold text-slate-900">Total Outflow</span>
+                </div>
 
-            <div className="relative mt-4 flex items-baseline gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-200/85">
-                {currency}
-              </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-white leading-none">
-                {formatAmountNumber(currentBalance)}
-              </span>
-            </div>
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    {currency}
+                  </span>
+                  <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
+                    {formatAmountNumber(totalOutflow)}
+                  </span>
+                </div>
 
-            <div className="relative mt-3 text-xs text-emerald-100/80">
-              Available balance across all channels
-            </div>
-          </div>
-        </div>
-      </div>
+                <div className="mt-3 text-xs text-slate-500">
+                  {expenseCount} posted {expenseCount === 1 ? "expense record" : "expense records"}
+                </div>
+              </div>
 
-      {/* Assets & Inflow Channels */}
-      <div className="space-y-3">
-        <h3 className="text-base font-bold text-slate-900">Assets & Inflow Channels</h3>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Cash */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
-            <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
-                <CashBillIcon />
-              </span>
-              <span className="text-sm font-semibold text-slate-900">Cash</span>
-            </div>
-
-            <div className="mt-4 flex items-baseline gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {currency}
-              </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
-                {formatAmountNumber(cashAmount)}
-              </span>
-            </div>
-
-            <div className="mt-3 text-xs text-slate-500">
-              {cashCount} posted {cashCount === 1 ? "entry" : "entries"}
-            </div>
-          </div>
-
-          {/* Mobile Money (MoMo) */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
-            <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
-                <MobilePhoneIcon />
-              </span>
-              <span className="text-sm font-semibold text-slate-900">Mobile Money (MoMo)</span>
-            </div>
-
-            <div className="mt-4 flex items-baseline gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {currency}
-              </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
-                {formatAmountNumber(momoAmount)}
-              </span>
-            </div>
-
-            <div className="mt-3 text-xs text-slate-500">
-              {momoCount} posted {momoCount === 1 ? "entry" : "entries"}
-            </div>
-          </div>
-
-          {/* Bank */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
-            <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
-                <BankBuildingIcon />
-              </span>
-              <span className="text-sm font-semibold text-slate-900">Bank</span>
-            </div>
-
-            <div className="mt-4 flex items-baseline gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {currency}
-              </span>
-              <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
-                {formatAmountNumber(bankAmount)}
-              </span>
-            </div>
-
-            <div className="mt-3 text-xs text-slate-500">
-              {bankCount} posted {bankCount === 1 ? "entry" : "entries"}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="space-y-3">
-        <h3 className="text-base font-bold text-slate-900">Quick Actions</h3>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between gap-4 shadow-2xs">
-            <div>
-              <h4 className="font-semibold text-base text-slate-900">Contributions</h4>
-              <p className="text-xs text-slate-500 mt-1">
-                Record tithes, offerings, and pledges, issue receipts, manage categories, and void
-                erroneous entries.
-              </p>
-            </div>
-            <div>
-              <button
-                type="button"
-                onClick={() => onNavigateTab?.("contributions")}
-                className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-              >
-                Open Contributions
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between gap-4 shadow-2xs">
-            <div>
-              <h4 className="font-semibold text-base text-slate-900">Expenses</h4>
-              <p className="text-xs text-slate-500 mt-1">
-                Track church and branch expenses across cash, MoMo, and bank channels and void
-                erroneous entries.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onNavigateTab?.("expenses")}
-                className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
-              >
-                View Expenses
-              </button>
-              {canWriteFinance && typeof onOpenExpenseModal === "function" && (
-                <button
-                  type="button"
-                  onClick={onOpenExpenseModal}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              {/* Current Balance (Dark Forest Green Hero Card) */}
+              <div className="relative overflow-hidden rounded-2xl bg-[#044729] text-white p-5 flex flex-col justify-between min-h-[136px] shadow-sm">
+                <svg
+                  className="pointer-events-none absolute -right-4 -bottom-6 w-36 h-36 text-emerald-300/15"
+                  viewBox="0 0 140 140"
+                  fill="none"
+                  aria-hidden="true"
                 >
-                  Record Expense
-                </button>
-              )}
+                  <path
+                    d="M20 135V75C20 44.6243 44.6243 20 75 20H135"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                  />
+                  <path
+                    d="M42 135V82C42 59.9086 59.9086 42 82 42H135"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                  />
+                  <path
+                    d="M64 135V89C64 75.1929 75.1929 64 89 64H135"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                  />
+                </svg>
+
+                <div className="relative flex items-center gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                    <WalletCardIcon className="w-4 h-4 text-white" />
+                  </span>
+                  <span className="text-sm font-semibold text-white">Current Balance</span>
+                </div>
+
+                <div className="relative mt-4 flex items-baseline gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-200/85">
+                    {currency}
+                  </span>
+                  <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-white leading-none">
+                    {formatAmountNumber(currentBalance)}
+                  </span>
+                </div>
+
+                <div className="relative mt-3 text-xs text-emerald-100/80">
+                  Available balance across all channels
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
+
+          {/* Assets & Inflow Channels */}
+          <div className="space-y-3">
+            <h3 className="text-base font-bold text-slate-900">Assets & Inflow Channels</h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Cash */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
+                    <CashBillIcon />
+                  </span>
+                  <span className="text-sm font-semibold text-slate-900">Cash</span>
+                </div>
+
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    {currency}
+                  </span>
+                  <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
+                    {formatAmountNumber(cashAmount)}
+                  </span>
+                </div>
+
+                <div className="mt-3 text-xs text-slate-500">
+                  {cashCount} posted {cashCount === 1 ? "entry" : "entries"}
+                </div>
+              </div>
+
+              {/* Mobile Money (MoMo) */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
+                    <MobilePhoneIcon />
+                  </span>
+                  <span className="text-sm font-semibold text-slate-900">Mobile Money (MoMo)</span>
+                </div>
+
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    {currency}
+                  </span>
+                  <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
+                    {formatAmountNumber(momoAmount)}
+                  </span>
+                </div>
+
+                <div className="mt-3 text-xs text-slate-500">
+                  {momoCount} posted {momoCount === 1 ? "entry" : "entries"}
+                </div>
+              </div>
+
+              {/* Bank */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between min-h-[132px] shadow-2xs">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center shrink-0">
+                    <BankBuildingIcon />
+                  </span>
+                  <span className="text-sm font-semibold text-slate-900">Bank</span>
+                </div>
+
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    {currency}
+                  </span>
+                  <span className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 leading-none">
+                    {formatAmountNumber(bankAmount)}
+                  </span>
+                </div>
+
+                <div className="mt-3 text-xs text-slate-500">
+                  {bankCount} posted {bankCount === 1 ? "entry" : "entries"}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Actions */}
+          <div className="space-y-3">
+            <h3 className="text-base font-bold text-slate-900">Quick Actions</h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between gap-4 shadow-2xs">
+                <div>
+                  <h4 className="font-semibold text-base text-slate-900">Contributions</h4>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Record tithes, offerings, and pledges, issue receipts, manage categories, and void
+                    erroneous entries.
+                  </p>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab?.("contributions")}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    Open Contributions
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between gap-4 shadow-2xs">
+                <div>
+                  <h4 className="font-semibold text-base text-slate-900">Expenses</h4>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Track church and branch expenses across cash, MoMo, and bank channels and void
+                    erroneous entries.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab?.("expenses")}
+                    className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                  >
+                    View Expenses
+                  </button>
+                  {canWriteFinance && typeof onOpenExpenseModal === "function" && (
+                    <button
+                      type="button"
+                      onClick={onOpenExpenseModal}
+                      className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    >
+                      Record Expense
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between gap-4 shadow-2xs">
+                <div>
+                  <h4 className="font-semibold text-base text-slate-900">Budgets & Variance</h4>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Set period budgets for contribution and expense categories, track usage %, and
+                    review variances.
+                  </p>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setFinanceView("budgets")}
+                    className="px-4 py-2 rounded-lg bg-[#044729] text-white text-xs font-medium hover:bg-emerald-900"
+                  >
+                    Open Budgets
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
     </section>
   );
 }
