@@ -54,6 +54,7 @@ export default function BudgetTab({
 
   const [loading, setLoading] = useState(false);
   const [varianceLoading, setVarianceLoading] = useState(false);
+  const [statusSaving, setStatusSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -229,6 +230,7 @@ export default function BudgetTab({
 
   const handleBudgetStatusChange = async (nextStatus) => {
     if (!selectedBudgetId) return;
+    setStatusSaving(true);
     setError("");
     setNotice("");
     try {
@@ -236,11 +238,19 @@ export default function BudgetTab({
         method: "PATCH",
         body: JSON.stringify({ status: nextStatus }),
       });
+      setVariance((prev) =>
+        prev?.budget ? { ...prev, budget: { ...prev.budget, status: nextStatus } } : prev
+      );
+      setBudgets((prev) =>
+        prev.map((b) => (b.id === selectedBudgetId ? { ...b, status: nextStatus } : b))
+      );
       setNotice(`Budget marked as ${nextStatus}.`);
       await loadBudgets();
       await loadVariance(selectedBudgetId, asOfDate);
     } catch (err) {
       setError(err.message || "Failed to update budget status");
+    } finally {
+      setStatusSaving(false);
     }
   };
 
@@ -248,6 +258,12 @@ export default function BudgetTab({
   const overview = variance?.overview;
   const revenueLines = variance?.revenue_lines || [];
   const expenseLines = variance?.expense_lines || [];
+
+  const selectedBudgetStatus = useMemo(() => {
+    if (variance?.budget?.status) return variance.budget.status;
+    const match = budgets.find((b) => b.id === selectedBudgetId);
+    return match?.status || "active";
+  }, [variance, budgets, selectedBudgetId]);
 
   const draftTotals = useMemo(() => {
     return lines.reduce(
@@ -541,9 +557,10 @@ export default function BudgetTab({
             <div>
               <label className="block text-xs font-medium text-slate-500">Period Status</label>
               <select
-                value={variance?.budget?.status || "active"}
+                value={selectedBudgetStatus}
+                disabled={statusSaving || varianceLoading}
                 onChange={(e) => handleBudgetStatusChange(e.target.value)}
-                className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:opacity-60"
               >
                 <option value="draft">Draft</option>
                 <option value="active">Active</option>
