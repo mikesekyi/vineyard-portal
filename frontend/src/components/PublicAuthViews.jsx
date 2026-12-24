@@ -124,7 +124,7 @@ export default function PublicAuthViews({
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [churchSlug, setChurchSlug] = useState(initialSlug);
-  const [showChurchSlugField, setShowChurchSlugField] = useState(Boolean(initialSlug));
+  const [showChurchSlugField, setShowChurchSlugField] = useState(false);
   const [needsChurchDisambiguation, setNeedsChurchDisambiguation] = useState(false);
   const [twoFactorChallengeToken, setTwoFactorChallengeToken] = useState("");
   const [loginTwoFactorCode, setLoginTwoFactorCode] = useState("");
@@ -264,6 +264,7 @@ export default function PublicAuthViews({
       setForgotChurchSlug(resolvedSlug);
     }
     setNeedsChurchDisambiguation(false);
+    setShowChurchSlugField(false);
     setTwoFactorChallengeToken("");
     setLoginTwoFactorCode("");
     setPassword("");
@@ -635,51 +636,38 @@ export default function PublicAuthViews({
               />
             </div>
 
-            <div>
-              <div className="flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => setShowChurchSlugField((v) => !v)}
-                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
-                >
-                  {showChurchSlugField ? "Hide Church Code" : "Use Church Code / Slug (Optional)"}
-                </button>
-                {churchSlug && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setChurchSlug("");
-                      saveChurchSlug("");
-                    }}
-                    className="text-[11px] text-slate-500 hover:text-slate-800"
-                  >
-                    Clear saved ({churchSlug})
-                  </button>
-                )}
-              </div>
-
-              {showChurchSlugField && (
-                <div className="mt-2">
-                  <label className="block text-xs font-medium text-slate-700">
-                    Church Code / Slug
-                  </label>
-                  <input
-                    ref={churchSlugInputRef}
-                    type="text"
-                    disabled={isLoggingIn}
-                    value={churchSlug}
-                    onChange={(e) => setChurchSlug(e.target.value)}
-                    onBlur={() => setChurchSlug((v) => normalizeChurchSlug(v))}
-                    placeholder="e.g. vineyard-accra"
-                    className={`mt-1 w-full border rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none ${
-                      needsChurchDisambiguation
-                        ? "border-amber-400 ring-2 ring-amber-200"
-                        : "border-slate-200 focus:border-emerald-500"
-                    }`}
-                  />
-                </div>
-              )}
-            </div>
+            {showChurchSlugField && (
+  <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2">
+    <div className="flex items-center justify-between gap-2">
+      <label htmlFor="login-church-slug" className="block text-xs font-semibold text-amber-950">
+        Church Code / Slug
+      </label>
+      {churchSlug && (
+        <button
+          type="button"
+          onClick={() => { setChurchSlug(""); saveChurchSlug(""); }}
+          className="text-[11px] font-medium text-amber-900 underline hover:text-amber-950"
+        >
+          Clear saved ({churchSlug})
+        </button>
+      )}
+    </div>
+    <p className="text-[11px] leading-relaxed text-amber-900">
+      This email or phone number is linked to more than one church. Enter your church code or slug (for example, <span className="font-mono">vineyard-accra</span>) so we can sign you into the right account.
+    </p>
+    <input
+      id="login-church-slug"
+      ref={churchSlugInputRef}
+      type="text"
+      disabled={isLoggingIn}
+      value={churchSlug}
+      onChange={(e) => setChurchSlug(e.target.value)}
+      onBlur={() => setChurchSlug((v) => normalizeChurchSlug(v))}
+      placeholder="e.g. vineyard-accra"
+      className="w-full border border-amber-400 ring-2 ring-amber-200 rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none"
+    />
+  </div>
+)}
 
             <button
               type="submit"
