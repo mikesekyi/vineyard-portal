@@ -545,9 +545,95 @@ export default function PublicAuthViews({
     );
   }
 
-  // ... usherParams and inviteToken branches unchanged ...
+  if (inviteToken) {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
+        <div
+          className="absolute inset-0 bg-cover bg-center"
+          style={{ backgroundImage: `url(${bgImageUrl})` }}
+        />
+        <div className="absolute inset-0 bg-slate-950/55" />
 
-  return (
+        <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-slate-200 shadow-xl p-6 space-y-5">
+          <div className="border-b border-slate-100 pb-4 text-center">
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
+              The VineYard
+            </h1>
+            <p className="text-sm font-medium text-emerald-700 mt-1">
+              Set Your Account Password
+            </p>
+          </div>
+
+          {inviteError && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {inviteError}
+            </div>
+          )}
+
+          <form onSubmit={handleAcceptInvite} className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-900">
+                New Password
+              </label>
+              <PasswordInput
+                required
+                disabled={inviteSubmitting}
+                value={invitePassword}
+                onChange={(e) => setInvitePassword(e.target.value)}
+                autoComplete="new-password"
+                className="mt-1"
+                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
+              />
+              <div className="mt-2">
+                <PasswordStrengthChecklist password={invitePassword} />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-900">
+                Confirm New Password
+              </label>
+              <PasswordInput
+                required
+                disabled={inviteSubmitting}
+                value={inviteConfirmPassword}
+                onChange={(e) => setInviteConfirmPassword(e.target.value)}
+                autoComplete="new-password"
+                className="mt-1"
+                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={inviteSubmitting}
+              className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              {inviteSubmitting && <SpinnerIcon />}
+              <span>{inviteSubmitting ? "Setting password..." : "Set Password & Continue"}</span>
+            </button>
+
+            <p className="text-center text-xs text-slate-600 pt-1">
+              Already have a password?{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setInviteError("");
+                  onClearInviteToken?.();
+                  setAuthMode("login");
+                }}
+                className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+              >
+                Back to Sign In
+              </button>
+            </p>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+   return (
     <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
       <div
         className="absolute inset-0 bg-cover bg-center"
