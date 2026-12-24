@@ -33,12 +33,29 @@ import { hasEventElapsed } from "./utils/formatters";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour of inactivity
+const LAST_CHURCH_SLUG_KEY = "vineyard_last_church_slug";
 
 const VINEYARD_BG_URL =
   "https://images.unsplash.com/photo-1506377247377-2a5b3b417ebb?auto=format&fit=crop&w=1800&q=80";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function syncLastChurchSlug(slug) {
+  try {
+    const normalized = String(slug || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (normalized) {
+      localStorage.setItem(LAST_CHURCH_SLUG_KEY, normalized);
+    }
+    return normalized;
+  } catch {
+    return "";
+  }
+}
 
 function normalizeIdArg(val) {
   if (typeof val === "string" || typeof val === "number") {
@@ -267,8 +284,11 @@ function getMemberJoinParamsFromUrl() {
     const churchId = (params.get("join_church") || "").trim();
     const branchId = (params.get("branch") || "").trim();
     const churchName = (params.get("church_name") || "").trim();
+    const churchSlug = (params.get("church_slug") || params.get("slug") || "")
+      .trim()
+      .toLowerCase();
     if (churchId) {
-      return { churchId, branchId, churchName };
+      return { churchId, branchId, churchName, churchSlug };
     }
   } catch {
     // ignore URL parse errors
@@ -874,6 +894,22 @@ export default function App() {
     setMe(null);
     setMyProfile(null);
     setMemberPortalSummary(null);
+    setChurch(null);
+    setBranches([]);
+    setDepartments([]);
+    setMembers([]);
+    setFamilyGroups([]);
+    setRoles([]);
+    setUsers([]);
+    setSummary(null);
+    setFinanceSummary(null);
+    setContributions([]);
+    setRecentContributions([]);
+    setExpenses([]);
+    setAnnouncements([]);
+    setEvents([]);
+    setWelfareReports([]);
+    setAuditLogs([]);
     setLeaderDeptIds(new Set());
     setAssignedDeptIds(new Set());
     setWorkspaceDeptId("");
@@ -882,6 +918,8 @@ export default function App() {
     setReturnToDeptWorkspaceId("");
     setOverviewBranchFilter("");
     setFinanceBranchFilter("");
+    setMemberBranchFilter("");
+    setReportBranchFilter("");
     setExpenseCategories([]);
     setExpenseCategoryId("");
     setExpenseCategoryModalOpen(false);
@@ -1026,11 +1064,40 @@ export default function App() {
     setInviteToken("");
     initialBranchInitializedRef.current = false;
     recordUserActivity();
+
+    const incomingChurchId = data?.user?.church_id ? String(data.user.church_id) : "";
+    const prevChurchId = me?.church_id ? String(me.church_id) : "";
+    if (incomingChurchId && prevChurchId && incomingChurchId !== prevChurchId) {
+      setChurch(null);
+      setBranches([]);
+      setDepartments([]);
+      setMembers([]);
+      setFamilyGroups([]);
+      setRoles([]);
+      setUsers([]);
+      setSummary(null);
+      setFinanceSummary(null);
+      setContributions([]);
+      setRecentContributions([]);
+      setExpenses([]);
+      setAnnouncements([]);
+      setEvents([]);
+      setWelfareReports([]);
+      setAuditLogs([]);
+      setOverviewBranchFilter("");
+      setFinanceBranchFilter("");
+      setMemberBranchFilter("");
+      setReportBranchFilter("");
+    }
+
+    const resolvedSlug = syncLastChurchSlug(data?.user?.church_slug);
     localStorage.setItem("vy_access_token", data.access_token);
     if (data.refresh_token) localStorage.setItem("vy_refresh_token", data.refresh_token);
     setToken(data.access_token);
     setRefreshToken(data.refresh_token || "");
-    if (data.user) setMe(data.user);
+    if (data.user) {
+      setMe(resolvedSlug ? { ...data.user, church_slug: resolvedSlug } : data.user);
+    }
     const savedTab = localStorage.getItem("vy_active_tab");
     const resolvedTab = savedTab === "security" ? "settings" : savedTab;
     setActiveTab(resolvedTab || "overview");
@@ -1398,7 +1465,9 @@ export default function App() {
     const nameParam = organizationName
       ? `&church_name=${encodeURIComponent(organizationName)}`
       : "";
-    const link = `${base}?join_church=${encodeURIComponent(churchId)}${branchParam}${nameParam}`;
+    const slugVal = (church?.slug || me?.church_slug || "").trim().toLowerCase();
+    const slugParam = slugVal ? `&church_slug=${encodeURIComponent(slugVal)}` : "";
+    const link = `${base}?join_church=${encodeURIComponent(churchId)}${branchParam}${nameParam}${slugParam}`;
     try {
       await navigator.clipboard.writeText(link);
       setMemberMsg("Copied Member Self-Signup Link. Share this link with members to register.");
@@ -1528,6 +1597,7 @@ export default function App() {
     setBranches(bList);
     if (cData) {
       setChurch(cData);
+      if (cData.slug) syncLastChurchSlug(cData.slug);
       setChurchNameInput(cData.name || "");
       setChurchCurrencyInput(cData.currency || "GHS");
       setChurchTimezoneInput(cData.timezone || "Africa/Accra");
@@ -1700,6 +1770,7 @@ export default function App() {
       });
       if (updated) {
         setChurch(updated);
+        if (updated.slug) syncLastChurchSlug(updated.slug);
       }
       setBranchSettingsMsg("Organization settings saved.");
       await loadBranchesAndChurch();
@@ -2287,15 +2358,21 @@ export default function App() {
     if (!token) return;
     try {
       const profile = await apiFetch("/api/auth/me");
-      setMe(profile);
+      const resolvedSlug = syncLastChurchSlug(profile?.church_slug);
+      const hydratedProfile = resolvedSlug
+        ? { ...profile, church_slug: resolvedSlug }
+        : profile;
+      setMe(hydratedProfile);
 
-      const resolvedRole = (profile?.role_name || profile?.role || "")
+      const resolvedRole = (hydratedProfile?.role_name || hydratedProfile?.role || "")
         .toString()
         .trim()
         .toLowerCase();
 
       const resolvedScopedBranch = !CHURCH_WIDE_ROLES.has(resolvedRole)
-        ? String(profile?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || "").trim()
+        ? String(
+            hydratedProfile?.branch_id || myProfile?.branch_id || jwtClaims.branch_id || ""
+          ).trim()
         : "";
 
       const [rolesData, branchesData, churchData, deptData, postsData, memberSelf, mySumData] =
@@ -2334,11 +2411,13 @@ export default function App() {
         }
       }
 
-      const userId = profile?.id || profile?.user_id || jwtClaims.sub || jwtClaims.user_id;
+      const userId =
+        hydratedProfile?.id || hydratedProfile?.user_id || jwtClaims.sub || jwtClaims.user_id;
       await detectDepartmentAccess(deptList, userId, resolvedRole);
 
       if (churchData) {
         setChurch(churchData);
+        if (churchData.slug) syncLastChurchSlug(churchData.slug);
         setChurchNameInput(churchData.name || "");
         setChurchCurrencyInput(churchData.currency || "GHS");
         setChurchTimezoneInput(churchData.timezone || "Africa/Accra");

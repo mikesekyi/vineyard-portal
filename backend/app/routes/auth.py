@@ -23,7 +23,7 @@ from app.models.member_invite import MemberInvite
 from app.models.user import AuthToken, User
 from app.schemas.auth import (
     ChangePasswordRequest,
-    LoginRequest,
+    LoginRequest as BaseLoginRequest,
     RefreshTokenRequest,
     UserProfileResponse,
 )
@@ -51,6 +51,13 @@ def _hash_invite_token(raw_token: str) -> str:
 def _slugify_church(name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
     return base[:80] or "church"
+
+
+def _normalize_slug(slug: Optional[str]) -> Optional[str]:
+    if not slug:
+        return None
+    cleaned = re.sub(r"[^a-z0-9-]+", "-", slug.strip().lower()).strip("-")
+    return cleaned or None
 
 
 def create_member_invite_link(
@@ -133,6 +140,11 @@ def _verify_totp_or_recovery(user: User, code: str) -> bool:
     return False
 
 
+class LoginRequest(BaseLoginRequest):
+    church_slug: Optional[str] = Field(default=None, max_length=120)
+    church_id: Optional[uuid.UUID] = None
+
+
 class MemberSelfSignupRequest(BaseModel):
     church_id: uuid.UUID
     branch_id: Optional[uuid.UUID] = None
@@ -153,6 +165,8 @@ class AcceptInviteRequest(BaseModel):
 
 class ForgotPasswordRequest(BaseModel):
     identifier: str = Field(..., min_length=3, max_length=255)
+    church_slug: Optional[str] = Field(default=None, max_length=120)
+    church_id: Optional[uuid.UUID] = None
 
 
 class ResetPasswordRequest(BaseModel):
@@ -180,6 +194,35 @@ class ChurchSignupRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
 
 
+def _resolve_church_for_auth(
+    db: Session,
+    *,
+    church_id: Optional[uuid.UUID] = None,
+    church_slug: Optional[str] = None,
+) -> Optional[Church]:
+    normalized_slug = _normalize_slug(church_slug)
+    if church_id is not None:
+        return db.scalar(select(Church).where(Church.id == church_id))
+    if normalized_slug:
+        return db.scalar(select(Church).where(Church.slug == normalized_slug))
+    return None
+
+
+def _find_users_by_identifier(
+    db: Session,
+    identifier: str,
+    *,
+    church_id: Optional[uuid.UUID] = None,
+) -> list[User]:
+    normalized_email = identifier.lower()
+    stmt = select(User).where(
+        or_(User.email == normalized_email, User.phone == identifier)
+    )
+    if church_id is not None:
+        stmt = stmt.where(User.church_id == church_id)
+    return list(db.scalars(stmt).all())
+
+
 def _build_profile_payload(db: Session, user: User) -> dict:
     role_name, perms = get_user_permissions(db, user)
     church = db.scalar(select(Church).where(Church.id == user.church_id))
@@ -187,6 +230,7 @@ def _build_profile_payload(db: Session, user: User) -> dict:
     base["role_name"] = role_name
     base["permissions"] = sorted(perms)
     base["church_name"] = church.name if church else None
+    base["church_slug"] = church.slug if church else None
     base["totp_enabled"] = bool(getattr(user, "totp_enabled", False))
     return base
 
@@ -444,18 +488,6 @@ def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -
         ],
     )
 
-    existing_user_conditions = []
-    if clean_email:
-        existing_user_conditions.append(User.email == clean_email)
-    if clean_phone:
-        existing_user_conditions.append(User.phone == clean_phone)
-
-    if db.scalar(select(User).where(or_(*existing_user_conditions))) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email or phone already exists",
-        )
-
     admin_role = db.scalar(
         select(Role).where(Role.name.in_(["church_admin", "super_admin"]))
     )
@@ -525,6 +557,7 @@ def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -
             record_id=church.id,
             new_value={
                 "church_name": church.name,
+                "church_slug": church.slug,
                 "main_branch_id": str(main_branch.id),
                 "admin_user_id": str(admin_user.id),
             },
@@ -537,11 +570,34 @@ def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -
 @router.post("/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
     identifier = payload.identifier.strip()
-    user = db.scalar(
-        select(User).where(
-            or_(User.email == identifier.lower(), User.phone == identifier)
-        )
+    church = _resolve_church_for_auth(
+        db,
+        church_id=payload.church_id,
+        church_slug=payload.church_slug,
     )
+    if (payload.church_id is not None or _normalize_slug(payload.church_slug)) and church is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials or church code",
+        )
+
+    matches = _find_users_by_identifier(
+        db,
+        identifier,
+        church_id=church.id if church is not None else None,
+    )
+
+    if church is None and len(matches) > 1:
+        active_matches = [u for u in matches if u.status == "active"]
+        if len(active_matches) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Account matches multiple churches. Provide your church code to sign in.",
+            )
+        user = active_matches[0] if active_matches else matches[0]
+    else:
+        user = matches[0] if matches else None
+
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -571,7 +627,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
             action="auth.login",
             table_name="users",
             record_id=user.id,
-            new_value={"identifier": identifier},
+            new_value={"identifier": identifier, "church_id": str(user.church_id)},
         )
     )
     db.commit()
@@ -727,15 +783,29 @@ def disable_totp_2fa(
 @router.post("/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)) -> dict:
     identifier = payload.identifier.strip()
-    user = db.scalar(
-        select(User).where(
-            or_(User.email == identifier.lower(), User.phone == identifier)
-        )
+    church = _resolve_church_for_auth(
+        db,
+        church_id=payload.church_id,
+        church_slug=payload.church_slug,
     )
+    matches = _find_users_by_identifier(
+        db,
+        identifier,
+        church_id=church.id if church is not None else None,
+    )
+    active_matches = [u for u in matches if u.status == "active"]
+
+    if church is None and len(active_matches) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account matches multiple churches. Provide your church code to reset password.",
+        )
+
+    user = active_matches[0] if active_matches else None
     reset_token: Optional[str] = None
     reset_delivery: Optional[dict[str, bool]] = None
 
-    if user is not None and user.status == "active":
+    if user is not None:
         raw_reset, token_hash = generate_opaque_token()
         now = datetime.now(timezone.utc)
         db.add(

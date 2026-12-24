@@ -1,5 +1,5 @@
 import csv
-from datetime import date
+from datetime import date, datetime, timezone
 import io
 import re
 import secrets
@@ -16,7 +16,7 @@ from app.database.connection import get_db
 from app.models.audit import AuditLog
 from app.models.church import Branch, Role
 from app.models.member import Department, FamilyGroup, Member, MemberDepartment
-from app.models.user import User
+from app.models.user import AuthToken, User
 from app.routes.auth import create_member_invite_link
 from app.schemas.members import (
     DepartmentCreate,
@@ -113,10 +113,63 @@ def _dispatch_member_invite(
     return {"email": False, "sms": False, "whatsapp": False}
 
 
+def _get_global_member_role(db: Session) -> Role | None:
+    role = db.scalar(
+        select(Role).where(Role.name == "member", Role.church_id.is_(None))
+    )
+    if role is not None:
+        return role
+    return db.scalar(select(Role).where(Role.name == "member"))
+
+
+def _find_active_church_user(
+    db: Session,
+    *,
+    church_id: uuid.UUID,
+    email: str | None,
+    phone: str | None,
+) -> User | None:
+    conditions = []
+    if email:
+        conditions.append(User.email == email.lower().strip())
+    if phone:
+        conditions.append(User.phone == phone.strip())
+    if not conditions:
+        return None
+    return db.scalar(
+        select(User).where(
+            User.church_id == church_id,
+            User.status == "active",
+            or_(*conditions),
+        )
+    )
+
+
+def _revoke_user_refresh_tokens(db: Session, *, church_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    now = datetime.now(timezone.utc)
+    tokens = list(
+        db.scalars(
+            select(AuthToken).where(
+                AuthToken.church_id == church_id,
+                AuthToken.user_id == user_id,
+                AuthToken.purpose == "refresh",
+                AuthToken.revoked_at.is_(None),
+            )
+        ).all()
+    )
+    for tok in tokens:
+        tok.revoked_at = now
+
+
 class MemberImportRequest(BaseModel):
     csv_content: str = Field(..., min_length=1)
     branch_id: uuid.UUID | None = None
     create_invites: bool = True
+
+
+class MemberDeactivateRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+    revoke_user_access: bool = True
 
 
 def _serialize_department(dept: Department) -> dict:
@@ -539,7 +592,12 @@ def import_members_from_csv(
     }
 
     existing_members = list(
-        db.scalars(select(Member).where(Member.church_id == current_user.church_id)).all()
+        db.scalars(
+            select(Member).where(
+                Member.church_id == current_user.church_id,
+                Member.membership_status == "active",
+            )
+        ).all()
     )
     branch_phones: dict[tuple[str, str], str] = {}
     branch_emails: dict[tuple[str, str], str] = {}
@@ -552,9 +610,7 @@ def import_members_from_csv(
         if m.email and m.email.strip():
             branch_emails.setdefault((b_key, m.email.strip().lower()), owner_name)
 
-    member_role = (
-        db.scalar(select(Role).where(Role.name == "member")) if payload.create_invites else None
-    )
+    member_role = _get_global_member_role(db) if payload.create_invites else None
 
     imported_members: list[dict] = []
     errors: list[dict] = []
@@ -657,7 +713,7 @@ def import_members_from_csv(
         matched_phone_owner = branch_phones.get((b_key, norm_phone)) if norm_phone else None
         matched_email_owner = branch_emails.get((b_key, clean_email)) if clean_email else None
 
-        if matched_phone_owner or matched_email_owner:
+        if status_raw == "active" and (matched_phone_owner or matched_email_owner):
             reasons = []
             if matched_phone_owner:
                 reasons.append(f"phone matches {matched_phone_owner}")
@@ -667,7 +723,7 @@ def import_members_from_csv(
             errors.append(
                 {
                     "row": row_num,
-                    "reason": f"Duplicate in branch '{target_branch.name}' ({'; '.join(reasons)})",
+                    "reason": f"Duplicate active member in branch '{target_branch.name}' ({'; '.join(reasons)})",
                 }
             )
             continue
@@ -705,23 +761,26 @@ def import_members_from_csv(
             )
             continue
 
-        if norm_phone:
-            branch_phones[(b_key, norm_phone)] = owner_label
-        if clean_email:
-            branch_emails[(b_key, clean_email)] = owner_label
+        if status_raw == "active":
+            if norm_phone:
+                branch_phones[(b_key, norm_phone)] = owner_label
+            if clean_email:
+                branch_emails[(b_key, clean_email)] = owner_label
 
         invite_url: str | None = None
         invite_delivery: dict[str, bool] | None = None
         is_dependent = clean_family_role in DEPENDENT_FAMILY_ROLES
-        if payload.create_invites and not is_dependent and member_role is not None:
-            user_conditions = [User.phone == phone]
-            if clean_email:
-                user_conditions.append(User.email == clean_email)
-            existing_user = db.scalar(
-                select(User).where(
-                    User.church_id == current_user.church_id,
-                    or_(*user_conditions),
-                )
+        if (
+            payload.create_invites
+            and status_raw == "active"
+            and not is_dependent
+            and member_role is not None
+        ):
+            existing_user = _find_active_church_user(
+                db,
+                church_id=current_user.church_id,
+                email=clean_email,
+                phone=phone,
             )
             if existing_user is None:
                 try:
@@ -866,6 +925,7 @@ def create_member(
 
     clean_email = payload.email.lower().strip() if payload.email and payload.email.strip() else None
     clean_phone = payload.phone.strip() if payload.phone and payload.phone.strip() else None
+    clean_status = payload.membership_status.strip().lower()
 
     member = Member(
         church_id=current_user.church_id,
@@ -880,7 +940,7 @@ def create_member(
         gender=payload.gender.strip() if payload.gender else None,
         date_of_birth=payload.date_of_birth,
         address=payload.address.strip() if payload.address else None,
-        membership_status=payload.membership_status.strip(),
+        membership_status=clean_status,
         qr_token=secrets.token_urlsafe(12),
     )
     db.add(member)
@@ -895,21 +955,21 @@ def create_member(
         )
 
     invite_url: str | None = None
-    member_role = db.scalar(select(Role).where(Role.name == "member"))
+    member_role = _get_global_member_role(db)
     linked_user: User | None = explicit_user
 
-    if not is_dependent_without_login and member_role is not None and (clean_email or clean_phone):
+    if (
+        not is_dependent_without_login
+        and clean_status == "active"
+        and member_role is not None
+        and (clean_email or clean_phone)
+    ):
         if linked_user is None:
-            conditions = []
-            if clean_email:
-                conditions.append(User.email == clean_email)
-            if clean_phone:
-                conditions.append(User.phone == clean_phone)
-            linked_user = db.scalar(
-                select(User).where(
-                    User.church_id == current_user.church_id,
-                    or_(*conditions),
-                )
+            linked_user = _find_active_church_user(
+                db,
+                church_id=current_user.church_id,
+                email=clean_email,
+                phone=clean_phone,
             )
 
         if linked_user is None:
@@ -931,7 +991,7 @@ def create_member(
                 db.rollback()
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="A user account with this email or phone already exists",
+                    detail="An active user account with this email or phone already exists in this church",
                 )
         elif explicit_user is None:
             linked_user.role_id = member_role.id
@@ -1032,7 +1092,22 @@ def update_member(
     if payload.address is not None:
         member.address = payload.address.strip() or None
     if payload.membership_status is not None:
-        member.membership_status = payload.membership_status.strip()
+        next_status = payload.membership_status.strip().lower()
+        member.membership_status = next_status
+        if next_status in ("inactive", "deactivated") and member.user_id is not None:
+            linked_user = db.scalar(
+                select(User).where(
+                    User.id == member.user_id,
+                    User.church_id == current_user.church_id,
+                )
+            )
+            if linked_user is not None:
+                linked_user.status = "inactive"
+                _revoke_user_refresh_tokens(
+                    db,
+                    church_id=current_user.church_id,
+                    user_id=linked_user.id,
+                )
 
     try:
         db.flush()
@@ -1053,6 +1128,64 @@ def update_member(
             record_id=member.id,
             old_value=old_snapshot,
             new_value=_serialize_member(member),
+        )
+    )
+    db.commit()
+    db.refresh(member)
+    return _attach_family_context(db, member, current_user.church_id)
+
+
+@router.post("/members/{member_id}/deactivate", response_model=MemberResponse)
+def deactivate_member(
+    member_id: uuid.UUID,
+    payload: MemberDeactivateRequest | None = None,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> Member:
+    member = db.scalar(
+        select(Member).where(
+            Member.id == member_id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
+    old_snapshot = _serialize_member(member)
+    member.membership_status = "inactive"
+
+    revoke_access = True if payload is None else payload.revoke_user_access
+    reason = payload.reason.strip() if payload and payload.reason else None
+
+    if revoke_access and member.user_id is not None:
+        linked_user = db.scalar(
+            select(User).where(
+                User.id == member.user_id,
+                User.church_id == current_user.church_id,
+            )
+        )
+        if linked_user is not None:
+            linked_user.status = "inactive"
+            _revoke_user_refresh_tokens(
+                db,
+                church_id=current_user.church_id,
+                user_id=linked_user.id,
+            )
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=member.branch_id,
+            user_id=current_user.id,
+            action="member.deactivated",
+            table_name="members",
+            record_id=member.id,
+            old_value=old_snapshot,
+            new_value={
+                **_serialize_member(member),
+                "reason": reason,
+                "revoked_user_access": revoke_access,
+            },
         )
     )
     db.commit()
@@ -1085,20 +1218,15 @@ def regenerate_member_invite(
         )
 
     if linked_user is None and (member.email or member.phone):
-        conditions = []
-        if member.email:
-            conditions.append(User.email == member.email.lower().strip())
-        if member.phone:
-            conditions.append(User.phone == member.phone.strip())
-        linked_user = db.scalar(
-            select(User).where(
-                User.church_id == current_user.church_id,
-                or_(*conditions),
-            )
+        linked_user = _find_active_church_user(
+            db,
+            church_id=current_user.church_id,
+            email=member.email,
+            phone=member.phone,
         )
 
     if linked_user is None:
-        member_role = db.scalar(select(Role).where(Role.name == "member"))
+        member_role = _get_global_member_role(db)
         if member_role is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1122,9 +1250,11 @@ def regenerate_member_invite(
             db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="A user account with this email or phone already exists",
+                detail="An active user account with this email or phone already exists in this church",
             )
         member.user_id = linked_user.id
+    elif linked_user.status != "active":
+        linked_user.status = "active"
 
     invite_url = create_member_invite_link(
         db,

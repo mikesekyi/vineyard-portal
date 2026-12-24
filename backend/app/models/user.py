@@ -7,9 +7,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     String,
     Text,
     UniqueConstraint,
+    func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -26,6 +29,20 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             ["branches.id", "branches.church_id"],
             name="fk_users_branch_church",
         ),
+        Index(
+            "uq_users_church_email_active",
+            "church_id",
+            func.lower(text("email")),
+            unique=True,
+            postgresql_where=text("email IS NOT NULL AND status = 'active'"),
+        ),
+        Index(
+            "uq_users_church_phone_active",
+            "church_id",
+            "phone",
+            unique=True,
+            postgresql_where=text("phone IS NOT NULL AND phone <> '' AND status = 'active'"),
+        ),
     )
 
     church_id: Mapped[uuid.UUID] = mapped_column(
@@ -40,8 +57,8 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True)
-    phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, unique=True)
+    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     totp_secret: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

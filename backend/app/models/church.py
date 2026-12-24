@@ -1,3 +1,4 @@
+import re
 from typing import Optional
 import uuid
 
@@ -5,23 +6,28 @@ from sqlalchemy import (
     Boolean,
     CHAR,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.database.connection import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 
 class Church(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "churches"
+    __table_args__ = (
+        Index("uq_churches_slug_lower", func.lower("slug"), unique=True),
+    )
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    slug: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, unique=True)
+    slug: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
@@ -39,6 +45,13 @@ class Church(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     billing_cycle_end: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
 
     branches: Mapped[list["Branch"]] = relationship(back_populates="church")
+
+    @validates("slug")
+    def _normalize_slug(self, _key: str, value: str) -> str:
+        cleaned = re.sub(r"[^a-z0-9-]+", "-", (value or "").strip().lower()).strip("-")
+        if not cleaned:
+            raise ValueError("Church slug cannot be empty")
+        return cleaned[:120]
 
 
 class Branch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -68,6 +81,12 @@ class Role(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "roles"
     __table_args__ = (
         UniqueConstraint("church_id", "name", name="uq_roles_church_name"),
+        Index(
+            "uq_roles_global_name",
+            "name",
+            unique=True,
+            postgresql_where="church_id IS NULL",
+        ),
     )
 
     church_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -75,6 +94,6 @@ class Role(UUIDPrimaryKeyMixin, Base):
         ForeignKey("churches.id", ondelete="CASCADE"),
         nullable=True,
     )
-    name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     permissions: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)

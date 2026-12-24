@@ -8,6 +8,7 @@ from sqlalchemy import (
     Date,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     String,
     Text,
     UniqueConstraint,
@@ -79,6 +80,12 @@ class Member(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             ["user_id", "church_id"],
             ["users.id", "users.church_id"],
             name="fk_members_user_church",
+        ),
+        Index(
+            "ix_members_church_branch_status",
+            "church_id",
+            "branch_id",
+            "membership_status",
         ),
     )
 
