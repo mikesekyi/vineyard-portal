@@ -330,6 +330,7 @@ export default function PublicAuthViews({
   async function handleLogin(e) {
     e.preventDefault();
     setAuthError("");
+    const isDisambiguationRetry = needsChurchDisambiguation || showChurchSlugField;
     setNeedsChurchDisambiguation(false);
     onClearSessionNotice?.();
     setTwoFactorChallengeToken("");
@@ -341,7 +342,7 @@ export default function PublicAuthViews({
       identifier: identifier.trim(),
       password,
     };
-    if (normalizedSlug) {
+    if (isDisambiguationRetry && normalizedSlug) {
       payload.church_slug = normalizedSlug;
     }
 
@@ -357,6 +358,10 @@ export default function PublicAuthViews({
           setNeedsChurchDisambiguation(true);
           setShowChurchSlugField(true);
           setTimeout(() => churchSlugInputRef.current?.focus(), 0);
+        } else if (res.status === 401 && !isDisambiguationRetry && readSavedChurchSlug()) {
+          saveChurchSlug("");
+          setChurchSlug("");
+          setForgotChurchSlug("");
         }
         throw new Error(data.detail || "Login failed");
       }
