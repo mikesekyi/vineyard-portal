@@ -60,6 +60,8 @@ export default function MembersTab({
   onChangeInactiveReasonInput,
   onCloseMarkInactiveModal,
   onConfirmMarkInactive,
+  onMarkMemberActive,
+  reactivatingMemberId = "",
   memberModalMode,
   memberForm,
   onChangeMemberForm,
@@ -860,15 +862,28 @@ export default function MembersTab({
                     Resend Invite Link
                   </button>
                 )}
-                {canWriteMembers && viewedMember.membership_status !== "inactive" && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenMarkInactiveModal(viewedMember)}
-                    className="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900 text-xs font-medium hover:bg-amber-200"
-                  >
-                    Mark Inactive
-                  </button>
-                )}
+                {canWriteMembers &&
+                  (String(viewedMember.membership_status || "active").toLowerCase() ===
+                  "inactive" ? (
+                    <button
+                      type="button"
+                      disabled={String(reactivatingMemberId) === String(viewedMember.id)}
+                      onClick={() => onMarkMemberActive?.(viewedMember)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-medium hover:bg-emerald-200 disabled:opacity-50"
+                    >
+                      {String(reactivatingMemberId) === String(viewedMember.id)
+                        ? "Activating..."
+                        : "Mark Active"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenMarkInactiveModal(viewedMember)}
+                      className="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900 text-xs font-medium hover:bg-amber-200"
+                    >
+                      Mark Inactive
+                    </button>
+                  ))}
                 {canWriteMembers && (
                   <button
                     type="button"
