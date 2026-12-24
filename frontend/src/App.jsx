@@ -3422,7 +3422,7 @@ export default function App() {
         }
       `}</style>
 
-      <header className="no-print bg-white border-b border-slate-200/80 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3">
+      <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200/80 px-3 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -3867,48 +3867,55 @@ export default function App() {
           </div>
         )}
 
-      <div className="flex">
+      <div className="relative w-full">
         {drawerOpen && (
-          <aside className="no-print sticky top-0 h-screen w-64 bg-white border-r border-slate-200/80 p-3 flex flex-col justify-between overflow-hidden shrink-0">
-            <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1">
-              {navItems.map((item) => (
+          <div className="no-print fixed inset-0 z-40 flex">
+            <div
+              className="fixed inset-0 bg-slate-950/40"
+              onClick={() => setDrawerOpen(false)}
+              aria-hidden="true"
+            />
+            <aside className="relative z-50 h-screen w-64 max-w-[85vw] bg-white border-r border-slate-200/80 shadow-xl p-3 flex flex-col justify-between overflow-hidden shrink-0">
+              <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1">
+                {navItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.key);
+                      setDrawerOpen(false);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium ${
+                      activeTab === item.key
+                        ? "bg-emerald-50 text-emerald-800 font-semibold"
+                        : "text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 space-y-2 shrink-0 bg-white">
+                <div className="px-3 py-1 text-xs font-medium text-slate-700 truncate">
+                  {me?.full_name || "User"} ({roleName || "role"})
+                </div>
                 <button
-                  key={item.key}
                   type="button"
                   onClick={() => {
-                    setActiveTab(item.key);
                     setDrawerOpen(false);
+                    handleLogout();
                   }}
-                  className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium ${
-                    activeTab === item.key
-                      ? "bg-emerald-50 text-emerald-800 font-semibold"
-                      : "text-slate-700 hover:bg-slate-50"
-                  }`}
+                  className="w-full text-left px-3 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
                 >
-                  {item.label}
+                  Sign Out
                 </button>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-slate-100 space-y-2 shrink-0 bg-white">
-              <div className="px-3 py-1 text-xs font-medium text-slate-700 truncate">
-                {me?.full_name || "User"} ({roleName || "role"})
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setDrawerOpen(false);
-                  handleLogout();
-                }}
-                className="w-full text-left px-3 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
-              >
-                Sign Out
-              </button>
-            </div>
-          </aside>
+            </aside>
+          </div>
         )}
 
-        <main className="flex-1 max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
+        <main className="w-full max-w-none px-3 sm:px-5 lg:px-6 py-4 sm:py-6 space-y-6">
           {isTabLoading && (
             <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-slate-700 shadow-2xs">
               <SpinnerIcon className="w-4 h-4 text-emerald-600" />
