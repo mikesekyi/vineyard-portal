@@ -376,6 +376,7 @@ export default function App() {
   const [inactiveTargetMember, setInactiveTargetMember] = useState(null);
   const [inactiveReasonInput, setInactiveReasonInput] = useState("");
   const [inactiveError, setInactiveError] = useState("");
+  const [reactivatingMemberId, setReactivatingMemberId] = useState("");
   const [memberMsg, setMemberMsg] = useState("");
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importCsvText, setImportCsvText] = useState("");
@@ -2713,6 +2714,51 @@ export default function App() {
     }
   }
 
+  async function handleMarkMemberActive(member) {
+    if (!member?.id) return;
+    const memberIdStr = String(member.id);
+    const fullName =
+      `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+
+    setReactivatingMemberId(memberIdStr);
+    setMemberMsg("");
+    try {
+      const updated = await apiFetch(`/api/members/${member.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          membership_status: "active",
+          inactive_reason: null,
+        }),
+      });
+
+      setInactiveReasons((prev) => {
+        const next = { ...prev };
+        delete next[memberIdStr];
+        return next;
+      });
+
+      if (viewedMember && String(viewedMember.id) === memberIdStr) {
+        setViewedMember((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(updated || {}),
+                membership_status: "active",
+                inactive_reason: null,
+              }
+            : prev
+        );
+      }
+
+      setMemberMsg(`${fullName} marked active.`);
+      await loadMembers();
+    } catch (err) {
+      setMemberMsg(err.message);
+    } finally {
+      setReactivatingMemberId("");
+    }
+  }
+
   async function handleSaveMember(e) {
     e.preventDefault();
     setMemberMsg("");
@@ -4014,6 +4060,8 @@ export default function App() {
                 setInactiveError("");
               }}
               onConfirmMarkInactive={handleConfirmMarkInactive}
+              onMarkMemberActive={handleMarkMemberActive}
+              reactivatingMemberId={reactivatingMemberId}
               memberModalMode={memberModalMode}
               memberForm={memberForm}
               onChangeMemberForm={setMemberForm}
