@@ -445,9 +445,7 @@ export default function PublicAuthViews({
     setAuthError("");
     setForgotMsg("");
     const normalizedSlug = normalizeChurchSlug(forgotChurchSlug);
-    const payload = {
-      identifier: forgotIdentifier.trim(),
-    };
+    const payload = { identifier: forgotIdentifier.trim() };
     if (normalizedSlug) {
       payload.church_slug = normalizedSlug;
     }
@@ -527,11 +525,6 @@ export default function PublicAuthViews({
               {joinHeaderTitle}
             </h1>
             <p className="text-sm font-medium text-emerald-700 mt-1">Member Registration</p>
-            {memberJoinParams.churchSlug && (
-              <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-                {memberJoinParams.churchSlug}
-              </p>
-            )}
             <a
               href={`${window.location.origin}${window.location.pathname}`}
               className="text-xs text-slate-600 underline inline-block mt-1 hover:text-slate-900"
@@ -539,7 +532,290 @@ export default function PublicAuthViews({
               Sign In
             </a>
           </div>
-          {/* ... rest of memberJoinParams JSX unchanged ... */}
+
+          {memberSignupError && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {memberSignupError}
+            </div>
+          )}
+
+          {memberSignupResult ? (
+            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3 text-sm">
+              <div className="font-semibold text-emerald-950">
+                Welcome, {memberSignupResult.full_name}!
+              </div>
+              <p className="text-xs text-emerald-800">{memberSignupResult.message}</p>
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200 break-all text-xs">
+                <a
+                  href={memberSignupResult.invite_url}
+                  className="font-medium text-emerald-700 underline"
+                >
+                  {memberSignupResult.invite_url}
+                </a>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <a
+                  href={memberSignupResult.invite_url}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                >
+                  Set Password & Open Profile
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setMemberSignupResult(null)}
+                  className="text-xs text-slate-600 underline hover:text-slate-900"
+                >
+                  Register Another Member
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleMemberSelfSignup} className="space-y-3">
+              {scopedBranchDisplay && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Branch Scope
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={scopedBranchDisplay}
+                    className="mt-1 w-full border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 text-xs font-mono cursor-not-allowed"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">First Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={memberSignupForm.first_name}
+                    onChange={(e) =>
+                      setMemberSignupForm((p) => ({ ...p, first_name: e.target.value }))
+                    }
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Last Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={memberSignupForm.last_name}
+                    onChange={(e) =>
+                      setMemberSignupForm((p) => ({ ...p, last_name: e.target.value }))
+                    }
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Phone Number</label>
+                  <input
+                    type="text"
+                    required
+                    value={memberSignupForm.phone}
+                    onChange={(e) =>
+                      setMemberSignupForm((p) => ({ ...p, phone: e.target.value }))
+                    }
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Email (Optional)
+                  </label>
+                  <input
+                    type="email"
+                    value={memberSignupForm.email}
+                    onChange={(e) =>
+                      setMemberSignupForm((p) => ({ ...p, email: e.target.value }))
+                    }
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Gender (Optional)
+                  </label>
+                  <select
+                    value={memberSignupForm.gender}
+                    onChange={(e) =>
+                      setMemberSignupForm((p) => ({ ...p, gender: e.target.value }))
+                    }
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">Select gender</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Date of Birth (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={memberSignupForm.date_of_birth}
+                    onChange={(e) =>
+                      setMemberSignupForm((p) => ({ ...p, date_of_birth: e.target.value }))
+                    }
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Department (Optional)
+                </label>
+                <select
+                  value={memberSignupDeptId}
+                  onChange={(e) => setMemberSignupDeptId(e.target.value)}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Select department</option>
+                  {memberSignupDepartments.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Residential Address (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={memberSignupForm.address}
+                  onChange={(e) =>
+                    setMemberSignupForm((p) => ({ ...p, address: e.target.value }))
+                  }
+                  placeholder="Street, suburb, city"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700"
+              >
+                Complete Member Signup
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (usherParams) {
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900 p-4 flex items-center justify-center">
+        <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-5">
+          <div className="border-b border-slate-100 pb-3 flex items-start justify-between gap-2">
+            <div>
+              <span className="text-xs font-semibold uppercase text-emerald-700">
+                {usherEventInfo?.church_name || "The VineYard"} • Usher Check-In
+              </span>
+              <h1 className="text-xl font-bold text-slate-900 mt-0.5">
+                {usherEventInfo?.title || "Event Gate Check-In"}
+              </h1>
+              {usherEventInfo && (
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {usherEventInfo.event_date}
+                  {usherEventInfo.department_name ? ` • ${usherEventInfo.department_name}` : ""} •{" "}
+                  <span className="font-semibold text-slate-900">
+                    {usherEventInfo.attendance_count ?? 0}
+                  </span>{" "}
+                  checked in
+                </p>
+              )}
+            </div>
+            <a
+              href={`${window.location.origin}${window.location.pathname}`}
+              className="text-xs text-slate-600 underline hover:text-slate-900 shrink-0"
+            >
+              Portal Login
+            </a>
+          </div>
+
+          {usherError && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+              {usherError}
+            </div>
+          )}
+
+          {usherMsg && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-medium">
+              {usherMsg}
+            </div>
+          )}
+
+          {!usherError && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-medium text-slate-700">Status:</label>
+                  <select
+                    value={usherStatus}
+                    onChange={(e) => setUsherStatus(e.target.value)}
+                    className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                  >
+                    <option value="present">Present</option>
+                    <option value="late">Late</option>
+                    <option value="excused">Excused</option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setUsherCameraOpen((v) => !v)}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                >
+                  {usherCameraOpen ? "Camera Active" : "Open Camera"}
+                </button>
+              </div>
+
+              <CameraQrScanner
+                active={usherCameraOpen}
+                onDetected={submitUsherQrPayload}
+                onStop={() => setUsherCameraOpen(false)}
+              />
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitUsherQrPayload(usherQrInput);
+                }}
+                className="flex gap-2 pt-1"
+              >
+                <input
+                  type="text"
+                  value={usherQrInput}
+                  onChange={(e) => setUsherQrInput(e.target.value)}
+                  placeholder="Scan with camera or hardware scanner..."
+                  className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
+                >
+                  Check In
+                </button>
+              </form>
+            </>
+          )}
         </div>
       </div>
     );
@@ -552,7 +828,7 @@ export default function PublicAuthViews({
           className="absolute inset-0 bg-cover bg-center"
           style={{ backgroundImage: `url(${bgImageUrl})` }}
         />
-        <div className="absolute inset-0 bg-slate-950/55" />
+        <div className="absolute inset-0 bg-slate-950/50" />
 
         <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-sm rounded-2xl border border-slate-200 shadow-xl p-6 space-y-5">
           <div className="border-b border-slate-100 pb-4 text-center">
@@ -560,7 +836,7 @@ export default function PublicAuthViews({
               The VineYard
             </h1>
             <p className="text-sm font-medium text-emerald-700 mt-1">
-              Set Your Account Password
+              Set Your Member Password
             </p>
           </div>
 
@@ -571,69 +847,67 @@ export default function PublicAuthViews({
           )}
 
           <form onSubmit={handleAcceptInvite} className="space-y-4">
+            <p className="text-xs text-slate-600">
+              Create a strong password to activate your member account and access your profile, QR
+              pass, and contributions.
+            </p>
             <div>
-              <label className="block text-sm font-medium text-slate-900">
-                New Password
-              </label>
+              <label className="block text-sm font-medium text-slate-900">New Password</label>
               <PasswordInput
                 required
-                disabled={inviteSubmitting}
+                minLength={8}
                 value={invitePassword}
                 onChange={(e) => setInvitePassword(e.target.value)}
+                placeholder="At least 8 characters"
                 autoComplete="new-password"
                 className="mt-1"
-                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
+                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
               />
-              <div className="mt-2">
-                <PasswordStrengthChecklist password={invitePassword} />
-              </div>
+              <PasswordStrengthChecklist password={invitePassword} />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-slate-900">
                 Confirm New Password
               </label>
               <PasswordInput
                 required
-                disabled={inviteSubmitting}
+                minLength={8}
                 value={inviteConfirmPassword}
                 onChange={(e) => setInviteConfirmPassword(e.target.value)}
+                placeholder="Re-enter your password"
                 autoComplete="new-password"
                 className="mt-1"
-                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
+                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500"
               />
             </div>
-
             <button
               type="submit"
               disabled={inviteSubmitting}
-              className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
+              className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
             >
-              {inviteSubmitting && <SpinnerIcon />}
-              <span>{inviteSubmitting ? "Setting password..." : "Set Password & Continue"}</span>
+              {inviteSubmitting ? "Setting Password..." : "Set Password & Continue"}
             </button>
-
-            <p className="text-center text-xs text-slate-600 pt-1">
-              Already have a password?{" "}
+            <div className="text-center pt-1">
               <button
                 type="button"
                 onClick={() => {
+                  setInvitePassword("");
+                  setInviteConfirmPassword("");
                   setInviteError("");
                   onClearInviteToken?.();
-                  setAuthMode("login");
                 }}
-                className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+                className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
               >
-                Back to Sign In
+                Go to Sign In instead
               </button>
-            </p>
+            </div>
           </form>
         </div>
       </div>
     );
   }
 
-   return (
+  return (
     <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
       <div
         className="absolute inset-0 bg-cover bg-center"
@@ -679,106 +953,157 @@ export default function PublicAuthViews({
           </div>
         )}
 
-        {!twoFactorChallengeToken && authMode === "login" && (
-          <form onSubmit={handleLogin} className="space-y-4">
+        {twoFactorChallengeToken ? (
+          <form onSubmit={handleVerifyLoginTwoFactor} className="space-y-4">
+            <p className="text-xs text-slate-600">
+              Enter the 6-digit code from your authenticator app or a recovery code to finish signing
+              in.
+            </p>
             <div>
-              <label className="block text-sm font-medium text-slate-900">Email or Phone</label>
+              <label className="block text-sm font-medium text-slate-900">
+                Authenticator / Recovery Code
+              </label>
               <input
                 type="text"
+                inputMode="numeric"
                 required
-                disabled={isLoggingIn}
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
+                value={loginTwoFactorCode}
+                onChange={(e) => setLoginTwoFactorCode(e.target.value)}
+                placeholder="123456"
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none focus:border-emerald-500"
               />
             </div>
-
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="block text-sm font-medium text-slate-900">Password</label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode("forgot");
-                    setAuthError("");
-                    onClearSessionNotice?.();
-                    setForgotMsg("");
-                    setForgotIdentifier(identifier);
-                    setForgotChurchSlug(churchSlug);
-                  }}
-                  className="text-xs font-medium text-emerald-700 hover:underline"
-                >
-                  Forgot Password?
-                </button>
-              </div>
-              <PasswordInput
-                required
-                disabled={isLoggingIn}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                className="mt-1"
-                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
-              />
-            </div>
-
-            {showChurchSlugField && (
-  <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2">
-    <div className="flex items-center justify-between gap-2">
-      <label htmlFor="login-church-slug" className="block text-xs font-semibold text-amber-950">
-        Church Code / Slug
-      </label>
-      {churchSlug && (
-        <button
-          type="button"
-          onClick={() => { setChurchSlug(""); saveChurchSlug(""); }}
-          className="text-[11px] font-medium text-amber-900 underline hover:text-amber-950"
-        >
-          Clear saved ({churchSlug})
-        </button>
-      )}
-    </div>
-    <p className="text-[11px] leading-relaxed text-amber-900">
-      This email or phone number is linked to more than one church. Enter your church code or slug (for example, <span className="font-mono">vineyard-accra</span>) so we can sign you into the right account.
-    </p>
-    <input
-      id="login-church-slug"
-      ref={churchSlugInputRef}
-      type="text"
-      disabled={isLoggingIn}
-      value={churchSlug}
-      onChange={(e) => setChurchSlug(e.target.value)}
-      onBlur={() => setChurchSlug((v) => normalizeChurchSlug(v))}
-      placeholder="e.g. vineyard-accra"
-      className="w-full border border-amber-400 ring-2 ring-amber-200 rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none"
-    />
-  </div>
-)}
-
             <button
               type="submit"
               disabled={isLoggingIn}
               className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {isLoggingIn && <SpinnerIcon />}
-              <span>{isLoggingIn ? "Signing in..." : "Sign In"}</span>
+              <span>{isLoggingIn ? "Verifying..." : "Verify & Sign In"}</span>
             </button>
-
-            <p className="text-center text-xs text-slate-600 pt-1">
-              Don&apos;t have an account yet?{" "}
+            <div className="text-center pt-1">
               <button
                 type="button"
                 onClick={() => {
-                  setAuthMode("signup");
+                  setTwoFactorChallengeToken("");
+                  setLoginTwoFactorCode("");
                   setAuthError("");
-                  onClearSessionNotice?.();
                 }}
-                className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+                className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
               >
-                Sign up instead
+                Back to Sign In
               </button>
-            </p>
+            </div>
           </form>
+        ) : (
+          authMode === "login" && (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-900">Email or Phone</label>
+                <input
+                  type="text"
+                  required
+                  disabled={isLoggingIn}
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="block text-sm font-medium text-slate-900">Password</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("forgot");
+                      setAuthError("");
+                      onClearSessionNotice?.();
+                      setForgotMsg("");
+                      setForgotIdentifier(identifier);
+                      setForgotChurchSlug(churchSlug);
+                    }}
+                    className="text-xs font-medium text-emerald-700 hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+                <PasswordInput
+                  required
+                  disabled={isLoggingIn}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  className="mt-1"
+                  inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
+                />
+              </div>
+
+              {showChurchSlugField && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="login-church-slug"
+                      className="block text-xs font-semibold text-amber-950"
+                    >
+                      Church Code / Slug
+                    </label>
+                    {churchSlug && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChurchSlug("");
+                          saveChurchSlug("");
+                        }}
+                        className="text-[11px] font-medium text-amber-900 underline hover:text-amber-950"
+                      >
+                        Clear saved ({churchSlug})
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-amber-900">
+                    This email or phone number is linked to more than one church. Enter your church
+                    code or slug (for example, <span className="font-mono">vineyard-accra</span>) so
+                    we can sign you into the right account.
+                  </p>
+                  <input
+                    id="login-church-slug"
+                    ref={churchSlugInputRef}
+                    type="text"
+                    disabled={isLoggingIn}
+                    value={churchSlug}
+                    onChange={(e) => setChurchSlug(e.target.value)}
+                    onBlur={() => setChurchSlug((v) => normalizeChurchSlug(v))}
+                    placeholder="e.g. vineyard-accra"
+                    className="w-full border border-amber-400 ring-2 ring-amber-200 rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isLoggingIn}
+                className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
+              >
+                {isLoggingIn && <SpinnerIcon />}
+                <span>{isLoggingIn ? "Signing in..." : "Sign In"}</span>
+              </button>
+
+              <p className="text-center text-xs text-slate-600 pt-1">
+                Don&apos;t have an account yet?{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("signup");
+                    setAuthError("");
+                    onClearSessionNotice?.();
+                  }}
+                  className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+                >
+                  Sign up instead
+                </button>
+              </p>
+            </form>
+          )
         )}
 
         {!twoFactorChallengeToken && authMode === "forgot" && (
@@ -817,8 +1142,175 @@ export default function PublicAuthViews({
                 Request Reset Token
               </button>
             </form>
-            {/* ... rest of forgot/reset JSX unchanged ... */}
+
+            {forgotMsg && (
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs">
+                {forgotMsg}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleResetPassword}
+              className="space-y-3 pt-3 border-t border-slate-100"
+            >
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Reset Token</label>
+                <input
+                  type="text"
+                  required
+                  value={resetTokenInput}
+                  onChange={(e) => setResetTokenInput(e.target.value)}
+                  placeholder="Paste reset token"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">New Password</label>
+                <PasswordInput
+                  required
+                  minLength={8}
+                  value={resetNewPassword}
+                  onChange={(e) => setResetNewPassword(e.target.value)}
+                  placeholder="At least 8 characters"
+                  autoComplete="new-password"
+                  className="mt-1"
+                  inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+                <PasswordStrengthChecklist
+                  password={resetNewPassword}
+                  hints={[forgotIdentifier]}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("login");
+                    setAuthError("");
+                  }}
+                  className="text-xs text-slate-600 underline hover:text-slate-900"
+                >
+                  Back to Sign In
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                >
+                  Reset Password
+                </button>
+              </div>
+            </form>
           </div>
+        )}
+
+        {!twoFactorChallengeToken && authMode === "signup" && (
+          <form onSubmit={handleChurchSignup} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Church Name</label>
+                <input
+                  type="text"
+                  required
+                  value={signupForm.church_name}
+                  onChange={(e) =>
+                    setSignupForm((p) => ({ ...p, church_name: e.target.value }))
+                  }
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Main Branch Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={signupForm.main_branch_name}
+                  onChange={(e) =>
+                    setSignupForm((p) => ({ ...p, main_branch_name: e.target.value }))
+                  }
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Admin Full Name
+              </label>
+              <input
+                type="text"
+                required
+                value={signupForm.admin_full_name}
+                onChange={(e) =>
+                  setSignupForm((p) => ({ ...p, admin_full_name: e.target.value }))
+                }
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Admin Email</label>
+                <input
+                  type="email"
+                  value={signupForm.admin_email}
+                  onChange={(e) =>
+                    setSignupForm((p) => ({ ...p, admin_email: e.target.value }))
+                  }
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Admin Phone</label>
+                <input
+                  type="text"
+                  value={signupForm.admin_phone}
+                  onChange={(e) =>
+                    setSignupForm((p) => ({ ...p, admin_phone: e.target.value }))
+                  }
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Password</label>
+              <PasswordInput
+                required
+                minLength={8}
+                value={signupForm.password}
+                onChange={(e) => setSignupForm((p) => ({ ...p, password: e.target.value }))}
+                autoComplete="new-password"
+                className="mt-1"
+                inputClassName="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+              />
+              <PasswordStrengthChecklist
+                password={signupForm.password}
+                hints={[
+                  signupForm.church_name,
+                  signupForm.admin_full_name,
+                  signupForm.admin_email,
+                  signupForm.admin_phone,
+                ]}
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full bg-emerald-600 text-white rounded-lg py-2 text-sm font-medium hover:bg-emerald-700"
+            >
+              Register Church & Admin
+            </button>
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode("login");
+                  setAuthError("");
+                }}
+                className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
+              >
+                Already have an account? Sign in
+              </button>
+            </div>
+          </form>
         )}
       </div>
     </div>
