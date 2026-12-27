@@ -16,6 +16,7 @@ from app.database.connection import get_db
 from app.models.audit import AuditLog
 from app.models.church import Branch, Role
 from app.models.member import Department, FamilyGroup, Member, MemberDepartment
+from app.models.member_invite import MemberInvite
 from app.models.user import AuthToken, User
 from app.routes.auth import create_member_invite_link
 from app.schemas.members import (
@@ -262,6 +263,83 @@ def _attach_family_context(db: Session, member: Member, church_id: uuid.UUID) ->
     ]
     setattr(member, "family_members", summaries)
     return member
+
+
+def _attach_invite_context(
+    db: Session,
+    members: list[Member],
+    church_id: uuid.UUID,
+) -> list[Member]:
+    if not members:
+        return members
+
+    member_ids = [m.id for m in members]
+    user_ids = [m.user_id for m in members if m.user_id is not None]
+
+    users_by_id: dict[uuid.UUID, User] = {}
+    if user_ids:
+        user_rows = list(
+            db.scalars(
+                select(User).where(
+                    User.church_id == church_id,
+                    User.id.in_(user_ids),
+                )
+            ).all()
+        )
+        users_by_id = {u.id: u for u in user_rows}
+
+    latest_invite_by_member: dict[uuid.UUID, MemberInvite] = {}
+    invite_rows = list(
+        db.scalars(
+            select(MemberInvite)
+            .where(
+                MemberInvite.church_id == church_id,
+                MemberInvite.member_id.in_(member_ids),
+            )
+            .order_by(MemberInvite.created_at.desc())
+        ).all()
+    )
+    for inv in invite_rows:
+        if inv.member_id not in latest_invite_by_member:
+            latest_invite_by_member[inv.member_id] = inv
+
+    now = datetime.now(timezone.utc)
+
+    for m in members:
+        user = users_by_id.get(m.user_id) if m.user_id is not None else None
+        inv = latest_invite_by_member.get(m.id)
+
+        invited_at = inv.created_at if inv is not None else None
+        invite_expires_at = inv.expires_at if inv is not None else None
+        invite_accepted_at = inv.used_at if inv is not None else None
+
+        password_set = bool(
+            user is not None and not bool(getattr(user, "must_change_password", True))
+        )
+
+        if invite_accepted_at is not None or password_set:
+            invite_status = "activated"
+            password_set = True
+        elif inv is not None and inv.used_at is None:
+            expires_at = inv.expires_at
+            if expires_at is not None and expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at is not None and expires_at <= now:
+                invite_status = "expired"
+            else:
+                invite_status = "pending"
+        elif user is not None:
+            invite_status = "pending"
+        else:
+            invite_status = "no_account"
+
+        setattr(m, "invite_status", invite_status)
+        setattr(m, "password_set", password_set)
+        setattr(m, "invited_at", invited_at)
+        setattr(m, "invite_expires_at", invite_expires_at)
+        setattr(m, "invite_accepted_at", invite_accepted_at)
+
+    return members
 
 
 def _ensure_branch_in_church(db: Session, branch_id: uuid.UUID, church_id: uuid.UUID) -> Branch:
@@ -970,6 +1048,61 @@ def import_members_from_csv(
     }
 
 
+@router.get("/members/invite-status")
+def get_members_invite_status(
+    branch_id: uuid.UUID | None = Query(default=None),
+    status_filter: str | None = Query(
+        default=None,
+        description="all | activated | pending | expired | no_account",
+    ),
+    q: str | None = Query(default=None, description="Search name, phone, or email"),
+    current_user: User = Depends(require_roles(*STAFF_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    stmt = select(Member).where(Member.church_id == current_user.church_id)
+    if branch_id is not None:
+        stmt = stmt.where(Member.branch_id == branch_id)
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Member.first_name.ilike(pattern),
+                Member.last_name.ilike(pattern),
+                Member.phone.ilike(pattern),
+                Member.email.ilike(pattern),
+            )
+        )
+    stmt = stmt.order_by(Member.last_name.asc(), Member.first_name.asc())
+    rows = list(db.scalars(stmt).all())
+    _attach_invite_context(db, rows, current_user.church_id)
+
+    counts = {"all": len(rows), "activated": 0, "pending": 0, "expired": 0, "no_account": 0}
+    items = []
+    for m in rows:
+        st = getattr(m, "invite_status", "no_account")
+        counts[st] = counts.get(st, 0) + 1
+        if status_filter and status_filter != "all" and st != status_filter:
+            continue
+        items.append(
+            {
+                "member_id": str(m.id),
+                "branch_id": str(m.branch_id),
+                "user_id": str(m.user_id) if m.user_id else None,
+                "full_name": f"{m.first_name} {m.last_name}".strip(),
+                "email": m.email,
+                "phone": m.phone,
+                "membership_status": m.membership_status,
+                "invite_status": st,
+                "password_set": bool(getattr(m, "password_set", False)),
+                "invited_at": getattr(m, "invited_at", None),
+                "invite_expires_at": getattr(m, "invite_expires_at", None),
+                "invite_accepted_at": getattr(m, "invite_accepted_at", None),
+            }
+        )
+
+    return {"counts": counts, "items": items}
+
+
 @router.get("/members", response_model=list[MemberResponse])
 def list_members(
     branch_id: uuid.UUID | None = Query(default=None),
@@ -995,6 +1128,7 @@ def list_members(
         )
     stmt = stmt.order_by(Member.last_name.asc(), Member.first_name.asc())
     rows = list(db.scalars(stmt).all())
+    _attach_invite_context(db, rows, current_user.church_id)
     return [_attach_family_context(db, m, current_user.church_id) for m in rows]
 
 
@@ -1012,6 +1146,7 @@ def get_member(
     )
     if member is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    _attach_invite_context(db, [member], current_user.church_id)
     return _attach_family_context(db, member, current_user.church_id)
 
 
@@ -1152,6 +1287,7 @@ def create_member(
 
     db.refresh(member)
     _attach_family_context(db, member, current_user.church_id)
+    _attach_invite_context(db, [member], current_user.church_id)
 
     if invite_url:
         delivery = _dispatch_member_invite(
@@ -1250,6 +1386,7 @@ def update_member(
     )
     db.commit()
     db.refresh(member)
+    _attach_invite_context(db, [member], current_user.church_id)
     return _attach_family_context(db, member, current_user.church_id)
 
 
@@ -1308,6 +1445,7 @@ def deactivate_member(
     )
     db.commit()
     db.refresh(member)
+    _attach_invite_context(db, [member], current_user.church_id)
     return _attach_family_context(db, member, current_user.church_id)
 
 

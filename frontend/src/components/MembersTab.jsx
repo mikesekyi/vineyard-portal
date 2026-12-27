@@ -9,6 +9,72 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+function formatDateTimeShort(value) {
+  if (!value) return "—";
+  const str = String(value);
+  return str.includes("T") ? str.slice(0, 16).replace("T", " ") : str;
+}
+
+function resolveMemberInviteMeta(member, users = [], inviteLinks = {}) {
+  const id = String(member?.id || "");
+  const linkedUser = member?.user_id
+    ? (users || []).find((u) => String(u.id) === String(member.user_id))
+    : null;
+
+  let status = member?.invite_status;
+  if (!status) {
+    if (
+      member?.invite_accepted_at ||
+      member?.password_set === true ||
+      (linkedUser && linkedUser.must_change_password === false)
+    ) {
+      status = "activated";
+    } else if (
+      member?.invite_expires_at &&
+      new Date(member.invite_expires_at).getTime() <= Date.now()
+    ) {
+      status = "expired";
+    } else if (member?.user_id || member?.invited_at || inviteLinks?.[id]) {
+      status = "pending";
+    } else {
+      status = "no_account";
+    }
+  }
+
+  const passwordSet =
+    typeof member?.password_set === "boolean"
+      ? member.password_set
+      : status === "activated" ||
+        (linkedUser ? linkedUser.must_change_password === false : false);
+
+  return {
+    status,
+    passwordSet,
+    invitedAt: member?.invited_at || null,
+    expiresAt: member?.invite_expires_at || null,
+    acceptedAt: member?.invite_accepted_at || null,
+  };
+}
+
+const INVITE_STATUS_BADGES = {
+  activated: {
+    label: "Password Set",
+    cls: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+  pending: {
+    label: "Invite Pending",
+    cls: "bg-amber-100 text-amber-800 border-amber-200",
+  },
+  expired: {
+    label: "Invite Expired",
+    cls: "bg-rose-100 text-rose-800 border-rose-200",
+  },
+  no_account: {
+    label: "No Account",
+    cls: "bg-slate-100 text-slate-700 border-slate-200",
+  },
+};
+
 export default function MembersTab({
   members,
   branches,
@@ -73,6 +139,10 @@ export default function MembersTab({
   onSaveMember,
   onCreateFamilyGroup,
 }) {
+  const [activeSubView, setActiveSubView] = useState("directory"); // "directory" | "invites"
+  const [inviteStatusFilter, setInviteStatusFilter] = useState("all"); // "all" | "pending" | "expired" | "activated" | "no_account"
+  const [inviteSearch, setInviteSearch] = useState("");
+
   const [newFamilyName, setNewFamilyName] = useState("");
   const [creatingFamily, setCreatingFamily] = useState(false);
 
@@ -116,6 +186,43 @@ export default function MembersTab({
   const familyNameById = Object.fromEntries(
     (familyGroups || []).map((fg) => [String(fg.id), fg.family_name])
   );
+
+  const inviteRows = useMemo(() => {
+    return (members || []).map((m) => ({
+      member: m,
+      invite: resolveMemberInviteMeta(m, users, memberInviteLinks),
+    }));
+  }, [members, users, memberInviteLinks]);
+
+  const inviteCounts = useMemo(() => {
+    const counts = {
+      all: inviteRows.length,
+      activated: 0,
+      pending: 0,
+      expired: 0,
+      no_account: 0,
+    };
+    for (const row of inviteRows) {
+      counts[row.invite.status] = (counts[row.invite.status] || 0) + 1;
+    }
+    return counts;
+  }, [inviteRows]);
+
+  const filteredInviteRows = useMemo(() => {
+    const q = inviteSearch.trim().toLowerCase();
+    return inviteRows.filter(({ member, invite }) => {
+      if (inviteStatusFilter !== "all" && invite.status !== inviteStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const fullName = `${member.first_name || ""} ${member.last_name || ""}`.toLowerCase();
+      return (
+        fullName.includes(q) ||
+        String(member.email || "").toLowerCase().includes(q) ||
+        String(member.phone || "").toLowerCase().includes(q)
+      );
+    });
+  }, [inviteRows, inviteStatusFilter, inviteSearch]);
 
   const visibleMemberIds = useMemo(
     () => (members || []).map((m) => String(m.id)),
@@ -177,7 +284,6 @@ export default function MembersTab({
         }
         setSelectedMemberIds([]);
       } else if (typeof onGenerateInviteLink === "function") {
-        // Fallback if parent hasn't wired onBulkGenerateInviteLinks yet
         let sentCount = 0;
         const errors = [];
         for (const idStr of selectedMemberIds) {
@@ -254,6 +360,10 @@ export default function MembersTab({
         String(m.id) !== String(viewedMember.id)
     );
   })();
+
+  const viewedInviteMeta = viewedMember
+    ? resolveMemberInviteMeta(viewedMember, users, memberInviteLinks)
+    : null;
 
   const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
   const lockedBranchDisplayName = lockedBranchId
@@ -589,11 +699,11 @@ export default function MembersTab({
         <div>
           <h2 className="text-xl font-bold text-slate-900">Members & Directory</h2>
           <p className="text-sm text-slate-600">
-            Member directory (A–Z); tap View for full details and actions.
+            Member directory (A–Z) and portal invite / password-activation tracking.
           </p>
         </div>
         <div className="flex flex-col sm:flex-row flex-wrap gap-2 w-full sm:w-auto">
-          {anyPrintableMember && (
+          {anyPrintableMember && activeSubView === "directory" && (
             <button
               type="button"
               onClick={() => {
@@ -640,42 +750,70 @@ export default function MembersTab({
         </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row flex-wrap gap-2">
-        <input
-          type="text"
-          value={memberSearch}
-          onChange={(e) => onChangeMemberSearch(e.target.value)}
-          placeholder="Search name, phone, email..."
-          className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
-        />
-        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-          {lockedBranchId && (
-            <input
-              type="text"
-              readOnly
-              aria-readonly="true"
-              value={lockedBranchDisplayName}
-              className="w-full sm:w-auto border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 sm:py-1.5 text-sm cursor-not-allowed"
-            />
-          )}
-          <select
-            value={memberStatusFilter}
-            onChange={(e) => onChangeMemberStatusFilter(e.target.value)}
-            className="w-full sm:w-auto border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
-          >
-            <option value="">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-          </select>
-          <button
-            type="button"
-            onClick={onSearchMembers}
-            className="w-full sm:w-auto px-3.5 py-2 sm:py-1.5 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 shrink-0"
-          >
-            Search
-          </button>
-        </div>
+      {/* Directory vs Invite Status Toggle */}
+      <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1">
+        <button
+          type="button"
+          onClick={() => setActiveSubView("directory")}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+            activeSubView === "directory"
+              ? "bg-white text-slate-900 shadow-2xs border border-slate-200/80"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          Directory ({(members || []).length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubView("invites")}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+            activeSubView === "invites"
+              ? "bg-white text-slate-900 shadow-2xs border border-slate-200/80"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          Invite Status ({inviteCounts.pending} pending • {inviteCounts.activated} set)
+        </button>
       </div>
+
+      {activeSubView === "directory" && (
+        <div className="flex flex-col sm:flex-row flex-wrap gap-2">
+          <input
+            type="text"
+            value={memberSearch}
+            onChange={(e) => onChangeMemberSearch(e.target.value)}
+            placeholder="Search name, phone, email..."
+            className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
+          />
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            {lockedBranchId && (
+              <input
+                type="text"
+                readOnly
+                aria-readonly="true"
+                value={lockedBranchDisplayName}
+                className="w-full sm:w-auto border border-slate-200 bg-slate-50 text-slate-900 rounded-lg px-3 py-2 sm:py-1.5 text-sm cursor-not-allowed"
+              />
+            )}
+            <select
+              value={memberStatusFilter}
+              onChange={(e) => onChangeMemberStatusFilter(e.target.value)}
+              className="w-full sm:w-auto border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
+            >
+              <option value="">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+            <button
+              type="button"
+              onClick={onSearchMembers}
+              className="w-full sm:w-auto px-3.5 py-2 sm:py-1.5 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 shrink-0"
+            >
+              Search
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Bulk Invite Action Bar */}
       {canWriteMembers && selectedMemberIds.length > 0 && (
@@ -796,6 +934,407 @@ export default function MembersTab({
         </div>
       )}
 
+      {/* Invite Status Sub-View */}
+      {activeSubView === "invites" ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs">
+              <div className="text-xs text-slate-500">Password Set</div>
+              <div className="text-xl font-bold text-emerald-700 mt-0.5">
+                {inviteCounts.activated}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs">
+              <div className="text-xs text-slate-500">Invite Pending</div>
+              <div className="text-xl font-bold text-amber-700 mt-0.5">
+                {inviteCounts.pending}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs">
+              <div className="text-xs text-slate-500">Invite Expired</div>
+              <div className="text-xl font-bold text-rose-700 mt-0.5">
+                {inviteCounts.expired}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200/80 rounded-xl p-3.5 shadow-2xs">
+              <div className="text-xs text-slate-500">No Account</div>
+              <div className="text-xl font-bold text-slate-700 mt-0.5">
+                {inviteCounts.no_account}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                ["all", `All (${inviteCounts.all})`],
+                ["pending", `Pending (${inviteCounts.pending})`],
+                ["expired", `Expired (${inviteCounts.expired})`],
+                ["activated", `Password Set (${inviteCounts.activated})`],
+                ["no_account", `No Account (${inviteCounts.no_account})`],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setInviteStatusFilter(key)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                    inviteStatusFilter === key
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <input
+              type="text"
+              value={inviteSearch}
+              onChange={(e) => setInviteSearch(e.target.value)}
+              placeholder="Filter name, email, phone..."
+              className="border border-slate-200 rounded-lg px-3 py-1.5 text-xs w-full sm:w-60 bg-white"
+            />
+          </div>
+
+          <div className="bg-white border border-slate-200/80 rounded-xl overflow-x-auto shadow-2xs">
+            <table className="w-full text-left text-sm border-collapse">
+              <thead className="bg-slate-50 border-b border-slate-200/80 text-xs font-semibold text-slate-700">
+                <tr>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Member
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Branch
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Invite Status
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Password Set
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Last Activity
+                  </th>
+                  <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredInviteRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
+                      No members match this invite filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredInviteRows.map(({ member, invite }) => {
+                    const idStr = String(member.id);
+                    const badge =
+                      INVITE_STATUS_BADGES[invite.status] || INVITE_STATUS_BADGES.no_account;
+                    const fullName =
+                      `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+                    const link = memberInviteLinks?.[idStr] || member.invite_url || "";
+                    const lastActivity =
+                      invite.acceptedAt || invite.invitedAt || invite.expiresAt;
+
+                    return (
+                      <tr key={idStr} className="hover:bg-slate-50/80">
+                        <td className="py-2 px-3.5 border-r border-slate-100">
+                          <div className="font-medium text-slate-900">{fullName}</div>
+                          <div className="text-xs text-slate-500">
+                            {member.email || member.phone || "No contact"}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
+                          {branchNameById?.[String(member.branch_id)] || "—"}
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-xs font-medium px-2 py-0.5 rounded border ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 whitespace-nowrap text-xs font-medium">
+                          {invite.passwordSet ? (
+                            <span className="text-emerald-700">Yes</span>
+                          ) : (
+                            <span className="text-slate-500">No</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 text-xs text-slate-600 whitespace-nowrap">
+                          {formatDateTimeShort(lastActivity)}
+                        </td>
+                        <td className="py-2 px-3.5 text-right whitespace-nowrap space-x-2">
+                          {link && (
+                            <button
+                              type="button"
+                              onClick={() => onCopyText?.(link, "Invite link")}
+                              className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50"
+                            >
+                              Copy Link
+                            </button>
+                          )}
+                          {canWriteMembers && invite.status !== "activated" && (
+                            <button
+                              type="button"
+                              onClick={() => onGenerateInviteLink?.(member)}
+                              className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                            >
+                              {invite.status === "no_account" ? "Send Invite" : "Resend"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onViewMemberDetails?.(member)}
+                            className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                          >
+                            View
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Mobile Card View */}
+          <div className="md:hidden space-y-2.5">
+            {canWriteMembers && (members || []).length > 0 && (
+              <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-xs">
+                <label className="flex items-center gap-2 font-medium text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>Select all visible ({members.length})</span>
+                </label>
+                {selectedMemberIds.length > 0 && (
+                  <span className="font-semibold text-emerald-700">
+                    {selectedMemberIds.length} selected
+                  </span>
+                )}
+              </div>
+            )}
+
+            {(members || []).length === 0 ? (
+              <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
+                No members found.
+              </div>
+            ) : (
+              members.map((m) => {
+                const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
+                const branchLabel = branchNameById[String(m.branch_id)] || "—";
+                const isChecked = selectedIdSet.has(String(m.id));
+                const inviteMeta = resolveMemberInviteMeta(m, users, memberInviteLinks);
+                const badge =
+                  INVITE_STATUS_BADGES[inviteMeta.status] || INVITE_STATUS_BADGES.no_account;
+                return (
+                  <div
+                    key={m.id}
+                    className={`bg-white rounded-xl border p-3.5 space-y-2.5 shadow-2xs ${
+                      isChecked ? "border-emerald-400 bg-emerald-50/20" : "border-slate-200/80"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {canWriteMembers && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleMemberSelection(m.id)}
+                            aria-label={`Select ${fullName}`}
+                            className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-slate-900 truncate">
+                            {fullName}
+                          </div>
+                          <div className="text-xs text-slate-500 mt-0.5">{branchLabel}</div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span
+                          className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded capitalize ${
+                            m.membership_status === "inactive"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {m.membership_status || "active"}
+                        </span>
+                        <span
+                          className={`inline-block text-[10px] font-medium px-1.5 py-0.5 rounded border ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1 text-xs text-slate-700 pt-1 border-t border-slate-100">
+                      <div>
+                        <span className="text-slate-500">Phone: </span>
+                        <span className="font-medium">{m.phone || "—"}</span>
+                      </div>
+                      {m.email && (
+                        <div className="truncate">
+                          <span className="text-slate-500">Email: </span>
+                          <span className="font-medium">{m.email}</span>
+                        </div>
+                      )}
+                      {m.address && (
+                        <div className="truncate">
+                          <span className="text-slate-500">Address: </span>
+                          <span>{m.address}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onViewMemberDetails(m)}
+                        className="w-full py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-semibold hover:bg-slate-100"
+                      >
+                        View Details & Actions
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Sheet-Style One-Line Member Table */}
+          <div className="hidden md:block bg-white rounded-xl border border-slate-200/80 overflow-x-auto shadow-2xs">
+            <table className="w-full text-left text-sm border-collapse">
+              <thead className="bg-slate-50 border-b border-slate-200/80 text-xs font-semibold text-slate-700">
+                <tr>
+                  {canWriteMembers && (
+                    <th className="py-2.5 px-3 border-r border-slate-100 w-9 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        aria-label="Select all visible members"
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                    </th>
+                  )}
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Name
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Phone
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Email
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Branch
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Invite
+                  </th>
+                  <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                    Status
+                  </th>
+                  <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(members || []).length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={canWriteMembers ? 8 : 7}
+                      className="py-6 px-4 text-center text-slate-500"
+                    >
+                      No members found.
+                    </td>
+                  </tr>
+                ) : (
+                  members.map((m) => {
+                    const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
+                    const isChecked = selectedIdSet.has(String(m.id));
+                    const inviteMeta = resolveMemberInviteMeta(m, users, memberInviteLinks);
+                    const badge =
+                      INVITE_STATUS_BADGES[inviteMeta.status] || INVITE_STATUS_BADGES.no_account;
+                    return (
+                      <tr
+                        key={m.id}
+                        className={
+                          isChecked
+                            ? "bg-emerald-50/50 hover:bg-emerald-50/80"
+                            : "hover:bg-slate-50/80"
+                        }
+                      >
+                        {canWriteMembers && (
+                          <td className="py-2 px-3 border-r border-slate-100 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleMemberSelection(m.id)}
+                              aria-label={`Select ${fullName}`}
+                              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                            />
+                          </td>
+                        )}
+                        <td className="py-2 px-3.5 border-r border-slate-100 font-medium text-slate-900 whitespace-nowrap max-w-[200px] truncate">
+                          {fullName}
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
+                          {m.phone || "—"}
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap max-w-[210px] truncate">
+                          {m.email || "—"}
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
+                          {branchNameById[String(m.branch_id)] || "—"}
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-xs font-medium px-2 py-0.5 rounded border ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3.5 border-r border-slate-100 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-xs font-medium px-2 py-0.5 rounded ${
+                              m.membership_status === "inactive"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-emerald-100 text-emerald-800"
+                            }`}
+                          >
+                            {m.membership_status}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onViewMemberDetails(m)}
+                            className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                          >
+                            View
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
       {/* Bulk Print QR Passes Modal */}
       {bulkPrintModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
@@ -835,7 +1374,9 @@ export default function MembersTab({
                   onChange={(e) => setCardsPerSheet(Number(e.target.value))}
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
-                  <option value={10}>10 cards per sheet (2 × 5 — Standard A4 85×55mm packing)</option>
+                  <option value={10}>
+                    10 cards per sheet (2 × 5 — Standard A4 85×55mm packing)
+                  </option>
                   <option value={8}>8 cards per sheet (2 × 4 — Extra trim spacing)</option>
                 </select>
               </div>
@@ -877,210 +1418,6 @@ export default function MembersTab({
           </div>
         </div>
       )}
-
-      {/* Mobile Card View */}
-      <div className="md:hidden space-y-2.5">
-        {canWriteMembers && (members || []).length > 0 && (
-          <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-xs">
-            <label className="flex items-center gap-2 font-medium text-slate-800">
-              <input
-                type="checkbox"
-                checked={allVisibleSelected}
-                onChange={toggleSelectAllVisible}
-                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <span>Select all visible ({members.length})</span>
-            </label>
-            {selectedMemberIds.length > 0 && (
-              <span className="font-semibold text-emerald-700">
-                {selectedMemberIds.length} selected
-              </span>
-            )}
-          </div>
-        )}
-
-        {(members || []).length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
-            No members found.
-          </div>
-        ) : (
-          members.map((m) => {
-            const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
-            const branchLabel = branchNameById[String(m.branch_id)] || "—";
-            const isChecked = selectedIdSet.has(String(m.id));
-            return (
-              <div
-                key={m.id}
-                className={`bg-white rounded-xl border p-3.5 space-y-2.5 shadow-2xs ${
-                  isChecked ? "border-emerald-400 bg-emerald-50/20" : "border-slate-200/80"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    {canWriteMembers && (
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => toggleMemberSelection(m.id)}
-                        aria-label={`Select ${fullName}`}
-                        className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-semibold text-sm text-slate-900 truncate">
-                        {fullName}
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">{branchLabel}</div>
-                    </div>
-                  </div>
-                  <span
-                    className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded shrink-0 capitalize ${
-                      m.membership_status === "inactive"
-                        ? "bg-amber-100 text-amber-800"
-                        : "bg-emerald-100 text-emerald-800"
-                    }`}
-                  >
-                    {m.membership_status || "active"}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-1 text-xs text-slate-700 pt-1 border-t border-slate-100">
-                  <div>
-                    <span className="text-slate-500">Phone: </span>
-                    <span className="font-medium">{m.phone || "—"}</span>
-                  </div>
-                  {m.email && (
-                    <div className="truncate">
-                      <span className="text-slate-500">Email: </span>
-                      <span className="font-medium">{m.email}</span>
-                    </div>
-                  )}
-                  {m.address && (
-                    <div className="truncate">
-                      <span className="text-slate-500">Address: </span>
-                      <span>{m.address}</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onViewMemberDetails(m)}
-                    className="w-full py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-semibold hover:bg-slate-100"
-                  >
-                    View Details & Actions
-                  </button>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {/* Desktop Sheet-Style One-Line Member Table */}
-      <div className="hidden md:block bg-white rounded-xl border border-slate-200/80 overflow-x-auto shadow-2xs">
-        <table className="w-full text-left text-sm border-collapse">
-          <thead className="bg-slate-50 border-b border-slate-200/80 text-xs font-semibold text-slate-700">
-            <tr>
-              {canWriteMembers && (
-                <th className="py-2.5 px-3 border-r border-slate-100 w-9 text-center">
-                  <input
-                    type="checkbox"
-                    checked={allVisibleSelected}
-                    onChange={toggleSelectAllVisible}
-                    aria-label="Select all visible members"
-                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                  />
-                </th>
-              )}
-              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Name</th>
-              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Phone</th>
-              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Email</th>
-              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
-                Branch
-              </th>
-              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
-                Address
-              </th>
-              <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">
-                Status
-              </th>
-              <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {(members || []).length === 0 ? (
-              <tr>
-                <td
-                  colSpan={canWriteMembers ? 8 : 7}
-                  className="py-6 px-4 text-center text-slate-500"
-                >
-                  No members found.
-                </td>
-              </tr>
-            ) : (
-              members.map((m) => {
-                const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
-                const isChecked = selectedIdSet.has(String(m.id));
-                return (
-                  <tr
-                    key={m.id}
-                    className={isChecked ? "bg-emerald-50/50 hover:bg-emerald-50/80" : "hover:bg-slate-50/80"}
-                  >
-                    {canWriteMembers && (
-                      <td className="py-2 px-3 border-r border-slate-100 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleMemberSelection(m.id)}
-                          aria-label={`Select ${fullName}`}
-                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                        />
-                      </td>
-                    )}
-                    <td className="py-2 px-3.5 border-r border-slate-100 font-medium text-slate-900 whitespace-nowrap max-w-[200px] truncate">
-                      {fullName}
-                    </td>
-                    <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
-                      {m.phone || "—"}
-                    </td>
-                    <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap max-w-[210px] truncate">
-                      {m.email || "—"}
-                    </td>
-                    <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
-                      {branchNameById[String(m.branch_id)] || "—"}
-                    </td>
-                    <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap max-w-[220px] truncate">
-                      {m.address || "—"}
-                    </td>
-                    <td className="py-2 px-3.5 border-r border-slate-100 whitespace-nowrap">
-                      <span
-                        className={`inline-block text-xs font-medium px-2 py-0.5 rounded ${
-                          m.membership_status === "inactive"
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-emerald-100 text-emerald-800"
-                        }`}
-                      >
-                        {m.membership_status}
-                      </span>
-                    </td>
-                    <td className="py-2 px-3.5 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onViewMemberDetails(m)}
-                        className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
-                      >
-                        View
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
 
       {/* Member Details Modal */}
       {viewedMember && (
@@ -1221,6 +1558,35 @@ export default function MembersTab({
                   {viewedMember.user_id ? "Linked account" : "No login (dependent/unlinked)"}
                 </span>
               </div>
+              {viewedInviteMeta && (
+                <>
+                  <div>
+                    <span className="text-xs text-slate-500 block">Invite Status</span>
+                    <span className="font-medium text-slate-900">
+                      {(
+                        INVITE_STATUS_BADGES[viewedInviteMeta.status] ||
+                        INVITE_STATUS_BADGES.no_account
+                      ).label}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-xs text-slate-500 block">Password Set</span>
+                    <span className="font-medium text-slate-900">
+                      {viewedInviteMeta.passwordSet ? "Yes" : "No"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-xs text-slate-500 block">
+                      {viewedInviteMeta.acceptedAt ? "Accepted At" : "Invited At"}
+                    </span>
+                    <span className="font-medium text-slate-900">
+                      {formatDateTimeShort(
+                        viewedInviteMeta.acceptedAt || viewedInviteMeta.invitedAt
+                      )}
+                    </span>
+                  </div>
+                </>
+              )}
               {(viewedMember.inactive_reason || inactiveReasons?.[String(viewedMember.id)]) && (
                 <div className="sm:col-span-2 md:col-span-3">
                   <span className="text-xs text-slate-500 block">Inactive Reason</span>
@@ -1445,7 +1811,9 @@ export default function MembersTab({
 
               <label
                 className={`px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 font-medium shrink-0 ${
-                  isImporting ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-slate-50"
+                  isImporting
+                    ? "opacity-50 cursor-not-allowed"
+                    : "cursor-pointer hover:bg-slate-50"
                 }`}
               >
                 {activeImportedFileName ? "Replace .csv File" : "Choose .csv File"}
@@ -1473,7 +1841,8 @@ export default function MembersTab({
 
             <div>
               <label className="block text-xs font-medium text-slate-700">
-                CSV Rows (first_name, last_name, phone, email, gender, date_of_birth, address, membership_status, branch_name, family_name, family_role)
+                CSV Rows (first_name, last_name, phone, email, gender, date_of_birth, address,
+                membership_status, branch_name, family_name, family_role)
               </label>
               <textarea
                 rows={6}
@@ -1494,7 +1863,8 @@ export default function MembersTab({
                 onChange={(e) => onChangeImportCreateInvites(e.target.checked)}
               />
               <span>
-                Create member portal accounts & send/generate invite links (skips child/dependent roles)
+                Create member portal accounts & send/generate invite links (skips child/dependent
+                roles)
               </span>
             </label>
 
