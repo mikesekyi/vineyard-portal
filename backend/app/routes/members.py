@@ -45,10 +45,12 @@ router = APIRouter(
     dependencies=[Depends(require_writable_church_subscription)],
 )
 
+ADMIN_ROLES = ("super_admin", "church_admin", "branch_admin")
 STAFF_ROLES = ("super_admin", "church_admin", "branch_admin", "treasurer", "auditor")
 DIRECTORY_WRITE_ROLES = ("super_admin", "church_admin", "branch_admin")
 DEPENDENT_FAMILY_ROLES = {"child", "dependent"}
 VALID_FAMILY_ROLES = {"head", "spouse", "child", "dependent", "other"}
+DEPARTMENT_VIEW_PERMISSIONS = {"departments.view", "department.view"}
 
 IMPORT_TEMPLATE_HEADERS = [
     "first_name",
@@ -296,13 +298,40 @@ def _ensure_user_in_church(db: Session, user_id: uuid.UUID, church_id: uuid.UUID
     return user
 
 
-def _user_has_staff_role(db: Session, current_user: User) -> bool:
+def _resolve_role(db: Session, current_user: User) -> Role | None:
     role_obj = getattr(current_user, "role", None)
-    if role_obj and getattr(role_obj, "name", None):
-        if role_obj.name.strip().lower() in STAFF_ROLES:
-            return True
-    role_row = db.scalar(select(Role).where(Role.id == current_user.role_id))
-    return bool(role_row and (role_row.name or "").strip().lower() in STAFF_ROLES)
+    if role_obj is not None:
+        return role_obj
+    if getattr(current_user, "role_id", None) is None:
+        return None
+    return db.scalar(select(Role).where(Role.id == current_user.role_id))
+
+
+def _get_role_permissions(db: Session, current_user: User) -> set[str]:
+    role_row = _resolve_role(db, current_user)
+    if role_row is None:
+        return set()
+    raw_perms = getattr(role_row, "permissions", None) or []
+    if isinstance(raw_perms, dict):
+        return {str(k).strip().lower() for k, enabled in raw_perms.items() if enabled}
+    if isinstance(raw_perms, (list, tuple, set)):
+        return {str(p).strip().lower() for p in raw_perms if p}
+    return set()
+
+
+def _user_can_view_all_departments(db: Session, current_user: User) -> bool:
+    role_row = _resolve_role(db, current_user)
+    role_name = ((getattr(role_row, "name", None) or "")).strip().lower()
+    if role_name in ADMIN_ROLES:
+        return True
+    perms = _get_role_permissions(db, current_user)
+    return bool(perms & DEPARTMENT_VIEW_PERMISSIONS)
+
+
+def _user_has_staff_role(db: Session, current_user: User) -> bool:
+    role_row = _resolve_role(db, current_user)
+    role_name = ((getattr(role_row, "name", None) or "")).strip().lower()
+    return role_name in STAFF_ROLES
 
 
 # --- Family Groups ---
@@ -361,7 +390,7 @@ def list_departments(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Department]:
-    if _user_has_staff_role(db, current_user):
+    if _user_can_view_all_departments(db, current_user):
         stmt = select(Department).where(Department.church_id == current_user.church_id)
         if branch_id is not None:
             stmt = stmt.where(Department.branch_id == branch_id)

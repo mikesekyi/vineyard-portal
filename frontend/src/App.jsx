@@ -200,6 +200,26 @@ const EMPTY_MEMBER_FORM = {
 
 const DEPT_LEADER_ROLES = new Set(["hod", "assistant_hod"]);
 const CHURCH_WIDE_ROLES = new Set(["super_admin", "church_admin"]);
+const ADMIN_ROLE_NAMES = new Set(["super_admin", "church_admin", "branch_admin"]);
+const DEPT_VIEW_PERM_NAMES = new Set(["departments.view", "department.view"]);
+
+function hasDeptViewPermission(userProfile, roleNameFallback = "") {
+  const normalizedRole = String(
+    userProfile?.role_name || userProfile?.role || roleNameFallback || ""
+  )
+    .trim()
+    .toLowerCase();
+  if (ADMIN_ROLE_NAMES.has(normalizedRole)) return true;
+
+  if (Array.isArray(userProfile?.permissions) && userProfile.permissions.length > 0) {
+    return userProfile.permissions.some((p) =>
+      DEPT_VIEW_PERM_NAMES.has(String(p || "").trim().toLowerCase())
+    );
+  }
+
+  const fallback = FALLBACK_PERMS_BY_ROLE[normalizedRole] || [];
+  return fallback.some((p) => DEPT_VIEW_PERM_NAMES.has(String(p || "").trim().toLowerCase()));
+}
 
 function SpinnerIcon({ className = "w-4 h-4" }) {
   return (
@@ -603,7 +623,7 @@ export default function App() {
 
   const hasPermission = (perm) => permissions.has(perm);
 
-  const isGlobalAdmin = ["super_admin", "church_admin", "branch_admin"].includes(roleName);
+  const isGlobalAdmin = ADMIN_ROLE_NAMES.has(roleName);
   const isAnyDeptLeader = leaderDeptIds.size > 0;
   const isStaffCheckInOperator =
     isGlobalAdmin ||
@@ -624,7 +644,10 @@ export default function App() {
   }, [leaderDeptIds, assignedDeptIds]);
 
   const canViewDepartments =
-    hasPermission("departments.view") || isAnyDeptLeader || assignedDeptIds.size > 0;
+    hasPermission("departments.view") ||
+    hasPermission("department.view") ||
+    isAnyDeptLeader ||
+    assignedDeptIds.size > 0;
 
   const canManageRoles =
     roleName === "super_admin" || roleName === "church_admin" || hasPermission("roles.manage");
@@ -2186,6 +2209,8 @@ export default function App() {
         ? `?branch_id=${encodeURIComponent(effectiveOverviewBranch)}`
         : "";
 
+    const canFetchDeptList = hasDeptViewPermission(me, roleName);
+
     const [
       sumData,
       finSumData,
@@ -2204,7 +2229,9 @@ export default function App() {
         ? apiFetch(`/api/expenses/summary${summaryQs}`).catch(() => null)
         : Promise.resolve(null),
       apiFetch("/api/me/summary").catch(() => null),
-      apiFetch("/api/departments").catch(() => []),
+      canFetchDeptList
+        ? apiFetch("/api/departments").catch(() => [])
+        : Promise.resolve([]),
       hasPermission("members.view")
         ? apiFetch(`/api/members${summaryQs}`).catch(() => [])
         : Promise.resolve([]),
@@ -2376,12 +2403,16 @@ export default function App() {
           ).trim()
         : "";
 
+      const canFetchDeptList = hasDeptViewPermission(hydratedProfile, resolvedRole);
+
       const [rolesData, branchesData, churchData, deptData, postsData, memberSelf, mySumData] =
         await Promise.all([
           apiFetch("/api/roles").catch(() => []),
           apiFetch("/api/branches").catch(() => []),
           apiFetch("/api/church").catch(() => null),
-          apiFetch("/api/departments").catch(() => []),
+          canFetchDeptList
+            ? apiFetch("/api/departments").catch(() => [])
+            : Promise.resolve([]),
           apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(
             () => []
           ),
@@ -2488,11 +2519,15 @@ export default function App() {
           await loadDepartmentsAndWorkspace(null, false, activeBr);
         } else if (activeTab === "events") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          if (hasDeptViewPermission(me, roleName)) {
+            await loadDepartmentsAndWorkspace(null, false, activeBr);
+          }
           await loadEventsAndAttendance(selectedEventId || null, activeBr);
         } else if (activeTab === "welfare") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          if (hasDeptViewPermission(me, roleName)) {
+            await loadDepartmentsAndWorkspace(null, false, activeBr);
+          }
           await loadWelfare(activeBr);
         } else if (activeTab === "branches") {
           await loadBranchesAndChurch();
@@ -2500,11 +2535,15 @@ export default function App() {
           if (hasPermission("members.view")) await loadMembers(activeBr);
           await loadContributionsData();
         } else if (activeTab === "finance" || activeTab === "expenses") {
-          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          if (hasDeptViewPermission(me, roleName)) {
+            await loadDepartmentsAndWorkspace(null, false, activeBr);
+          }
           await loadFinanceData(activeBr, financeStatusFilter);
         } else if (activeTab === "assets") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          await loadDepartmentsAndWorkspace(null, false, activeBr);
+          if (hasDeptViewPermission(me, roleName)) {
+            await loadDepartmentsAndWorkspace(null, false, activeBr);
+          }
         } else if (activeTab === "overview") await loadOverviewData(activeBr);
         else if (activeTab === "reports") await loadReportsAndAudits(activeBr, reportType);
         else if (activeTab === "roles") await loadUsers();
