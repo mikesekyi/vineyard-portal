@@ -2233,8 +2233,8 @@ export default function App() {
   }
 
   async function handleViewMemberContributions(member) {
-    if (!member?.id) return;
-    const mId = String(member.id);
+    const mId = String(member?.member_id || member?.id || "");
+    if (!mId) return;
     setViewedMember(null);
     setContribMemberFilter(mId);
     setContribCategoryFilter("");
@@ -2689,39 +2689,51 @@ export default function App() {
   }
 
   function handleStartEditMember(member) {
+    const memberId = member?.member_id || member?.id;
     setMemberMsg("");
     setViewedMember(null);
-    setEditingMemberId(member.id);
+    setEditingMemberId(memberId);
+    const nameParts = String(member?.full_name || "").trim().split(/\s+/);
     setMemberForm({
       branch_id:
         (isBranchScopedUser && scopedBranchId) ||
-        (member.branch_id ? String(member.branch_id) : ""),
-      user_id: member.user_id ? String(member.user_id) : "",
-      family_id: member.family_id ? String(member.family_id) : "",
-      family_role: member.family_role || "",
-      first_name: member.first_name || "",
-      last_name: member.last_name || "",
-      phone: member.phone || "",
-      email: member.email || "",
-      gender: member.gender || "",
-      date_of_birth: member.date_of_birth ? String(member.date_of_birth).slice(0, 10) : "",
-      address: member.address || "",
-      membership_status: member.membership_status || "active",
-      inactive_reason: member.inactive_reason || inactiveReasons[String(member.id)] || "",
+        (member?.branch_id ? String(member.branch_id) : ""),
+      user_id: member?.user_id ? String(member.user_id) : "",
+      family_id: member?.family_id ? String(member.family_id) : "",
+      family_role: member?.family_role || "",
+      first_name: member?.first_name || nameParts[0] || "",
+      last_name: member?.last_name || nameParts.slice(1).join(" ") || "",
+      phone: member?.phone || "",
+      email: member?.email || "",
+      gender: member?.gender || "",
+      date_of_birth: member?.date_of_birth ? String(member.date_of_birth).slice(0, 10) : "",
+      address: member?.address || "",
+      membership_status: member?.membership_status || "active",
+      inactive_reason:
+        member?.inactive_reason || (memberId ? inactiveReasons[String(memberId)] : "") || "",
     });
     setMemberModalMode("edit");
   }
 
   async function handleViewMemberDetails(member) {
+    const memberId = String(member?.member_id || member?.id || "");
+    if (!memberId) return;
     setMemberMsg("");
-    setViewedMember(member);
+    const nameParts = String(member?.full_name || "").trim().split(/\s+/);
+    const seedMember = {
+      ...member,
+      id: memberId,
+      first_name: member?.first_name || nameParts[0] || "Member",
+      last_name: member?.last_name || nameParts.slice(1).join(" ") || "",
+    };
+    setViewedMember(seedMember);
     setViewedMemberDepts([]);
     try {
       const [detail, depts] = await Promise.all([
-        apiFetch(`/api/members/${member.id}`).catch(() => member),
-        apiFetch(`/api/members/${member.id}/departments`).catch(() => []),
+        apiFetch(`/api/members/${memberId}`).catch(() => seedMember),
+        apiFetch(`/api/members/${memberId}/departments`).catch(() => []),
       ]);
-      const merged = { ...(member || {}), ...(detail || {}) };
+      const merged = { ...seedMember, ...(detail || {}), id: detail?.id || memberId };
       if (!merged.qr_payload && merged.id && merged.qr_token) {
         merged.qr_payload = `VY-MEM:${merged.id}:${merged.qr_token}`;
       }
@@ -2733,17 +2745,20 @@ export default function App() {
   }
 
   async function handleGenerateInviteLink(member) {
-    if (!member?.id) return;
+    const memberId = String(member?.member_id || member?.id || "");
+    if (!memberId) return;
     setMemberMsg("");
     try {
-      const res = await apiFetch(`/api/members/${member.id}/invite`, { method: "POST" });
+      const res = await apiFetch(`/api/members/${memberId}/invite`, { method: "POST" });
       const inviteLink = res?.invite_url || "";
       const fullName =
-        `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+        `${member.first_name || ""} ${member.last_name || ""}`.trim() ||
+        member.full_name ||
+        "Member";
       if (inviteLink) {
-        setMemberInviteLinks((prev) => ({ ...prev, [String(member.id)]: inviteLink }));
+        setMemberInviteLinks((prev) => ({ ...prev, [memberId]: inviteLink }));
         setLatestCreatedInvite({ memberName: fullName, inviteUrl: inviteLink });
-        if (viewedMember && String(viewedMember.id) === String(member.id)) {
+        if (viewedMember && String(viewedMember.id) === memberId) {
           setViewedMember((prev) => (prev ? { ...prev, invite_url: inviteLink } : prev));
         }
         setMemberMsg(`Generated new invite link for ${fullName}.`);
@@ -2816,13 +2831,14 @@ export default function App() {
   }
 
   async function handleRemoveMemberDepartment(member, dept) {
-    if (!member?.id || !dept) return;
+    const memberId = String(member?.member_id || member?.id || "");
+    if (!memberId || !dept) return;
     const deptId = dept.department_id || dept.id;
     if (!deptId) return;
 
     setMemberMsg("");
     try {
-      await apiFetch(`/api/members/${member.id}/departments/${deptId}`, {
+      await apiFetch(`/api/members/${memberId}/departments/${deptId}`, {
         method: "DELETE",
       });
 
@@ -2831,7 +2847,9 @@ export default function App() {
       );
 
       const fullName =
-        `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+        `${member.first_name || ""} ${member.last_name || ""}`.trim() ||
+        member.full_name ||
+        "Member";
       setMemberMsg(
         `Unassigned ${fullName} from ${dept.department_name || "department"}.`
       );
@@ -2848,14 +2866,18 @@ export default function App() {
   }
 
   function openMarkInactiveModal(member) {
-    setInactiveTargetMember(member);
-    setInactiveReasonInput(member.inactive_reason || inactiveReasons[String(member.id)] || "");
+    const memberId = String(member?.member_id || member?.id || "");
+    setInactiveTargetMember({ ...member, id: memberId || member?.id });
+    setInactiveReasonInput(
+      member?.inactive_reason || (memberId ? inactiveReasons[memberId] : "") || ""
+    );
     setInactiveError("");
   }
 
   async function handleConfirmMarkInactive(e) {
     e.preventDefault();
     if (!inactiveTargetMember) return;
+    const memberIdStr = String(inactiveTargetMember.member_id || inactiveTargetMember.id || "");
     const reason = inactiveReasonInput.trim();
     if (!reason) {
       setInactiveError("Please provide a reason for marking this member as inactive.");
@@ -2864,14 +2886,13 @@ export default function App() {
     setInactiveError("");
     setMemberMsg("");
     try {
-      const updated = await apiFetch(`/api/members/${inactiveTargetMember.id}`, {
+      const updated = await apiFetch(`/api/members/${memberIdStr}`, {
         method: "PATCH",
         body: JSON.stringify({
           membership_status: "inactive",
           inactive_reason: reason,
         }),
       });
-      const memberIdStr = String(inactiveTargetMember.id);
       setInactiveReasons((prev) => ({ ...prev, [memberIdStr]: reason }));
       if (viewedMember && String(viewedMember.id) === memberIdStr) {
         setViewedMember({
@@ -2880,9 +2901,11 @@ export default function App() {
           inactive_reason: reason,
         });
       }
-      setMemberMsg(
-        `Marked ${inactiveTargetMember.first_name} ${inactiveTargetMember.last_name} as inactive (${reason}).`
-      );
+      const fullName =
+        `${inactiveTargetMember.first_name || ""} ${inactiveTargetMember.last_name || ""}`.trim() ||
+        inactiveTargetMember.full_name ||
+        "Member";
+      setMemberMsg(`Marked ${fullName} as inactive (${reason}).`);
       setInactiveTargetMember(null);
       setInactiveReasonInput("");
       await loadMembers();
@@ -2892,15 +2915,17 @@ export default function App() {
   }
 
   async function handleMarkMemberActive(member) {
-    if (!member?.id) return;
-    const memberIdStr = String(member.id);
+    const memberIdStr = String(member?.member_id || member?.id || "");
+    if (!memberIdStr) return;
     const fullName =
-      `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+      `${member.first_name || ""} ${member.last_name || ""}`.trim() ||
+      member.full_name ||
+      "Member";
 
     setReactivatingMemberId(memberIdStr);
     setMemberMsg("");
     try {
-      const updated = await apiFetch(`/api/members/${member.id}`, {
+      const updated = await apiFetch(`/api/members/${memberIdStr}`, {
         method: "PATCH",
         body: JSON.stringify({
           membership_status: "active",
@@ -3653,6 +3678,15 @@ export default function App() {
     );
   }
 
+  const viewedMemberIdStr = String(viewedMember?.id || "");
+  const viewedMemberInviteLink =
+    viewedMember?.invite_url || (viewedMemberIdStr ? memberInviteLinks[viewedMemberIdStr] : "");
+  const viewedMemberInactiveReason =
+    viewedMember?.inactive_reason ||
+    (viewedMemberIdStr ? inactiveReasons[viewedMemberIdStr] : "");
+  const isViewedMemberInactive =
+    (viewedMember?.membership_status || "active").toLowerCase() === "inactive";
+
   return (
     <div className="vy-theme-neutral min-h-screen bg-slate-50 text-slate-900">
       <style>{`
@@ -3737,6 +3771,155 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {/* Member Details Modal (accessible from Departmental Workspace & any tab) */}
+      {viewedMember && activeTab !== "members" && (
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-base text-slate-900">
+                  {viewedMember.first_name || viewedMember.full_name} {viewedMember.last_name || ""}
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Status: {viewedMember.membership_status || "active"} • Branch:{" "}
+                  {branchNameById[String(viewedMember.branch_id)] || "—"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewedMember(null)}
+                className="text-xs text-slate-600 underline"
+              >
+                Close
+              </button>
+            </div>
+
+            {isViewedMemberInactive && viewedMemberInactiveReason && (
+              <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+                <span className="font-semibold">Inactive Reason:</span> {viewedMemberInactiveReason}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700">
+              <div>
+                <span className="font-medium text-slate-900">Phone:</span> {viewedMember.phone || "—"}
+              </div>
+              <div>
+                <span className="font-medium text-slate-900">Email:</span> {viewedMember.email || "—"}
+              </div>
+              <div>
+                <span className="font-medium text-slate-900">Gender:</span> {viewedMember.gender || "—"}
+              </div>
+              <div>
+                <span className="font-medium text-slate-900">Date of Birth:</span>{" "}
+                {viewedMember.date_of_birth ? String(viewedMember.date_of_birth).slice(0, 10) : "—"}
+              </div>
+              <div className="sm:col-span-2">
+                <span className="font-medium text-slate-900">Address:</span>{" "}
+                {viewedMember.address || "—"}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-3 space-y-2">
+              <div className="text-xs font-semibold text-slate-900">Assigned Departments</div>
+              {viewedMemberDepts.length === 0 ? (
+                <div className="text-xs text-slate-500">No departments assigned.</div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {viewedMemberDepts.map((dept) => (
+                    <span
+                      key={dept.department_id || dept.id}
+                      className="inline-flex items-center gap-1.5 text-xs bg-slate-100 text-slate-800 px-2.5 py-1 rounded-full"
+                    >
+                      {dept.department_name || dept.name} ({dept.role || "member"})
+                      {canAssignDeptRoles && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMemberDepartment(viewedMember, dept)}
+                          className="text-rose-700 hover:underline ml-0.5"
+                          title="Unassign department"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {viewedMemberInviteLink && (
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1.5">
+                <div className="text-xs font-medium text-slate-800">Member Invite Link</div>
+                <div className="text-[11px] text-slate-600 break-all">{viewedMemberInviteLink}</div>
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(viewedMemberInviteLink, "Invite link")}
+                  className="px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  Copy Invite Link
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-100">
+              {canViewAllContributions && (
+                <button
+                  type="button"
+                  onClick={() => handleViewMemberContributions(viewedMember)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  Contributions
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handlePrintMemberPass(viewedMember)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
+              >
+                Print Pass
+              </button>
+              {canWriteMembers && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateInviteLink(viewedMember)}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                  >
+                    Generate Invite
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStartEditMember(viewedMember)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    Edit
+                  </button>
+                  {isViewedMemberInactive ? (
+                    <button
+                      type="button"
+                      disabled={reactivatingMemberId === viewedMemberIdStr}
+                      onClick={() => handleMarkMemberActive(viewedMember)}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      {reactivatingMemberId === viewedMemberIdStr ? "Activating..." : "Mark Active"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openMarkInactiveModal(viewedMember)}
+                      className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                    >
+                      Mark Inactive
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {postModalOpen && (canEditAnnouncements || canManageDeptWorkspace(workspaceDeptId || postDeptId)) && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
@@ -4312,6 +4495,7 @@ export default function App() {
               deptMsg={deptMsg}
               onEnterWorkspace={handleEnterDepartmentWorkspace}
               onExitWorkspace={handleExitDepartmentWorkspace}
+              onOpenMemberDetails={handleViewMemberDetails}
               onOpenCreateEventModal={openCreateEventModal}
               onOpenCreateAnnouncementModal={openNewPostModal}
               onOpenEventInAttendance={async (ev) => {
