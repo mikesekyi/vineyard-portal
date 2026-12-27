@@ -107,6 +107,11 @@ class MemberResponse(BaseModel):
     qr_token: Optional[str] = None
     qr_payload: Optional[str] = None
     invite_url: Optional[str] = None
+    invite_status: str = "no_account"
+    password_set: bool = False
+    invited_at: Optional[datetime] = None
+    invite_expires_at: Optional[datetime] = None
+    invite_accepted_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
 
     @model_validator(mode="after")
