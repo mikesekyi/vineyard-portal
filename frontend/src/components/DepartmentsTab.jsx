@@ -66,6 +66,7 @@ export default function DepartmentsTab({
   assignPrimary,
   onChangeAssignPrimary,
   onAssignDeptRole,
+  onUnassignDeptMember,
   projectBranchId,
   onChangeProjectBranchId,
   projectDeptId,
@@ -91,6 +92,8 @@ export default function DepartmentsTab({
   const [contribMethod, setContribMethod] = useState("cash");
   const [contribNotes, setContribNotes] = useState("");
   const [submittingContrib, setSubmittingContrib] = useState(false);
+
+  const [unassigningMemberId, setUnassigningMemberId] = useState("");
 
   const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
   const lockedBranchDisplayName = lockedBranchId
@@ -264,6 +267,18 @@ export default function DepartmentsTab({
     }
   }
 
+  async function handleUnassignMemberFromWorkspace(memberItem) {
+    if (!workspaceDeptObj || typeof onUnassignDeptMember !== "function") return;
+    const mId = String(memberItem.member_id || memberItem.id || "");
+    if (!mId) return;
+    setUnassigningMemberId(mId);
+    try {
+      await onUnassignDeptMember(workspaceDeptObj, memberItem);
+    } finally {
+      setUnassigningMemberId("");
+    }
+  }
+
   return (
     <section className="space-y-6">
       {workspaceDeptObj ? (
@@ -313,7 +328,7 @@ export default function DepartmentsTab({
             </div>
           )}
 
-          {/* Enlarged Clickable Metric Gateways (Always accessible to jump between sub-pages) */}
+          {/* Enlarged Clickable Metric Gateways */}
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 ${
               canManageCurrentWorkspace ? "lg:grid-cols-5" : "lg:grid-cols-4"
@@ -387,7 +402,7 @@ export default function DepartmentsTab({
               })}
           </div>
 
-          {/* Hub Quick Actions (no stacked lists) */}
+          {/* Hub Quick Actions */}
           {activeSubView === "hub" && (
             <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
               <div>
@@ -481,41 +496,55 @@ export default function DepartmentsTab({
                     No members assigned to this department yet.
                   </div>
                 ) : (
-                  workspaceMembers.map((m) => (
-                    <div
-                      key={`${m.member_id}-${m.role}`}
-                      className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div>
-                        <span className="font-medium text-slate-900">{m.full_name}</span>
-                        {(m.phone || m.email) && (
-                          <span className="text-xs text-slate-500 ml-2">
-                            {m.phone || m.email}
+                  workspaceMembers.map((m) => {
+                    const mId = String(m.member_id || m.id || "");
+                    const isUnassigning = unassigningMemberId === mId;
+                    return (
+                      <div
+                        key={`${mId}-${m.role}`}
+                        className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <span className="font-medium text-slate-900">{m.full_name}</span>
+                          {(m.phone || m.email) && (
+                            <span className="text-xs text-slate-500 ml-2">
+                              {m.phone || m.email}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${getRoleBadgeStyle(
+                              m.role
+                            )}`}
+                          >
+                            {m.role}
                           </span>
-                        )}
+                          {m.is_primary && (
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              Primary
+                            </span>
+                          )}
+                          {canAssignDeptRoles && typeof onUnassignDeptMember === "function" && (
+                            <button
+                              type="button"
+                              disabled={isUnassigning}
+                              onClick={() => handleUnassignMemberFromWorkspace(m)}
+                              className="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              {isUnassigning ? "Removing..." : "Unassign"}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${getRoleBadgeStyle(
-                            m.role
-                          )}`}
-                        >
-                          {m.role}
-                        </span>
-                        {m.is_primary && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            Primary
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
           )}
 
-          {/* Sub-Page 2: Department-Scoped Events (Camera, QR & Manual Check-Ins + Past/Current Tabs) */}
+          {/* Sub-Page 2: Department-Scoped Events */}
           {activeSubView === "events" && (
             <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 shadow-2xs">
               <EventsTab

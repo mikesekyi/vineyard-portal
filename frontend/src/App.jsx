@@ -2755,6 +2755,98 @@ export default function App() {
     }
   }
 
+  async function handleBulkGenerateInviteLinks(memberIds) {
+    const ids = Array.from(new Set((memberIds || []).map(String).filter(Boolean)));
+    if (ids.length === 0) {
+      return { sent_count: 0, failed_count: 0, errors: [] };
+    }
+
+    try {
+      const res = await apiFetch("/api/members/bulk-invite", {
+        method: "POST",
+        body: JSON.stringify({ member_ids: ids }),
+      });
+
+      if (Array.isArray(res?.results)) {
+        setMemberInviteLinks((prev) => {
+          const next = { ...prev };
+          for (const item of res.results) {
+            if (item?.member_id && item?.invite_url) {
+              next[String(item.member_id)] = item.invite_url;
+            }
+          }
+          return next;
+        });
+      }
+
+      return res;
+    } catch (err) {
+      const msg = String(err?.message || "").toLowerCase();
+      if (!msg.includes("404") && !msg.includes("not found") && !msg.includes("405")) {
+        throw err;
+      }
+
+      let sentCount = 0;
+      const errors = [];
+      for (const idStr of ids) {
+        const mObj = members.find((m) => String(m.id) === idStr);
+        const mName = mObj
+          ? `${mObj.first_name || ""} ${mObj.last_name || ""}`.trim() || "Member"
+          : idStr;
+        try {
+          const singleRes = await apiFetch(`/api/members/${idStr}/invite`, { method: "POST" });
+          if (singleRes?.invite_url) {
+            setMemberInviteLinks((prev) => ({ ...prev, [idStr]: singleRes.invite_url }));
+          }
+          sentCount += 1;
+        } catch (singleErr) {
+          errors.push({
+            member_id: idStr,
+            member_name: mName,
+            reason: singleErr?.message || "Failed to send invite",
+          });
+        }
+      }
+      return {
+        sent_count: sentCount,
+        failed_count: errors.length,
+        errors,
+      };
+    }
+  }
+
+  async function handleRemoveMemberDepartment(member, dept) {
+    if (!member?.id || !dept) return;
+    const deptId = dept.department_id || dept.id;
+    if (!deptId) return;
+
+    setMemberMsg("");
+    try {
+      await apiFetch(`/api/members/${member.id}/departments/${deptId}`, {
+        method: "DELETE",
+      });
+
+      setViewedMemberDepts((prev) =>
+        (prev || []).filter((d) => String(d.department_id || d.id) !== String(deptId))
+      );
+
+      const fullName =
+        `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+      setMemberMsg(
+        `Unassigned ${fullName} from ${dept.department_name || "department"}.`
+      );
+
+      if (workspaceDeptId && String(workspaceDeptId) === String(deptId)) {
+        const ws = await apiFetch(`/api/departments/${workspaceDeptId}/workspace`).catch(
+          () => null
+        );
+        if (ws) setDeptWorkspace(ws);
+      }
+    } catch (err) {
+      setMemberMsg(err.message);
+    }
+  }
+
   function openMarkInactiveModal(member) {
     setInactiveTargetMember(member);
     setInactiveReasonInput(member.inactive_reason || inactiveReasons[String(member.id)] || "");
@@ -2956,6 +3048,39 @@ export default function App() {
       setDeptModalMode(null);
       setDeptMsg(`Assigned ${assignDeptRole} role.`);
       await loadDepartmentsAndWorkspace(targetDeptId, Boolean(workspaceDeptId));
+    } catch (err) {
+      setDeptMsg(err.message);
+    }
+  }
+
+  async function handleUnassignDeptMember(dept, memberItem) {
+    if (!dept?.id || !memberItem) return;
+    const memberId = memberItem.member_id || memberItem.id;
+    if (!memberId) return;
+
+    setDeptMsg("");
+    try {
+      await apiFetch(`/api/members/${memberId}/departments/${dept.id}`, {
+        method: "DELETE",
+      });
+
+      setDeptWorkspace((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          members: (prev.members || []).filter(
+            (m) => String(m.member_id || m.id) !== String(memberId)
+          ),
+        };
+      });
+
+      setDeptMsg(`Unassigned ${memberItem.full_name || "member"} from ${dept.name}.`);
+
+      if (viewedMember && String(viewedMember.id) === String(memberId)) {
+        setViewedMemberDepts((prev) =>
+          (prev || []).filter((d) => String(d.department_id || d.id) !== String(dept.id))
+        );
+      }
     } catch (err) {
       setDeptMsg(err.message);
     }
@@ -4091,6 +4216,7 @@ export default function App() {
               isBranchScopedUser={isBranchScopedUser}
               scopedBranchId={scopedBranchId}
               canWriteMembers={canWriteMembers}
+              canAssignDeptRoles={canAssignDeptRoles}
               canViewAllContributions={canViewAllContributions}
               memberSearch={memberSearch}
               onChangeMemberSearch={setMemberSearch}
@@ -4115,6 +4241,8 @@ export default function App() {
               onPrintMemberPass={handlePrintMemberPass}
               onBulkPrintMemberPasses={handleBulkPrintMemberPasses}
               onGenerateInviteLink={handleGenerateInviteLink}
+              onBulkGenerateInviteLinks={handleBulkGenerateInviteLinks}
+              onRemoveMemberDepartment={handleRemoveMemberDepartment}
               onCopyText={handleCopyText}
               onCopyMemberSignupLink={handleCopyMemberSignupLink}
               onDownloadImportTemplate={handleDownloadMemberImportTemplate}
@@ -4221,6 +4349,7 @@ export default function App() {
               assignPrimary={assignPrimary}
               onChangeAssignPrimary={setAssignPrimary}
               onAssignDeptRole={handleAssignDeptRole}
+              onUnassignDeptMember={handleUnassignDeptMember}
               projectBranchId={projectBranchId}
               onChangeProjectBranchId={setProjectBranchId}
               projectDeptId={projectDeptId}

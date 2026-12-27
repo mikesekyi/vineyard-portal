@@ -174,6 +174,10 @@ class MemberDeactivateRequest(BaseModel):
     revoke_user_access: bool = True
 
 
+class BulkMemberInviteRequest(BaseModel):
+    member_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=200)
+
+
 def _serialize_department(dept: Department) -> dict:
     return {
         "id": str(dept.id),
@@ -332,6 +336,91 @@ def _user_has_staff_role(db: Session, current_user: User) -> bool:
     role_row = _resolve_role(db, current_user)
     role_name = ((getattr(role_row, "name", None) or "")).strip().lower()
     return role_name in STAFF_ROLES
+
+
+def _issue_and_send_member_invite(
+    db: Session,
+    *,
+    member: Member,
+    actor_user: User,
+) -> dict:
+    if member.membership_status != "active":
+        raise ValueError("Member is inactive")
+
+    linked_user: User | None = None
+    if member.user_id is not None:
+        linked_user = db.scalar(
+            select(User).where(
+                User.id == member.user_id,
+                User.church_id == actor_user.church_id,
+            )
+        )
+
+    if linked_user is None and (member.email or member.phone):
+        linked_user = _find_active_church_user(
+            db,
+            church_id=actor_user.church_id,
+            email=member.email,
+            phone=member.phone,
+        )
+
+    if linked_user is None:
+        if not (member.email or member.phone):
+            raise ValueError("Member has neither email nor phone number")
+
+        member_role = _get_global_member_role(db)
+        if member_role is None:
+            raise ValueError("Default 'member' role not found")
+
+        linked_user = User(
+            church_id=actor_user.church_id,
+            branch_id=member.branch_id,
+            role_id=member_role.id,
+            full_name=f"{member.first_name} {member.last_name}".strip(),
+            email=member.email.lower().strip() if member.email else None,
+            phone=member.phone.strip() if member.phone else None,
+            password_hash=hash_password(secrets.token_urlsafe(24)),
+            status="active",
+            must_change_password=True,
+        )
+        db.add(linked_user)
+        db.flush()
+        member.user_id = linked_user.id
+    elif linked_user.status != "active":
+        linked_user.status = "active"
+
+    invite_url = create_member_invite_link(
+        db,
+        church_id=actor_user.church_id,
+        user_id=linked_user.id,
+        member_id=member.id,
+    )
+
+    db.add(
+        AuditLog(
+            church_id=actor_user.church_id,
+            branch_id=member.branch_id,
+            user_id=actor_user.id,
+            action="member.invite_regenerated",
+            table_name="member_invites",
+            record_id=member.id,
+            new_value={"member_id": str(member.id), "user_id": str(linked_user.id)},
+        )
+    )
+
+    delivery = _dispatch_member_invite(
+        member_name=f"{member.first_name} {member.last_name}".strip(),
+        invite_url=invite_url,
+        email=member.email,
+        phone=member.phone,
+    )
+
+    return {
+        "member_id": str(member.id),
+        "member_name": f"{member.first_name} {member.last_name}".strip(),
+        "invite_url": invite_url,
+        "delivery": delivery,
+    }
 
 
 # --- Family Groups ---
@@ -1237,85 +1326,96 @@ def regenerate_member_invite(
     if member is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
 
-    linked_user: User | None = None
-    if member.user_id is not None:
-        linked_user = db.scalar(
-            select(User).where(
-                User.id == member.user_id,
-                User.church_id == current_user.church_id,
-            )
+    try:
+        result = _issue_and_send_member_invite(db, member=member, actor_user=current_user)
+        db.commit()
+        return result
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An active user account with this email or phone already exists in this church",
         )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    if linked_user is None and (member.email or member.phone):
-        linked_user = _find_active_church_user(
-            db,
-            church_id=current_user.church_id,
-            email=member.email,
-            phone=member.phone,
-        )
 
-    if linked_user is None:
-        member_role = _get_global_member_role(db)
-        if member_role is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Default 'member' role not found",
+@router.post("/members/bulk-invite")
+def bulk_send_member_invites(
+    payload: BulkMemberInviteRequest,
+    current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    unique_ids = list(dict.fromkeys(payload.member_ids))
+
+    members = list(
+        db.scalars(
+            select(Member).where(
+                Member.church_id == current_user.church_id,
+                Member.id.in_(unique_ids),
             )
-        linked_user = User(
-            church_id=current_user.church_id,
-            branch_id=member.branch_id,
-            role_id=member_role.id,
-            full_name=f"{member.first_name} {member.last_name}".strip(),
-            email=member.email.lower().strip() if member.email else None,
-            phone=member.phone.strip() if member.phone else None,
-            password_hash=hash_password(secrets.token_urlsafe(24)),
-            status="active",
-            must_change_password=True,
-        )
-        db.add(linked_user)
-        try:
-            db.flush()
-        except IntegrityError:
-            db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="An active user account with this email or phone already exists in this church",
-            )
-        member.user_id = linked_user.id
-    elif linked_user.status != "active":
-        linked_user.status = "active"
-
-    invite_url = create_member_invite_link(
-        db,
-        church_id=current_user.church_id,
-        user_id=linked_user.id,
-        member_id=member.id,
+        ).all()
     )
+    members_by_id = {m.id: m for m in members}
+
+    sent_results: list[dict] = []
+    failed_results: list[dict] = []
+
+    for mid in unique_ids:
+        member = members_by_id.get(mid)
+        if member is None:
+            failed_results.append({"member_id": str(mid), "reason": "Member not found"})
+            continue
+
+        try:
+            with db.begin_nested():
+                res = _issue_and_send_member_invite(
+                    db,
+                    member=member,
+                    actor_user=current_user,
+                )
+            sent_results.append(res)
+        except IntegrityError:
+            failed_results.append(
+                {
+                    "member_id": str(mid),
+                    "member_name": f"{member.first_name} {member.last_name}".strip(),
+                    "reason": "Account conflict with existing user email/phone",
+                }
+            )
+        except ValueError as exc:
+            failed_results.append(
+                {
+                    "member_id": str(mid),
+                    "member_name": f"{member.first_name} {member.last_name}".strip(),
+                    "reason": str(exc),
+                }
+            )
 
     db.add(
         AuditLog(
             church_id=current_user.church_id,
-            branch_id=member.branch_id,
+            branch_id=get_effective_branch_id(db, current_user),
             user_id=current_user.id,
-            action="member.invite_regenerated",
+            action="members.bulk_invite_sent",
             table_name="member_invites",
-            record_id=member.id,
-            new_value={"member_id": str(member.id), "user_id": str(linked_user.id)},
+            record_id=current_user.church_id,
+            new_value={
+                "requested_count": len(unique_ids),
+                "sent_count": len(sent_results),
+                "failed_count": len(failed_results),
+            },
         )
     )
     db.commit()
 
-    delivery = _dispatch_member_invite(
-        member_name=f"{member.first_name} {member.last_name}".strip(),
-        invite_url=invite_url,
-        email=member.email,
-        phone=member.phone,
-    )
-
     return {
-        "member_id": str(member.id),
-        "invite_url": invite_url,
-        "delivery": delivery,
+        "requested_count": len(unique_ids),
+        "sent_count": len(sent_results),
+        "failed_count": len(failed_results),
+        "results": sent_results,
+        "errors": failed_results,
     }
 
 
@@ -1371,6 +1471,15 @@ def remove_member_department(
     current_user: User = Depends(require_roles(*DIRECTORY_WRITE_ROLES)),
     db: Session = Depends(get_db),
 ) -> None:
+    member = db.scalar(
+        select(Member).where(
+            Member.id == member_id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
     link = db.scalar(
         select(MemberDepartment).where(
             MemberDepartment.member_id == member_id,
@@ -1388,7 +1497,7 @@ def remove_member_department(
     db.add(
         AuditLog(
             church_id=current_user.church_id,
-            branch_id=current_user.branch_id,
+            branch_id=member.branch_id,
             user_id=current_user.id,
             action="member_department.removed",
             table_name="member_departments",

@@ -38,6 +38,8 @@ export default function MembersTab({
   onViewMemberContributions,
   onPrintMemberPass,
   onGenerateInviteLink,
+  onBulkGenerateInviteLinks,
+  onRemoveMemberDepartment,
   onCopyText,
   onCopyMemberSignupLink,
   onDownloadImportTemplate,
@@ -77,6 +79,14 @@ export default function MembersTab({
   const [localImportedFileName, setLocalImportedFileName] = useState("");
   const [localImporting, setLocalImporting] = useState(false);
 
+  // Bulk invite selection state
+  const [selectedMemberIds, setSelectedMemberIds] = useState([]);
+  const [sendingBulkInvites, setSendingBulkInvites] = useState(false);
+  const [bulkInviteFeedback, setBulkInviteFeedback] = useState(null);
+
+  // Department unassign state
+  const [removingDeptId, setRemovingDeptId] = useState("");
+
   const activeImportedFileName =
     importedFileName !== undefined ? importedFileName : localImportedFileName;
   const isImporting = Boolean(importingMembers || localImporting);
@@ -106,6 +116,115 @@ export default function MembersTab({
   const familyNameById = Object.fromEntries(
     (familyGroups || []).map((fg) => [String(fg.id), fg.family_name])
   );
+
+  const visibleMemberIds = useMemo(
+    () => (members || []).map((m) => String(m.id)),
+    [members]
+  );
+
+  const selectedIdSet = useMemo(
+    () => new Set(selectedMemberIds.map(String)),
+    [selectedMemberIds]
+  );
+
+  const selectedVisibleCount = useMemo(
+    () => visibleMemberIds.filter((id) => selectedIdSet.has(id)).length,
+    [visibleMemberIds, selectedIdSet]
+  );
+
+  const allVisibleSelected =
+    visibleMemberIds.length > 0 && selectedVisibleCount === visibleMemberIds.length;
+
+  function toggleMemberSelection(memberId) {
+    const idStr = String(memberId);
+    setSelectedMemberIds((prev) =>
+      prev.includes(idStr) ? prev.filter((x) => x !== idStr) : [...prev, idStr]
+    );
+  }
+
+  function toggleSelectAllVisible() {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visibleMemberIds);
+      setSelectedMemberIds((prev) => prev.filter((id) => !visibleSet.has(String(id))));
+    } else {
+      setSelectedMemberIds((prev) =>
+        Array.from(new Set([...prev.map(String), ...visibleMemberIds]))
+      );
+    }
+  }
+
+  async function handleSendBulkInvites() {
+    if (selectedMemberIds.length === 0) return;
+    setBulkInviteFeedback(null);
+    setSendingBulkInvites(true);
+    try {
+      if (typeof onBulkGenerateInviteLinks === "function") {
+        const res = await onBulkGenerateInviteLinks(selectedMemberIds);
+        if (res && typeof res === "object") {
+          setBulkInviteFeedback({
+            type: res.failed_count > 0 && res.sent_count === 0 ? "error" : "success",
+            sentCount: Number(res.sent_count || 0),
+            failedCount: Number(res.failed_count || 0),
+            errors: Array.isArray(res.errors) ? res.errors : [],
+          });
+        } else {
+          setBulkInviteFeedback({
+            type: "success",
+            sentCount: selectedMemberIds.length,
+            failedCount: 0,
+            errors: [],
+          });
+        }
+        setSelectedMemberIds([]);
+      } else if (typeof onGenerateInviteLink === "function") {
+        // Fallback if parent hasn't wired onBulkGenerateInviteLinks yet
+        let sentCount = 0;
+        const errors = [];
+        for (const idStr of selectedMemberIds) {
+          const memberObj = (members || []).find((m) => String(m.id) === idStr);
+          if (!memberObj) continue;
+          try {
+            await onGenerateInviteLink(memberObj);
+            sentCount += 1;
+          } catch (err) {
+            errors.push({
+              member_id: idStr,
+              member_name: `${memberObj.first_name || ""} ${memberObj.last_name || ""}`.trim(),
+              reason: err?.message || "Failed to send invite",
+            });
+          }
+        }
+        setBulkInviteFeedback({
+          type: errors.length > 0 && sentCount === 0 ? "error" : "success",
+          sentCount,
+          failedCount: errors.length,
+          errors,
+        });
+        setSelectedMemberIds([]);
+      }
+    } catch (err) {
+      setBulkInviteFeedback({
+        type: "error",
+        sentCount: 0,
+        failedCount: selectedMemberIds.length,
+        errors: [{ reason: err?.message || "Could not send bulk invite links." }],
+      });
+    } finally {
+      setSendingBulkInvites(false);
+    }
+  }
+
+  async function handleUnassignDepartment(dept) {
+    if (!viewedMember || typeof onRemoveMemberDepartment !== "function") return;
+    const deptId = String(dept.department_id || dept.id || "");
+    if (!deptId) return;
+    setRemovingDeptId(deptId);
+    try {
+      await onRemoveMemberDepartment(viewedMember, dept);
+    } finally {
+      setRemovingDeptId("");
+    }
+  }
 
   const printableMembers = useMemo(() => {
     return (members || []).filter((m) => {
@@ -305,7 +424,6 @@ export default function MembersTab({
               justify-content: center;
               align-content: start;
             }
-            /* Landscape ID Card: 85mm x 55mm (centered stacked layout) */
             .qr-card {
               width: 85mm;
               height: 55mm;
@@ -559,6 +677,85 @@ export default function MembersTab({
         </div>
       </div>
 
+      {/* Bulk Invite Action Bar */}
+      {canWriteMembers && selectedMemberIds.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-emerald-950 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5 text-sm">
+            <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-emerald-600 text-xs font-bold">
+              {selectedMemberIds.length} selected
+            </span>
+            <span className="text-emerald-100 text-xs sm:text-sm">
+              Generate & send portal invite links via email/SMS to selected members.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={sendingBulkInvites}
+              onClick={() => {
+                setSelectedMemberIds([]);
+                setBulkInviteFeedback(null);
+              }}
+              className="px-3 py-1.5 rounded-lg border border-emerald-700 text-emerald-100 text-xs font-medium hover:bg-emerald-900 disabled:opacity-50"
+            >
+              Clear Selection
+            </button>
+            <button
+              type="button"
+              disabled={sendingBulkInvites}
+              onClick={handleSendBulkInvites}
+              className="inline-flex items-center gap-2 px-4 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold hover:bg-emerald-400 disabled:opacity-50"
+            >
+              {sendingBulkInvites && (
+                <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-slate-950 border-t-transparent animate-spin" />
+              )}
+              <span>
+                {sendingBulkInvites
+                  ? "Sending Invite Links..."
+                  : `Send Invite Links (${selectedMemberIds.length})`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Invite Feedback Banner */}
+      {bulkInviteFeedback && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${
+            bulkInviteFeedback.type === "error"
+              ? "bg-rose-50 border-rose-200 text-rose-900"
+              : "bg-emerald-50 border-emerald-200 text-emerald-950"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-semibold">
+              Bulk Invite Summary: Sent to {bulkInviteFeedback.sentCount} member(s)
+              {bulkInviteFeedback.failedCount > 0
+                ? ` • ${bulkInviteFeedback.failedCount} skipped/failed`
+                : ""}
+            </div>
+            <button
+              type="button"
+              onClick={() => setBulkInviteFeedback(null)}
+              className="underline text-xs shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+          {Array.isArray(bulkInviteFeedback.errors) && bulkInviteFeedback.errors.length > 0 && (
+            <ul className="list-disc pl-4 text-rose-700 space-y-0.5 max-h-32 overflow-y-auto">
+              {bulkInviteFeedback.errors.map((errItem, idx) => (
+                <li key={idx}>
+                  {errItem.member_name ? `${errItem.member_name}: ` : ""}
+                  {errItem.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {memberMsg && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-all">
           {memberMsg}
@@ -683,6 +880,25 @@ export default function MembersTab({
 
       {/* Mobile Card View */}
       <div className="md:hidden space-y-2.5">
+        {canWriteMembers && (members || []).length > 0 && (
+          <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-xs">
+            <label className="flex items-center gap-2 font-medium text-slate-800">
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={toggleSelectAllVisible}
+                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Select all visible ({members.length})</span>
+            </label>
+            {selectedMemberIds.length > 0 && (
+              <span className="font-semibold text-emerald-700">
+                {selectedMemberIds.length} selected
+              </span>
+            )}
+          </div>
+        )}
+
         {(members || []).length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-center text-sm text-slate-500 shadow-2xs">
             No members found.
@@ -691,17 +907,31 @@ export default function MembersTab({
           members.map((m) => {
             const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
             const branchLabel = branchNameById[String(m.branch_id)] || "—";
+            const isChecked = selectedIdSet.has(String(m.id));
             return (
               <div
                 key={m.id}
-                className="bg-white rounded-xl border border-slate-200/80 p-3.5 space-y-2.5 shadow-2xs"
+                className={`bg-white rounded-xl border p-3.5 space-y-2.5 shadow-2xs ${
+                  isChecked ? "border-emerald-400 bg-emerald-50/20" : "border-slate-200/80"
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-sm text-slate-900 truncate">
-                      {fullName}
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {canWriteMembers && (
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleMemberSelection(m.id)}
+                        aria-label={`Select ${fullName}`}
+                        className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-slate-900 truncate">
+                        {fullName}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">{branchLabel}</div>
                     </div>
-                    <div className="text-xs text-slate-500 mt-0.5">{branchLabel}</div>
                   </div>
                   <span
                     className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded shrink-0 capitalize ${
@@ -753,6 +983,17 @@ export default function MembersTab({
         <table className="w-full text-left text-sm border-collapse">
           <thead className="bg-slate-50 border-b border-slate-200/80 text-xs font-semibold text-slate-700">
             <tr>
+              {canWriteMembers && (
+                <th className="py-2.5 px-3 border-r border-slate-100 w-9 text-center">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    aria-label="Select all visible members"
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                </th>
+              )}
               <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Name</th>
               <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Phone</th>
               <th className="py-2.5 px-3.5 border-r border-slate-100 whitespace-nowrap">Email</th>
@@ -771,15 +1012,33 @@ export default function MembersTab({
           <tbody className="divide-y divide-slate-100">
             {(members || []).length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
+                <td
+                  colSpan={canWriteMembers ? 8 : 7}
+                  className="py-6 px-4 text-center text-slate-500"
+                >
                   No members found.
                 </td>
               </tr>
             ) : (
               members.map((m) => {
                 const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
+                const isChecked = selectedIdSet.has(String(m.id));
                 return (
-                  <tr key={m.id} className="hover:bg-slate-50/80">
+                  <tr
+                    key={m.id}
+                    className={isChecked ? "bg-emerald-50/50 hover:bg-emerald-50/80" : "hover:bg-slate-50/80"}
+                  >
+                    {canWriteMembers && (
+                      <td className="py-2 px-3 border-r border-slate-100 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleMemberSelection(m.id)}
+                          aria-label={`Select ${fullName}`}
+                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                      </td>
+                    )}
                     <td className="py-2 px-3.5 border-r border-slate-100 font-medium text-slate-900 whitespace-nowrap max-w-[200px] truncate">
                       {fullName}
                     </td>
@@ -976,20 +1235,41 @@ export default function MembersTab({
                   {viewedMember.address || "—"}
                 </span>
               </div>
-              <div className="sm:col-span-2 md:col-span-3">
+              <div className="sm:col-span-2 md:col-span-3 space-y-1.5">
                 <span className="text-xs text-slate-500 block">Departments</span>
-                <span className="font-medium text-slate-900">
-                  {(viewedMemberDepts || []).length > 0
-                    ? viewedMemberDepts
-                        .map(
-                          (d) =>
-                            `${d.department_name}${d.role ? ` (${d.role})` : ""}${
-                              d.is_primary ? " • Primary" : ""
-                            }`
-                        )
-                        .join(", ")
-                    : "No departments assigned"}
-                </span>
+                {(viewedMemberDepts || []).length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {viewedMemberDepts.map((d) => {
+                      const deptId = String(d.department_id || d.id || "");
+                      const isRemoving = removingDeptId === deptId;
+                      return (
+                        <span
+                          key={deptId}
+                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-900"
+                        >
+                          <span>
+                            {d.department_name}
+                            {d.role ? ` (${d.role})` : ""}
+                            {d.is_primary ? " • Primary" : ""}
+                          </span>
+                          {canWriteMembers && typeof onRemoveMemberDepartment === "function" && (
+                            <button
+                              type="button"
+                              disabled={isRemoving}
+                              onClick={() => handleUnassignDepartment(d)}
+                              title={`Unassign from ${d.department_name}`}
+                              className="px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              {isRemoving ? "Removing..." : "Unassign"}
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="font-medium text-slate-900">No departments assigned</span>
+                )}
               </div>
 
               <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-slate-100 space-y-2">
