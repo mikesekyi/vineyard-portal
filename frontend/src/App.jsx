@@ -2275,7 +2275,7 @@ export default function App() {
         ? apiFetch(`/api/expenses/summary${summaryQs}`).catch(() => null)
         : Promise.resolve(null),
       apiFetch("/api/me/summary").catch(() => null),
-      canFetchDeptList
+      canFetchDeptList || roleName === "member"
         ? apiFetch("/api/departments").catch(() => [])
         : Promise.resolve([]),
       hasPermission("members.view")
@@ -2456,7 +2456,7 @@ export default function App() {
           apiFetch("/api/roles").catch(() => []),
           apiFetch("/api/branches").catch(() => []),
           apiFetch("/api/church").catch(() => null),
-          canFetchDeptList
+          canFetchDeptList || resolvedRole === "member"
             ? apiFetch("/api/departments").catch(() => [])
             : Promise.resolve([]),
           apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(
@@ -2565,13 +2565,13 @@ export default function App() {
           await loadDepartmentsAndWorkspace(null, false, activeBr);
         } else if (activeTab === "events") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          if (hasDeptViewPermission(me, roleName)) {
+          if (hasDeptViewPermission(me, roleName) || roleName === "member") {
             await loadDepartmentsAndWorkspace(null, false, activeBr);
           }
           await loadEventsAndAttendance(selectedEventId || null, activeBr);
         } else if (activeTab === "welfare") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          if (hasDeptViewPermission(me, roleName)) {
+          if (hasDeptViewPermission(me, roleName) || roleName === "member") {
             await loadDepartmentsAndWorkspace(null, false, activeBr);
           }
           await loadWelfare(activeBr);
@@ -2581,13 +2581,13 @@ export default function App() {
           if (hasPermission("members.view")) await loadMembers(activeBr);
           await loadContributionsData();
         } else if (activeTab === "finance" || activeTab === "expenses") {
-          if (hasDeptViewPermission(me, roleName)) {
+          if (hasDeptViewPermission(me, roleName) || roleName === "member") {
             await loadDepartmentsAndWorkspace(null, false, activeBr);
           }
           await loadFinanceData(activeBr, financeStatusFilter);
         } else if (activeTab === "assets") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          if (hasDeptViewPermission(me, roleName)) {
+          if (hasDeptViewPermission(me, roleName) || roleName === "member") {
             await loadDepartmentsAndWorkspace(null, false, activeBr);
           }
         } else if (activeTab === "overview") await loadOverviewData(activeBr);
@@ -2713,36 +2713,15 @@ export default function App() {
   }
 
   async function handleViewMemberDetails(member) {
-    const targetId = String(member?.id || member?.member_id || "").trim();
-    if (!targetId) return;
-
-    const nameParts = String(member?.full_name || member?.member_name || "")
-      .trim()
-      .split(/\s+/);
-
-    const seedMember = {
-      ...member,
-      id: targetId,
-      first_name: member?.first_name || nameParts[0] || "Member",
-      last_name: member?.last_name || nameParts.slice(1).join(" ") || "",
-      branch_id: member?.branch_id || activeWorkspaceDept?.branch_id || "",
-      membership_status: member?.membership_status || "active",
-    };
-
     setMemberMsg("");
-    setViewedMember(seedMember);
+    setViewedMember(member);
     setViewedMemberDepts([]);
-
     try {
       const [detail, depts] = await Promise.all([
-        apiFetch(`/api/members/${targetId}`).catch(() => seedMember),
-        apiFetch(`/api/members/${targetId}/departments`).catch(() => []),
+        apiFetch(`/api/members/${member.id}`).catch(() => member),
+        apiFetch(`/api/members/${member.id}/departments`).catch(() => []),
       ]);
-      const merged = {
-        ...seedMember,
-        ...(detail && typeof detail === "object" ? detail : {}),
-        id: targetId,
-      };
+      const merged = { ...(member || {}), ...(detail || {}) };
       if (!merged.qr_payload && merged.id && merged.qr_token) {
         merged.qr_payload = `VY-MEM:${merged.id}:${merged.qr_token}`;
       }
@@ -4333,20 +4312,6 @@ export default function App() {
               deptMsg={deptMsg}
               onEnterWorkspace={handleEnterDepartmentWorkspace}
               onExitWorkspace={handleExitDepartmentWorkspace}
-              onOpenMemberDetails={async (deptMember) => {
-                const targetId = String(deptMember?.member_id || deptMember?.id || "").trim();
-                if (!targetId) return;
-                const matched = (members || []).find((m) => String(m.id) === targetId);
-                const payload = matched
-                  ? {
-                      ...matched,
-                      department_role: deptMember?.role || matched.department_role,
-                      is_primary: deptMember?.is_primary ?? matched.is_primary,
-                    }
-                  : deptMember;
-                setActiveTab("members");
-                await handleViewMemberDetails(payload);
-              }}
               onOpenCreateEventModal={openCreateEventModal}
               onOpenCreateAnnouncementModal={openNewPostModal}
               onOpenEventInAttendance={async (ev) => {
