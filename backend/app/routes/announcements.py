@@ -325,7 +325,8 @@ def create_announcement(
             tag=f"announcement-{post.id}",
             branch_id=post.branch_id,
             department_id=post.department_id,
-            exclude_user_id=current_user.id,
+            include_user_id=current_user.id,  # temporary for testing
+            exclude_user_id=None,
         )
     except Exception:
         logger.exception("Failed to dispatch push notification for announcement %s", post.id)

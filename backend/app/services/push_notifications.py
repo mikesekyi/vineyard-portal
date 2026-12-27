@@ -100,6 +100,7 @@ def notify_church_subscribers(
     branch_id: Optional[uuid.UUID] = None,
     department_id: Optional[uuid.UUID] = None,
     exclude_user_id: Optional[uuid.UUID] = None,
+    include_user_id: Optional[uuid.UUID] = None,
 ) -> dict[str, int]:
     """Send Web Push notifications to opted-in subscribers scoped to church/branch/department."""
     user_stmt = select(User.id).where(
@@ -107,6 +108,7 @@ def notify_church_subscribers(
         User.is_active.is_(True) if hasattr(User, "is_active") else True,
     )
 
+    scoped_condition = None
     if department_id is not None:
         dept_user_ids = (
             select(Member.user_id)
@@ -120,23 +122,27 @@ def notify_church_subscribers(
         )
         if branch_id is not None:
             dept_user_ids = dept_user_ids.where(Member.branch_id == branch_id)
-        user_stmt = user_stmt.where(User.id.in_(dept_user_ids))
+        scoped_condition = User.id.in_(dept_user_ids)
     elif branch_id is not None:
         branch_member_user_ids = select(Member.user_id).where(
             Member.church_id == church_id,
             Member.branch_id == branch_id,
             Member.user_id.isnot(None),
         )
-        branch_filter = Member.user_id.is_(None)
         if hasattr(User, "branch_id"):
-            branch_filter = or_(
+            scoped_condition = or_(
                 User.branch_id == branch_id,
                 User.branch_id.is_(None),
                 User.id.in_(branch_member_user_ids),
             )
         else:
-            branch_filter = User.id.in_(branch_member_user_ids)
-        user_stmt = user_stmt.where(branch_filter)
+            scoped_condition = User.id.in_(branch_member_user_ids)
+
+    if scoped_condition is not None:
+        if include_user_id is not None:
+            user_stmt = user_stmt.where(or_(scoped_condition, User.id == include_user_id))
+        else:
+            user_stmt = user_stmt.where(scoped_condition)
 
     if exclude_user_id is not None:
         user_stmt = user_stmt.where(User.id != exclude_user_id)

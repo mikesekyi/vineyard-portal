@@ -1103,7 +1103,8 @@ def create_event(
             tag=f"event-{ev.id}",
             branch_id=ev.branch_id,
             department_id=ev.department_id,
-            exclude_user_id=current_user.id,
+            include_user_id=current_user.id,  # temporary for testing
+            exclude_user_id=None,
         )
     except Exception:
         logger.exception("Failed to dispatch push notification for event %s", ev.id)
