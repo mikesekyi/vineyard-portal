@@ -2275,7 +2275,7 @@ export default function App() {
         ? apiFetch(`/api/expenses/summary${summaryQs}`).catch(() => null)
         : Promise.resolve(null),
       apiFetch("/api/me/summary").catch(() => null),
-      canFetchDeptList
+      canFetchDeptList || roleName === "member"
         ? apiFetch("/api/departments").catch(() => [])
         : Promise.resolve([]),
       hasPermission("members.view")
@@ -2456,7 +2456,7 @@ export default function App() {
           apiFetch("/api/roles").catch(() => []),
           apiFetch("/api/branches").catch(() => []),
           apiFetch("/api/church").catch(() => null),
-          canFetchDeptList
+          canFetchDeptList || resolvedRole === "member"
             ? apiFetch("/api/departments").catch(() => [])
             : Promise.resolve([]),
           apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(
@@ -2565,13 +2565,13 @@ export default function App() {
           await loadDepartmentsAndWorkspace(null, false, activeBr);
         } else if (activeTab === "events") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          if (hasDeptViewPermission(me, roleName)) {
+          if (hasDeptViewPermission(me, roleName) || roleName === "member") {
             await loadDepartmentsAndWorkspace(null, false, activeBr);
           }
           await loadEventsAndAttendance(selectedEventId || null, activeBr);
         } else if (activeTab === "welfare") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          if (hasDeptViewPermission(me, roleName)) {
+          if (hasDeptViewPermission(me, roleName) || roleName === "member") {
             await loadDepartmentsAndWorkspace(null, false, activeBr);
           }
           await loadWelfare(activeBr);
@@ -2581,13 +2581,13 @@ export default function App() {
           if (hasPermission("members.view")) await loadMembers(activeBr);
           await loadContributionsData();
         } else if (activeTab === "finance" || activeTab === "expenses") {
-          if (hasDeptViewPermission(me, roleName)) {
+          if (hasDeptViewPermission(me, roleName) || roleName === "member") {
             await loadDepartmentsAndWorkspace(null, false, activeBr);
           }
           await loadFinanceData(activeBr, financeStatusFilter);
         } else if (activeTab === "assets") {
           if (hasPermission("members.view")) await loadMembers(activeBr);
-          if (hasDeptViewPermission(me, roleName)) {
+          if (hasDeptViewPermission(me, roleName) || roleName === "member") {
             await loadDepartmentsAndWorkspace(null, false, activeBr);
           }
         } else if (activeTab === "overview") await loadOverviewData(activeBr);
