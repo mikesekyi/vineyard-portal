@@ -5,7 +5,7 @@ import uuid
 from typing import Iterable, Optional
 
 from pywebpush import WebPushException, webpush
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.member import Member, MemberDepartment
@@ -32,14 +32,19 @@ def send_push_to_subscriptions(
     subject = os.getenv("VAPID_SUBJECT", "mailto:admin@vineyard.local").strip()
 
     stats = {"sent": 0, "removed": 0, "failed": 0}
+    sub_list = list(subscriptions)
     if not private_key:
-        logger.warning("VAPID_PRIVATE_KEY not set; skipping Web Push dispatch")
+        logger.warning(
+            "VAPID_PRIVATE_KEY not set; skipping Web Push dispatch (tag=%s, subs=%d)",
+            tag,
+            len(sub_list),
+        )
         return stats
 
     payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
     vapid_claims = {"sub": subject}
 
-    for sub in subscriptions:
+    for sub in sub_list:
         subscription_info = {
             "endpoint": sub.endpoint,
             "keys": {"p256dh": sub.p256dh, "auth": sub.auth},
@@ -61,7 +66,12 @@ def send_push_to_subscriptions(
                 logger.info("Removed expired push subscription %s (status=%s)", sub.id, status)
             else:
                 stats["failed"] += 1
-                logger.warning("Web Push failed for subscription %s (status=%s): %s", sub.id, status, exc)
+                logger.warning(
+                    "Web Push failed for subscription %s (status=%s): %s",
+                    sub.id,
+                    status,
+                    exc,
+                )
         except Exception as exc:
             stats["failed"] += 1
             logger.warning("Unexpected Web Push error for subscription %s: %s", sub.id, exc)
@@ -69,6 +79,13 @@ def send_push_to_subscriptions(
     if stats["removed"]:
         db.commit()
 
+    logger.info(
+        "Web Push summary tag=%s sent=%d removed=%d failed=%d",
+        tag,
+        stats["sent"],
+        stats["removed"],
+        stats["failed"],
+    )
     return stats
 
 
@@ -105,18 +122,34 @@ def notify_church_subscribers(
             dept_user_ids = dept_user_ids.where(Member.branch_id == branch_id)
         user_stmt = user_stmt.where(User.id.in_(dept_user_ids))
     elif branch_id is not None:
-        branch_user_ids = select(Member.user_id).where(
+        branch_member_user_ids = select(Member.user_id).where(
             Member.church_id == church_id,
             Member.branch_id == branch_id,
             Member.user_id.isnot(None),
         )
-        user_stmt = user_stmt.where(User.id.in_(branch_user_ids))
+        branch_filter = Member.user_id.is_(None)
+        if hasattr(User, "branch_id"):
+            branch_filter = or_(
+                User.branch_id == branch_id,
+                User.branch_id.is_(None),
+                User.id.in_(branch_member_user_ids),
+            )
+        else:
+            branch_filter = User.id.in_(branch_member_user_ids)
+        user_stmt = user_stmt.where(branch_filter)
 
     if exclude_user_id is not None:
         user_stmt = user_stmt.where(User.id != exclude_user_id)
 
     recipient_ids = list(db.scalars(user_stmt).all())
     if not recipient_ids:
+        logger.info(
+            "Web Push skipped (no recipients): church=%s branch=%s dept=%s tag=%s",
+            church_id,
+            branch_id,
+            department_id,
+            tag,
+        )
         return {"sent": 0, "removed": 0, "failed": 0}
 
     subs = (
@@ -128,7 +161,21 @@ def notify_church_subscribers(
         .all()
     )
     if not subs:
+        logger.info(
+            "Web Push skipped (no subscriptions): church=%s recipients=%d tag=%s",
+            church_id,
+            len(recipient_ids),
+            tag,
+        )
         return {"sent": 0, "removed": 0, "failed": 0}
+
+    logger.info(
+        "Web Push dispatching: church=%s recipients=%d subs=%d tag=%s",
+        church_id,
+        len(recipient_ids),
+        len(subs),
+        tag,
+    )
 
     return send_push_to_subscriptions(
         db,
