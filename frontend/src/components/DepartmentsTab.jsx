@@ -42,6 +42,7 @@ export default function DepartmentsTab({
   deptMsg,
   onEnterWorkspace,
   onExitWorkspace,
+  onOpenMemberDetails = null,
   onOpenCreateEventModal,
   onOpenCreateAnnouncementModal,
   onOpenEventInAttendance,
@@ -505,7 +506,17 @@ export default function DepartmentsTab({
                         className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
                       >
                         <div>
-                          <span className="font-medium text-slate-900">{m.full_name}</span>
+                          {typeof onOpenMemberDetails === "function" ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenMemberDetails(m)}
+                              className="font-medium text-slate-900 hover:text-emerald-700 underline-offset-2 hover:underline text-left"
+                            >
+                              {m.full_name}
+                            </button>
+                          ) : (
+                            <span className="font-medium text-slate-900">{m.full_name}</span>
+                          )}
                           {(m.phone || m.email) && (
                             <span className="text-xs text-slate-500 ml-2">
                               {m.phone || m.email}
@@ -524,6 +535,15 @@ export default function DepartmentsTab({
                             <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                               Primary
                             </span>
+                          )}
+                          {typeof onOpenMemberDetails === "function" && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenMemberDetails(m)}
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                            >
+                              Details
+                            </button>
                           )}
                           {canAssignDeptRoles && typeof onUnassignDeptMember === "function" && (
                             <button

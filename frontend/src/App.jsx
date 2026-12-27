@@ -437,6 +437,7 @@ export default function App() {
   const [memberModalMode, setMemberModalMode] = useState(null);
   const [editingMemberId, setEditingMemberId] = useState(null);
   const [viewedMember, setViewedMember] = useState(null);
+  const [viewedMemberReadOnlyDept, setViewedMemberReadOnlyDept] = useState(false);
   const [viewedMemberDepts, setViewedMemberDepts] = useState([]);
   const [inactiveTargetMember, setInactiveTargetMember] = useState(null);
   const [inactiveReasonInput, setInactiveReasonInput] = useState("");
@@ -994,6 +995,7 @@ export default function App() {
     setExpenseCategoryModalOpen(false);
     setNewExpenseCategoryName("");
     setNewExpenseCategoryDesc("");
+    setViewedMemberReadOnlyDept(false);
     setActiveTab("overview");
     if (notice) {
       setSessionNotice(notice);
@@ -2236,6 +2238,7 @@ export default function App() {
     const mId = String(member?.member_id || member?.id || "");
     if (!mId) return;
     setViewedMember(null);
+    setViewedMemberReadOnlyDept(false);
     setContribMemberFilter(mId);
     setContribCategoryFilter("");
     setActiveTab("contributions");
@@ -2692,6 +2695,7 @@ export default function App() {
     const memberId = member?.member_id || member?.id;
     setMemberMsg("");
     setViewedMember(null);
+    setViewedMemberReadOnlyDept(false);
     setEditingMemberId(memberId);
     const nameParts = String(member?.full_name || "").trim().split(/\s+/);
     setMemberForm({
@@ -2715,10 +2719,11 @@ export default function App() {
     setMemberModalMode("edit");
   }
 
-  async function handleViewMemberDetails(member) {
+  async function handleViewMemberDetails(member, options = {}) {
     const memberId = String(member?.member_id || member?.id || "");
     if (!memberId) return;
     setMemberMsg("");
+    setViewedMemberReadOnlyDept(Boolean(options?.readOnlyDept));
     const nameParts = String(member?.full_name || "").trim().split(/\s+/);
     const seedMember = {
       ...member,
@@ -3788,7 +3793,10 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => setViewedMember(null)}
+                onClick={() => {
+                  setViewedMember(null);
+                  setViewedMemberReadOnlyDept(false);
+                }}
                 className="text-xs text-slate-600 underline"
               >
                 Close
@@ -3827,29 +3835,36 @@ export default function App() {
                 <div className="text-xs text-slate-500">No departments assigned.</div>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
-                  {viewedMemberDepts.map((dept) => (
-                    <span
-                      key={dept.department_id || dept.id}
-                      className="inline-flex items-center gap-1.5 text-xs bg-slate-100 text-slate-800 px-2.5 py-1 rounded-full"
-                    >
-                      {dept.department_name || dept.name} ({dept.role || "member"})
-                      {canAssignDeptRoles && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMemberDepartment(viewedMember, dept)}
-                          className="text-rose-700 hover:underline ml-0.5"
-                          title="Unassign department"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  ))}
+                  {viewedMemberDepts.map((dept) => {
+                    const deptId = dept.department_id || dept.id;
+                    const isCurrentDept =
+                      workspaceDeptId && String(deptId) === String(workspaceDeptId);
+                    const canRemoveChip =
+                      canAssignDeptRoles && (!viewedMemberReadOnlyDept || isCurrentDept);
+                    return (
+                      <span
+                        key={deptId}
+                        className="inline-flex items-center gap-1.5 text-xs bg-slate-100 text-slate-800 px-2.5 py-1 rounded-full"
+                      >
+                        {dept.department_name || dept.name} ({dept.role || "member"})
+                        {canRemoveChip && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMemberDepartment(viewedMember, dept)}
+                            className="text-rose-700 hover:underline ml-0.5"
+                            title="Remove from department"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            {viewedMemberInviteLink && (
+            {!viewedMemberReadOnlyDept && viewedMemberInviteLink && (
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1.5">
                 <div className="text-xs font-medium text-slate-800">Member Invite Link</div>
                 <div className="text-[11px] text-slate-600 break-all">{viewedMemberInviteLink}</div>
@@ -3864,55 +3879,74 @@ export default function App() {
             )}
 
             <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-100">
-              {canViewAllContributions && (
-                <button
-                  type="button"
-                  onClick={() => handleViewMemberContributions(viewedMember)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
-                >
-                  Contributions
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handlePrintMemberPass(viewedMember)}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
-              >
-                Print Pass
-              </button>
-              {canWriteMembers && (
+              {viewedMemberReadOnlyDept ? (
+                canAssignDeptRoles &&
+                activeWorkspaceDept && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleUnassignDeptMember(activeWorkspaceDept, viewedMember);
+                      setViewedMember(null);
+                      setViewedMemberReadOnlyDept(false);
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                  >
+                    Unassign from Department
+                  </button>
+                )
+              ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => handleGenerateInviteLink(viewedMember)}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
-                  >
-                    Generate Invite
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleStartEditMember(viewedMember)}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                  >
-                    Edit
-                  </button>
-                  {isViewedMemberInactive ? (
+                  {canViewAllContributions && (
                     <button
                       type="button"
-                      disabled={reactivatingMemberId === viewedMemberIdStr}
-                      onClick={() => handleMarkMemberActive(viewedMember)}
-                      className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                      onClick={() => handleViewMemberContributions(viewedMember)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
                     >
-                      {reactivatingMemberId === viewedMemberIdStr ? "Activating..." : "Mark Active"}
+                      Contributions
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => openMarkInactiveModal(viewedMember)}
-                      className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                    >
-                      Mark Inactive
-                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handlePrintMemberPass(viewedMember)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  >
+                    Print Pass
+                  </button>
+                  {canWriteMembers && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateInviteLink(viewedMember)}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                      >
+                        Generate Invite
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditMember(viewedMember)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                      >
+                        Edit
+                      </button>
+                      {isViewedMemberInactive ? (
+                        <button
+                          type="button"
+                          disabled={reactivatingMemberId === viewedMemberIdStr}
+                          onClick={() => handleMarkMemberActive(viewedMember)}
+                          className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                        >
+                          {reactivatingMemberId === viewedMemberIdStr ? "Activating..." : "Mark Active"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openMarkInactiveModal(viewedMember)}
+                          className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                        >
+                          Mark Inactive
+                        </button>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -4419,7 +4453,10 @@ export default function App() {
               viewedMember={viewedMember}
               viewedMemberDepts={viewedMemberDepts}
               onViewMemberDetails={handleViewMemberDetails}
-              onCloseViewedMember={() => setViewedMember(null)}
+              onCloseViewedMember={() => {
+                setViewedMember(null);
+                setViewedMemberReadOnlyDept(false);
+              }}
               onViewMemberContributions={handleViewMemberContributions}
               onPrintMemberPass={handlePrintMemberPass}
               onBulkPrintMemberPasses={handleBulkPrintMemberPasses}
@@ -4495,7 +4532,9 @@ export default function App() {
               deptMsg={deptMsg}
               onEnterWorkspace={handleEnterDepartmentWorkspace}
               onExitWorkspace={handleExitDepartmentWorkspace}
-              onOpenMemberDetails={handleViewMemberDetails}
+              onOpenMemberDetails={(member) =>
+                handleViewMemberDetails(member, { readOnlyDept: true })
+              }
               onOpenCreateEventModal={openCreateEventModal}
               onOpenCreateAnnouncementModal={openNewPostModal}
               onOpenEventInAttendance={async (ev) => {
