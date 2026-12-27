@@ -23,8 +23,11 @@ from app.models.member_invite import MemberInvite
 from app.models.user import AuthToken, User
 from app.schemas.auth import (
     ChangePasswordRequest,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     LoginRequest as BaseLoginRequest,
     RefreshTokenRequest,
+    ResetPasswordRequest,
     UserProfileResponse,
 )
 from app.security.dependencies import get_current_user
@@ -34,6 +37,7 @@ from app.security.password_policy import validate_strong_password
 from app.security.permissions import get_user_permissions
 from app.services.brevo_invites import (
     send_member_invite_via_brevo,
+    send_password_reset_otp_via_arkesel,
     send_password_reset_via_brevo,
 )
 
@@ -42,6 +46,9 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 TOTP_ISSUER_NAME = getattr(settings, "APP_NAME", "The Vineyard")
 TOTP_CHALLENGE_EXPIRE_MINUTES = 5
+EMAIL_RESET_EXPIRE_HOURS = 1
+SMS_OTP_EXPIRE_MINUTES = 15
+SMS_OTP_PURPOSES = ("password_reset_otp", "password_reset")
 
 
 def _hash_invite_token(raw_token: str) -> str:
@@ -58,6 +65,34 @@ def _normalize_slug(slug: Optional[str]) -> Optional[str]:
         return None
     cleaned = re.sub(r"[^a-z0-9-]+", "-", slug.strip().lower()).strip("-")
     return cleaned or None
+
+
+def _phone_lookup_candidates(raw_identifier: str) -> set[str]:
+    cleaned = raw_identifier.strip()
+    candidates = {cleaned}
+    digits = re.sub(r"\D+", "", cleaned)
+    if not digits:
+        return candidates
+
+    candidates.add(digits)
+    if digits.startswith("233") and len(digits) == 12:
+        local = f"0{digits[3:]}"
+        candidates.update({f"+{digits}", local, digits[3:]})
+    elif len(digits) == 10 and digits.startswith("0"):
+        intl = f"233{digits[1:]}"
+        candidates.update({f"+{intl}", intl})
+    elif len(digits) == 9 and digits[0] in ("2", "5"):
+        intl = f"233{digits}"
+        candidates.update({f"+{intl}", intl, f"0{digits}"})
+    else:
+        candidates.add(f"+{digits}")
+
+    return {c for c in candidates if c}
+
+
+def _generate_numeric_otp(length: int = 6) -> str:
+    upper = 10**length
+    return f"{secrets.randbelow(upper):0{length}d}"
 
 
 def create_member_invite_link(
@@ -163,17 +198,6 @@ class AcceptInviteRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=128)
 
 
-class ForgotPasswordRequest(BaseModel):
-    identifier: str = Field(..., min_length=3, max_length=255)
-    church_slug: Optional[str] = Field(default=None, max_length=120)
-    church_id: Optional[uuid.UUID] = None
-
-
-class ResetPasswordRequest(BaseModel):
-    token: str = Field(..., min_length=16)
-    new_password: str = Field(..., min_length=8, max_length=128)
-
-
 class TotpCodeRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=16)
 
@@ -214,13 +238,32 @@ def _find_users_by_identifier(
     *,
     church_id: Optional[uuid.UUID] = None,
 ) -> list[User]:
-    normalized_email = identifier.lower()
-    stmt = select(User).where(
-        or_(User.email == normalized_email, User.phone == identifier)
-    )
+    normalized = identifier.strip()
+    normalized_email = normalized.lower()
+    phone_candidates = sorted(_phone_lookup_candidates(normalized))
+
+    conditions = [User.email == normalized_email]
+    if phone_candidates:
+        conditions.append(User.phone.in_(phone_candidates))
+
+    stmt = select(User).where(or_(*conditions))
     if church_id is not None:
         stmt = stmt.where(User.church_id == church_id)
     return list(db.scalars(stmt).all())
+
+
+def _select_reset_channel(
+    requested_channel: str,
+    identifier: str,
+    user: User,
+) -> Optional[str]:
+    if requested_channel == "email":
+        return "email" if user.email else None
+    if requested_channel == "sms":
+        return "sms" if user.phone else None
+    if "@" in identifier:
+        return "email" if user.email else ("sms" if user.phone else None)
+    return "sms" if user.phone else ("email" if user.email else None)
 
 
 def _build_profile_payload(db: Session, user: User) -> dict:
@@ -305,12 +348,6 @@ def list_public_member_signup_departments(
 
 @router.post("/member-signup", status_code=status.HTTP_201_CREATED)
 def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(get_db)) -> dict:
-    """Self-registration for members via membership link.
-
-    Scopes to the link's branch (or the church's main/first created branch), forces role
-    to 'member', optionally assigns a department within that branch, and returns a
-    set-password login link.
-    """
     church = db.scalar(select(Church).where(Church.id == payload.church_id))
     if church is None or church.status != "active":
         raise HTTPException(
@@ -362,7 +399,7 @@ def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(g
     clean_email = payload.email.lower().strip() if payload.email else None
     clean_phone = payload.phone.strip()
 
-    existing_conditions = [User.phone == clean_phone]
+    existing_conditions = [User.phone.in_(sorted(_phone_lookup_candidates(clean_phone)))]
     if clean_email:
         existing_conditions.append(User.email == clean_email)
 
@@ -780,8 +817,11 @@ def disable_totp_2fa(
     return {"enabled": False}
 
 
-@router.post("/forgot-password")
-def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+) -> ForgotPasswordResponse:
     identifier = payload.identifier.strip()
     church = _resolve_church_for_auth(
         db,
@@ -802,71 +842,172 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
         )
 
     user = active_matches[0] if active_matches else None
-    reset_token: Optional[str] = None
-    reset_delivery: Optional[dict[str, bool]] = None
+    delivered_channel: Optional[str] = None
 
     if user is not None:
-        raw_reset, token_hash = generate_opaque_token()
+        channel = _select_reset_channel(payload.channel, identifier, user)
         now = datetime.now(timezone.utc)
-        db.add(
-            AuthToken(
-                church_id=user.church_id,
-                user_id=user.id,
-                purpose="password_reset",
-                token_hash=token_hash,
-                expires_at=now + timedelta(hours=1),
-                revoked_at=None,
-            )
-        )
-        db.add(
-            AuditLog(
-                church_id=user.church_id,
-                branch_id=user.branch_id,
-                user_id=user.id,
-                action="auth.password_reset_requested",
-                table_name="users",
-                record_id=user.id,
-            )
-        )
-        db.commit()
-        reset_token = raw_reset
 
-        reset_url = f"{FRONTEND_URL}/reset-password?token={raw_reset}"
-        try:
-            reset_delivery = send_password_reset_via_brevo(
-                member_name=user.full_name or "Member",
-                reset_url=reset_url,
-                email=user.email,
-                phone=user.phone,
-            )
-        except Exception:
-            reset_delivery = {"email": False, "sms": False, "whatsapp": False}
+        if channel == "sms" and user.phone:
+            otp_code = _generate_numeric_otp(6)
+            otp_hash = hash_opaque_token(f"{user.id}:{otp_code}")
 
-    return {
-        "message": "If an active account matches that email or phone, a password reset token has been generated.",
-        "reset_token": reset_token,
-        "delivery": reset_delivery,
-    }
+            prior_otps = db.scalars(
+                select(AuthToken).where(
+                    AuthToken.user_id == user.id,
+                    AuthToken.purpose.in_(SMS_OTP_PURPOSES),
+                    AuthToken.revoked_at.is_(None),
+                )
+            ).all()
+            for row in prior_otps:
+                row.revoked_at = now
+
+            db.add(
+                AuthToken(
+                    church_id=user.church_id,
+                    user_id=user.id,
+                    purpose="password_reset_otp",
+                    token_hash=otp_hash,
+                    expires_at=now + timedelta(minutes=SMS_OTP_EXPIRE_MINUTES),
+                    revoked_at=None,
+                )
+            )
+            db.add(
+                AuditLog(
+                    church_id=user.church_id,
+                    branch_id=user.branch_id,
+                    user_id=user.id,
+                    action="auth.password_reset_otp_requested",
+                    table_name="users",
+                    record_id=user.id,
+                    new_value={"channel": "sms"},
+                )
+            )
+            db.commit()
+
+            try:
+                sent = send_password_reset_otp_via_arkesel(
+                    phone=user.phone,
+                    code=otp_code,
+                    expires_minutes=SMS_OTP_EXPIRE_MINUTES,
+                    member_name=user.full_name or "Member",
+                )
+                if sent:
+                    delivered_channel = "sms"
+            except Exception:
+                delivered_channel = None
+        elif channel == "email" and user.email:
+            raw_reset, token_hash = generate_opaque_token()
+
+            prior_links = db.scalars(
+                select(AuthToken).where(
+                    AuthToken.user_id == user.id,
+                    AuthToken.purpose == "password_reset",
+                    AuthToken.revoked_at.is_(None),
+                )
+            ).all()
+            for row in prior_links:
+                row.revoked_at = now
+
+            db.add(
+                AuthToken(
+                    church_id=user.church_id,
+                    user_id=user.id,
+                    purpose="password_reset",
+                    token_hash=token_hash,
+                    expires_at=now + timedelta(hours=EMAIL_RESET_EXPIRE_HOURS),
+                    revoked_at=None,
+                )
+            )
+            db.add(
+                AuditLog(
+                    church_id=user.church_id,
+                    branch_id=user.branch_id,
+                    user_id=user.id,
+                    action="auth.password_reset_requested",
+                    table_name="users",
+                    record_id=user.id,
+                    new_value={"channel": "email"},
+                )
+            )
+            db.commit()
+
+            reset_url = f"{FRONTEND_URL}/reset-password?token={raw_reset}"
+            try:
+                delivery = send_password_reset_via_brevo(
+                    member_name=user.full_name or "Member",
+                    reset_url=reset_url,
+                    email=user.email,
+                    phone=None,
+                )
+                if isinstance(delivery, dict) and delivery.get("email"):
+                    delivered_channel = "email"
+            except Exception:
+                delivered_channel = None
+
+    return ForgotPasswordResponse(
+        message="If an active account matches that email or phone, password reset instructions have been sent.",
+        delivery_channel=delivered_channel,
+    )
 
 
 @router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)) -> None:
-    token_hash = hash_opaque_token(payload.token.strip())
     now = datetime.now(timezone.utc)
-    stored_token = db.scalar(
-        select(AuthToken).where(
-            AuthToken.token_hash == token_hash,
-            AuthToken.purpose == "password_reset",
-            AuthToken.revoked_at.is_(None),
-        )
-    )
-    if stored_token is None or stored_token.expires_at <= now:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired reset token",
-        )
+    stored_token: Optional[AuthToken] = None
+    user: Optional[User] = None
 
-    user = db.scalar(select(User).where(User.id == stored_token.user_id))
+    if payload.token and payload.token.strip():
+        token_hash = hash_opaque_token(payload.token.strip())
+        stored_token = db.scalar(
+            select(AuthToken).where(
+                AuthToken.token_hash == token_hash,
+                AuthToken.purpose == "password_reset",
+                AuthToken.revoked_at.is_(None),
+            )
+        )
+        if stored_token is None or stored_token.expires_at <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired reset token",
+            )
+        user = db.scalar(select(User).where(User.id == stored_token.user_id))
+    else:
+        identifier = (payload.identifier or "").strip()
+        code = (payload.code or "").strip()
+        church = _resolve_church_for_auth(
+            db,
+            church_id=payload.church_id,
+            church_slug=payload.church_slug,
+        )
+        matches = _find_users_by_identifier(
+            db,
+            identifier,
+            church_id=church.id if church is not None else None,
+        )
+        active_matches = [u for u in matches if u.status == "active"]
+        if church is None and len(active_matches) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Account matches multiple churches. Provide your church code to reset password.",
+            )
+        user = active_matches[0] if active_matches else None
+        if user is not None:
+            otp_hash = hash_opaque_token(f"{user.id}:{code}")
+            stored_token = db.scalar(
+                select(AuthToken).where(
+                    AuthToken.user_id == user.id,
+                    AuthToken.token_hash == otp_hash,
+                    AuthToken.purpose.in_(SMS_OTP_PURPOSES),
+                    AuthToken.revoked_at.is_(None),
+                )
+            )
+        if stored_token is None or stored_token.expires_at <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired reset code",
+            )
+
     if user is None or user.status != "active":
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -880,7 +1021,18 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
 
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
+
+    active_resets = db.scalars(
+        select(AuthToken).where(
+            AuthToken.user_id == user.id,
+            AuthToken.purpose.in_(("password_reset", "password_reset_otp")),
+            AuthToken.revoked_at.is_(None),
+        )
+    ).all()
+    for row in active_resets:
+        row.revoked_at = now
     stored_token.revoked_at = now
+
     db.add(
         AuditLog(
             church_id=user.church_id,

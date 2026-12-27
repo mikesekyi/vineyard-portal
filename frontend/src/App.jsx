@@ -268,15 +268,40 @@ function isPlatformPortalUrl() {
   }
 }
 
+function getResetTokenFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = (params.get("reset_token") || "").trim();
+    if (raw) return raw;
+    if (window.location.pathname.toLowerCase().includes("reset-password")) {
+      const tokenFromQuery = (params.get("token") || "").trim();
+      if (tokenFromQuery) return tokenFromQuery;
+      const segments = window.location.pathname.split("/").filter(Boolean);
+      const last = segments[segments.length - 1] || "";
+      if (last && last.toLowerCase() !== "reset-password") {
+        return decodeURIComponent(last).trim();
+      }
+    }
+  } catch {
+    // ignore URL parse errors
+  }
+  return "";
+}
+
 function getInviteTokenFromUrl() {
   try {
     const params = new URLSearchParams(window.location.search);
+    if (params.get("reset_token")) return "";
+    if (window.location.pathname.toLowerCase().includes("reset-password")) return "";
+
     const raw = (params.get("token") || params.get("invite_token") || "").trim();
     if (raw) return raw;
-    if (window.location.pathname.includes("set-password")) {
+    if (window.location.pathname.toLowerCase().includes("set-password")) {
       const segments = window.location.pathname.split("/").filter(Boolean);
       const last = segments[segments.length - 1] || "";
-      if (last && last !== "set-password") return decodeURIComponent(last).trim();
+      if (last && last.toLowerCase() !== "set-password") {
+        return decodeURIComponent(last).trim();
+      }
     }
   } catch {
     // ignore URL parse errors
@@ -331,10 +356,15 @@ function sortMembersAlphabetically(list) {
 export default function App() {
   const usherParams = useMemo(() => getUsherParamsFromUrl(), []);
   const memberJoinParams = useMemo(() => getMemberJoinParamsFromUrl(), []);
-  const initialInviteToken = useMemo(() => getInviteTokenFromUrl(), []);
+  const initialResetToken = useMemo(() => getResetTokenFromUrl(), []);
+  const initialInviteToken = useMemo(
+    () => (initialResetToken ? "" : getInviteTokenFromUrl()),
+    [initialResetToken]
+  );
 
   const [platformConsoleOpen, setPlatformConsoleOpen] = useState(() => isPlatformPortalUrl());
   const [inviteToken, setInviteToken] = useState(() => initialInviteToken);
+  const [resetToken, setResetToken] = useState(() => initialResetToken);
 
   const [token, setToken] = useState(() => localStorage.getItem("vy_access_token") || "");
   const [refreshToken, setRefreshToken] = useState(
@@ -356,6 +386,21 @@ export default function App() {
       localStorage.setItem("vy_last_activity", String(now));
     } catch {
       // ignore storage errors
+    }
+  }, []);
+
+  const clearResetTokenFromUrl = useCallback(() => {
+    setResetToken("");
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("reset_token");
+      if (url.pathname.toLowerCase().includes("reset-password")) {
+        url.searchParams.delete("token");
+        url.pathname = "/";
+      }
+      window.history.replaceState({}, document.title, url.toString());
+    } catch {
+      // ignore history errors
     }
   }, []);
 
@@ -1086,6 +1131,7 @@ export default function App() {
   function applySessionTokens(data) {
     setSessionNotice("");
     setInviteToken("");
+    setResetToken("");
     initialBranchInitializedRef.current = false;
     recordUserActivity();
 
@@ -3470,6 +3516,8 @@ export default function App() {
         memberJoinParams={memberJoinParams}
         inviteToken={inviteToken}
         onClearInviteToken={() => setInviteToken("")}
+        resetToken={resetToken}
+        onClearResetToken={clearResetTokenFromUrl}
         onApplySessionTokens={applySessionTokens}
         sessionNotice={sessionNotice}
         onClearSessionNotice={() => setSessionNotice("")}

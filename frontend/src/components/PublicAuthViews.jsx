@@ -88,6 +88,8 @@ export default function PublicAuthViews({
   memberJoinParams,
   inviteToken,
   onClearInviteToken,
+  resetToken = "",
+  onClearResetToken,
   onApplySessionTokens,
   sessionNotice,
   onClearSessionNotice,
@@ -96,6 +98,7 @@ export default function PublicAuthViews({
   onRecordActivity,
 }) {
   const initialSlug = readSavedChurchSlug();
+  const cleanUrlResetToken = String(resetToken || "").trim();
 
   // Member Self-Signup via Membership Link (?join_church=...)
   const [memberSignupForm, setMemberSignupForm] = useState(EMPTY_MEMBER_SIGNUP_FORM);
@@ -120,7 +123,7 @@ export default function PublicAuthViews({
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
 
   // Auth / Church Signup / Forgot Password / 2FA state
-  const [authMode, setAuthMode] = useState("login");
+  const [authMode, setAuthMode] = useState(cleanUrlResetToken ? "forgot" : "login");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [churchSlug, setChurchSlug] = useState(initialSlug);
@@ -129,15 +132,30 @@ export default function PublicAuthViews({
   const [twoFactorChallengeToken, setTwoFactorChallengeToken] = useState("");
   const [loginTwoFactorCode, setLoginTwoFactorCode] = useState("");
   const [signupForm, setSignupForm] = useState(EMPTY_SIGNUP_FORM);
+
+  // Forgot & Reset Password state (Brevo link token OR Arkesel SMS OTP)
   const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [forgotChannel, setForgotChannel] = useState("auto"); // "auto" | "email" | "sms"
   const [forgotChurchSlug, setForgotChurchSlug] = useState(initialSlug);
-  const [resetTokenInput, setResetTokenInput] = useState("");
+  const [resetMethod, setResetMethod] = useState(cleanUrlResetToken ? "token" : "sms"); // "token" | "sms"
+  const [resetTokenInput, setResetTokenInput] = useState(cleanUrlResetToken);
+  const [resetIdentifierInput, setResetIdentifierInput] = useState("");
+  const [resetOtpCode, setResetOtpCode] = useState("");
   const [resetNewPassword, setResetNewPassword] = useState("");
   const [forgotMsg, setForgotMsg] = useState("");
+  const [deliveryChannel, setDeliveryChannel] = useState(null);
   const [authError, setAuthError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   const churchSlugInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!cleanUrlResetToken) return;
+    setAuthMode("forgot");
+    setResetMethod("token");
+    setResetTokenInput(cleanUrlResetToken);
+    setAuthError("");
+  }, [cleanUrlResetToken]);
 
   useEffect(() => {
     if (!memberJoinParams?.churchId) return;
@@ -449,11 +467,18 @@ export default function PublicAuthViews({
     e.preventDefault();
     setAuthError("");
     setForgotMsg("");
+    setDeliveryChannel(null);
+
+    const trimmedIdentifier = forgotIdentifier.trim();
     const normalizedSlug = normalizeChurchSlug(forgotChurchSlug);
-    const payload = { identifier: forgotIdentifier.trim() };
+    const payload = {
+      identifier: trimmedIdentifier,
+      channel: forgotChannel,
+    };
     if (normalizedSlug) {
       payload.church_slug = normalizedSlug;
     }
+
     try {
       const data = await fetch(`${apiBaseUrl}/api/auth/forgot-password`, {
         method: "POST",
@@ -464,12 +489,19 @@ export default function PublicAuthViews({
         if (!r.ok) throw new Error(d.detail || "Could not request password reset");
         return d;
       });
-      if (data.reset_token) {
-        setResetTokenInput(data.reset_token);
+
+      const channelUsed = data.delivery_channel || null;
+      setDeliveryChannel(channelUsed);
+      setResetIdentifierInput(trimmedIdentifier);
+      if (channelUsed === "sms") {
+        setResetMethod("sms");
+      } else if (channelUsed === "email") {
+        setResetMethod("token");
       }
+
       setForgotMsg(
         data.message ||
-          "If an active account matches that email or phone, a reset token has been generated."
+          "If an active account matches that email or phone, password reset instructions have been sent."
       );
     } catch (err) {
       setAuthError(err.message);
@@ -480,7 +512,10 @@ export default function PublicAuthViews({
     e.preventDefault();
     setAuthError("");
     setForgotMsg("");
-    const policy = evaluatePasswordPolicy(resetNewPassword, [forgotIdentifier]);
+
+    const hintIdentifier =
+      resetMethod === "token" ? forgotIdentifier : resetIdentifierInput || forgotIdentifier;
+    const policy = evaluatePasswordPolicy(resetNewPassword, [hintIdentifier]);
     if (!policy.valid) {
       setAuthError(
         policy.message ||
@@ -488,22 +523,38 @@ export default function PublicAuthViews({
       );
       return;
     }
+
+    const normalizedSlug = normalizeChurchSlug(forgotChurchSlug);
+    const payload =
+      resetMethod === "token"
+        ? {
+            token: resetTokenInput.trim(),
+            new_password: resetNewPassword,
+          }
+        : {
+            identifier: (resetIdentifierInput || forgotIdentifier).trim(),
+            code: resetOtpCode.trim(),
+            church_slug: normalizedSlug || null,
+            new_password: resetNewPassword,
+          };
+
     try {
       const res = await fetch(`${apiBaseUrl}/api/auth/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          token: resetTokenInput.trim(),
-          new_password: resetNewPassword,
-        }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.detail || "Password reset failed");
       }
       setResetTokenInput("");
+      setResetIdentifierInput("");
+      setResetOtpCode("");
       setResetNewPassword("");
       setForgotIdentifier("");
+      setDeliveryChannel(null);
+      onClearResetToken?.();
       setAuthMode("login");
       setAuthError("");
       setForgotMsg("");
@@ -1024,7 +1075,9 @@ export default function PublicAuthViews({
                       setAuthError("");
                       onClearSessionNotice?.();
                       setForgotMsg("");
+                      setDeliveryChannel(null);
                       setForgotIdentifier(identifier);
+                      setResetIdentifierInput(identifier);
                       setForgotChurchSlug(churchSlug);
                     }}
                     className="text-xs font-medium text-emerald-700 hover:underline"
@@ -1122,35 +1175,64 @@ export default function PublicAuthViews({
                   type="text"
                   required
                   value={forgotIdentifier}
-                  onChange={(e) => setForgotIdentifier(e.target.value)}
+                  onChange={(e) => {
+                    setForgotIdentifier(e.target.value);
+                    setResetIdentifierInput(e.target.value);
+                  }}
                   placeholder="Enter your email or phone number"
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Church Code / Slug (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={forgotChurchSlug}
-                  onChange={(e) => setForgotChurchSlug(e.target.value)}
-                  onBlur={() => setForgotChurchSlug((v) => normalizeChurchSlug(v))}
-                  placeholder="e.g. vineyard-accra"
-                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white font-mono"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Delivery Channel
+                  </label>
+                  <select
+                    value={forgotChannel}
+                    onChange={(e) => setForgotChannel(e.target.value)}
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="auto">Auto (Email / SMS)</option>
+                    <option value="email">Email Link (Brevo)</option>
+                    <option value="sms">SMS OTP (Arkesel)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Church Slug (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={forgotChurchSlug}
+                    onChange={(e) => setForgotChurchSlug(e.target.value)}
+                    onBlur={() => setForgotChurchSlug((v) => normalizeChurchSlug(v))}
+                    placeholder="e.g. vineyard-accra"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white font-mono"
+                  />
+                </div>
               </div>
               <button
                 type="submit"
                 className="w-full bg-emerald-700 text-white rounded-lg py-2 text-xs font-medium hover:bg-emerald-800"
               >
-                Request Reset Token
+                Send Reset Instructions
               </button>
             </form>
 
             {forgotMsg && (
-              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs">
-                {forgotMsg}
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs space-y-1">
+                <p>{forgotMsg}</p>
+                {deliveryChannel === "sms" && (
+                  <p className="font-medium">
+                    Check your SMS for the 6-digit code and enter it below.
+                  </p>
+                )}
+                {deliveryChannel === "email" && (
+                  <p className="font-medium">
+                    Check your inbox for the reset link (or paste its token below).
+                  </p>
+                )}
               </div>
             )}
 
@@ -1158,17 +1240,76 @@ export default function PublicAuthViews({
               onSubmit={handleResetPassword}
               className="space-y-3 pt-3 border-t border-slate-100"
             >
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Reset Token</label>
-                <input
-                  type="text"
-                  required
-                  value={resetTokenInput}
-                  onChange={(e) => setResetTokenInput(e.target.value)}
-                  placeholder="Paste reset token"
-                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
-                />
+              <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setResetMethod("sms")}
+                  className={`rounded-md py-1.5 font-medium ${
+                    resetMethod === "sms"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  SMS OTP Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResetMethod("token")}
+                  className={`rounded-md py-1.5 font-medium ${
+                    resetMethod === "token"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Email Link Token
+                </button>
               </div>
+
+              {resetMethod === "token" ? (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Reset Token</label>
+                  <input
+                    type="text"
+                    required
+                    value={resetTokenInput}
+                    onChange={(e) => setResetTokenInput(e.target.value)}
+                    placeholder="Paste token from email link"
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Email or Phone
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={resetIdentifierInput}
+                      onChange={(e) => setResetIdentifierInput(e.target.value)}
+                      placeholder="+23324..."
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      6-Digit SMS Code
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      maxLength={12}
+                      value={resetOtpCode}
+                      onChange={(e) => setResetOtpCode(e.target.value)}
+                      placeholder="123456"
+                      className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white font-mono tracking-widest"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-700">New Password</label>
                 <PasswordInput
@@ -1183,13 +1324,19 @@ export default function PublicAuthViews({
                 />
                 <PasswordStrengthChecklist
                   password={resetNewPassword}
-                  hints={[forgotIdentifier]}
+                  hints={[
+                    resetMethod === "token"
+                      ? forgotIdentifier
+                      : resetIdentifierInput || forgotIdentifier,
+                  ]}
                 />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => {
+                    setResetTokenInput("");
+                    onClearResetToken?.();
                     setAuthMode("login");
                     setAuthError("");
                   }}
