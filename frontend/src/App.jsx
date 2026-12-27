@@ -2723,16 +2723,34 @@ export default function App() {
     const memberId = String(member?.member_id || member?.id || "");
     if (!memberId) return;
     setMemberMsg("");
-    setViewedMemberReadOnlyDept(Boolean(options?.readOnlyDept));
+    const readOnlyDept = Boolean(options?.readOnlyDept);
+    setViewedMemberReadOnlyDept(readOnlyDept);
     const nameParts = String(member?.full_name || "").trim().split(/\s+/);
     const seedMember = {
       ...member,
       id: memberId,
       first_name: member?.first_name || nameParts[0] || "Member",
       last_name: member?.last_name || nameParts.slice(1).join(" ") || "",
+      dept_role: member?.role || "",
+      dept_is_primary: Boolean(member?.is_primary),
     };
     setViewedMember(seedMember);
-    setViewedMemberDepts([]);
+
+    const fallbackDeptId = member?.department_id || activeWorkspaceDept?.id || "";
+    const fallbackDeptName = member?.department_name || activeWorkspaceDept?.name || "";
+    const fallbackDepts =
+      readOnlyDept && fallbackDeptId
+        ? [
+            {
+              department_id: fallbackDeptId,
+              department_name: fallbackDeptName,
+              role: member?.role || "member",
+              is_primary: Boolean(member?.is_primary),
+            },
+          ]
+        : [];
+    setViewedMemberDepts(fallbackDepts);
+
     try {
       const [detail, depts] = await Promise.all([
         apiFetch(`/api/members/${memberId}`).catch(() => seedMember),
@@ -2743,7 +2761,8 @@ export default function App() {
         merged.qr_payload = `VY-MEM:${merged.id}:${merged.qr_token}`;
       }
       setViewedMember(merged);
-      setViewedMemberDepts(Array.isArray(depts) ? depts : []);
+      const fetchedDepts = Array.isArray(depts) && depts.length > 0 ? depts : fallbackDepts;
+      setViewedMemberDepts(fetchedDepts);
     } catch (err) {
       setMemberMsg(err.message);
     }
@@ -3783,10 +3802,22 @@ export default function App() {
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-semibold text-base text-slate-900">
-                  {viewedMember.first_name || viewedMember.full_name} {viewedMember.last_name || ""}
-                </h3>
-                <p className="text-xs text-slate-600">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-semibold text-base text-slate-900">
+                    {viewedMember.first_name || viewedMember.full_name} {viewedMember.last_name || ""}
+                  </h3>
+                  {viewedMemberReadOnlyDept && viewedMember.dept_role && (
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full border bg-slate-100 text-slate-800 border-slate-200">
+                      {viewedMember.dept_role}
+                    </span>
+                  )}
+                  {viewedMemberReadOnlyDept && viewedMember.dept_is_primary && (
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      Primary
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5">
                   Status: {viewedMember.membership_status || "active"} • Branch:{" "}
                   {branchNameById[String(viewedMember.branch_id)] || "—"}
                 </p>
@@ -3847,6 +3878,11 @@ export default function App() {
                         className="inline-flex items-center gap-1.5 text-xs bg-slate-100 text-slate-800 px-2.5 py-1 rounded-full"
                       >
                         {dept.department_name || dept.name} ({dept.role || "member"})
+                        {dept.is_primary && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            Primary
+                          </span>
+                        )}
                         {canRemoveChip && (
                           <button
                             type="button"
@@ -3955,6 +3991,7 @@ export default function App() {
         </div>
       )}
 
+      {/* Remaining JSX in App.jsx is unchanged */}
       {postModalOpen && (canEditAnnouncements || canManageDeptWorkspace(workspaceDeptId || postDeptId)) && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form

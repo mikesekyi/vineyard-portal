@@ -4,14 +4,6 @@ import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
 import { filterVisibleEvents } from "../utils/eventFilters";
 import EventsTab from "./EventsTab";
 
-function getRoleBadgeStyle(role) {
-  const r = (role || "member").toLowerCase();
-  if (r === "hod") return "bg-emerald-100 text-emerald-900 border-emerald-200";
-  if (r === "assistant_hod") return "bg-teal-100 text-teal-900 border-teal-200";
-  if (r === "coordinator") return "bg-amber-100 text-amber-900 border-amber-200";
-  return "bg-slate-100 text-slate-800 border-slate-200";
-}
-
 function getCauseCurrency(cause, getBranchCurrency) {
   if (typeof getBranchCurrency === "function") {
     return getBranchCurrency(cause?.branch_id, cause?.currency);
@@ -93,8 +85,6 @@ export default function DepartmentsTab({
   const [contribMethod, setContribMethod] = useState("cash");
   const [contribNotes, setContribNotes] = useState("");
   const [submittingContrib, setSubmittingContrib] = useState(false);
-
-  const [unassigningMemberId, setUnassigningMemberId] = useState("");
 
   const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
   const lockedBranchDisplayName = lockedBranchId
@@ -265,18 +255,6 @@ export default function DepartmentsTab({
       onSelectDeptEvent(evId, workspaceDeptObj?.id);
     } else if (typeof eventsTabProps?.onSelectEvent === "function") {
       eventsTabProps.onSelectEvent(evId);
-    }
-  }
-
-  async function handleUnassignMemberFromWorkspace(memberItem) {
-    if (!workspaceDeptObj || typeof onUnassignDeptMember !== "function") return;
-    const mId = String(memberItem.member_id || memberItem.id || "");
-    if (!mId) return;
-    setUnassigningMemberId(mId);
-    try {
-      await onUnassignDeptMember(workspaceDeptObj, memberItem);
-    } finally {
-      setUnassigningMemberId("");
     }
   }
 
@@ -499,7 +477,11 @@ export default function DepartmentsTab({
                 ) : (
                   workspaceMembers.map((m) => {
                     const mId = String(m.member_id || m.id || "");
-                    const isUnassigning = unassigningMemberId === mId;
+                    const modalPayload = {
+                      ...m,
+                      department_id: workspaceDeptObj.id,
+                      department_name: workspaceDeptObj.name,
+                    };
                     return (
                       <div
                         key={`${mId}-${m.role}`}
@@ -509,7 +491,7 @@ export default function DepartmentsTab({
                           {typeof onOpenMemberDetails === "function" ? (
                             <button
                               type="button"
-                              onClick={() => onOpenMemberDetails(m)}
+                              onClick={() => onOpenMemberDetails(modalPayload)}
                               className="font-medium text-slate-900 hover:text-emerald-700 underline-offset-2 hover:underline text-left"
                             >
                               {m.full_name}
@@ -523,39 +505,15 @@ export default function DepartmentsTab({
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${getRoleBadgeStyle(
-                              m.role
-                            )}`}
+                        {typeof onOpenMemberDetails === "function" && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenMemberDetails(modalPayload)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                           >
-                            {m.role}
-                          </span>
-                          {m.is_primary && (
-                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                              Primary
-                            </span>
-                          )}
-                          {typeof onOpenMemberDetails === "function" && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenMemberDetails(m)}
-                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
-                            >
-                              Details
-                            </button>
-                          )}
-                          {canAssignDeptRoles && typeof onUnassignDeptMember === "function" && (
-                            <button
-                              type="button"
-                              disabled={isUnassigning}
-                              onClick={() => handleUnassignMemberFromWorkspace(m)}
-                              className="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium hover:bg-rose-100 disabled:opacity-50"
-                            >
-                              {isUnassigning ? "Removing..." : "Unassign"}
-                            </button>
-                          )}
-                        </div>
+                            Details
+                          </button>
+                        )}
                       </div>
                     );
                   })
