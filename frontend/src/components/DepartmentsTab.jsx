@@ -4,6 +4,8 @@ import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
 import { filterVisibleEvents } from "../utils/eventFilters";
 import EventsTab from "./EventsTab";
 
+const DEPT_LEADER_ROLES = new Set(["hod", "assistant_hod"]);
+
 function getCauseCurrency(cause, getBranchCurrency) {
   if (typeof getBranchCurrency === "function") {
     return getBranchCurrency(cause?.branch_id, cause?.currency);
@@ -118,6 +120,17 @@ export default function DepartmentsTab({
       ? canManageDeptWorkspace(workspaceDeptObj.id)
       : Boolean(isGlobalAdmin || leaderDeptIds.has(String(workspaceDeptObj.id)))
     : Boolean(isGlobalAdmin || isAnyDeptLeader);
+
+  const canViewMemberDetails = useMemo(() => {
+    if (!workspaceDeptObj) return false;
+    if (Boolean(isGlobalAdmin)) return true;
+    const deptIdStr = String(workspaceDeptObj.id);
+    if (leaderDeptIds instanceof Set && leaderDeptIds.has(deptIdStr)) return true;
+    const wsRole = String(deptWorkspace?.current_user_dept_role || "")
+      .trim()
+      .toLowerCase();
+    return DEPT_LEADER_ROLES.has(wsRole);
+  }, [workspaceDeptObj, isGlobalAdmin, leaderDeptIds, deptWorkspace?.current_user_dept_role]);
 
   const workspaceMembers = useMemo(() => {
     if (!workspaceDeptObj) return [];
@@ -488,7 +501,7 @@ export default function DepartmentsTab({
                         className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
                       >
                         <div>
-                          {typeof onOpenMemberDetails === "function" ? (
+                          {canViewMemberDetails && typeof onOpenMemberDetails === "function" ? (
                             <button
                               type="button"
                               onClick={() => onOpenMemberDetails(modalPayload)}
@@ -505,7 +518,7 @@ export default function DepartmentsTab({
                             </span>
                           )}
                         </div>
-                        {typeof onOpenMemberDetails === "function" && (
+                        {canViewMemberDetails && typeof onOpenMemberDetails === "function" && (
                           <button
                             type="button"
                             onClick={() => onOpenMemberDetails(modalPayload)}

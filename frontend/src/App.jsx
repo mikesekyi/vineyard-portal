@@ -3657,6 +3657,23 @@ export default function App() {
     return departments.find((d) => String(d.id) === String(workspaceDeptId)) || null;
   }, [workspaceDeptId, deptWorkspace, departments]);
 
+  const canViewWorkspaceMemberDetails = useMemo(() => {
+    const deptIdStr = String(workspaceDeptId || activeWorkspaceDept?.id || "");
+    if (!deptIdStr) return false;
+    if (Boolean(isGlobalAdmin)) return true;
+    if (leaderDeptIds instanceof Set && leaderDeptIds.has(deptIdStr)) return true;
+    const wsRole = String(deptWorkspace?.current_user_dept_role || "")
+      .trim()
+      .toLowerCase();
+    return DEPT_LEADER_ROLES.has(wsRole);
+  }, [
+    workspaceDeptId,
+    activeWorkspaceDept?.id,
+    isGlobalAdmin,
+    leaderDeptIds,
+    deptWorkspace?.current_user_dept_role,
+  ]);
+
   const navItems = useMemo(() => {
     const pinnedOrder = new Map([
       ["overview", 0],
@@ -3777,6 +3794,10 @@ export default function App() {
     (viewedMemberIdStr ? inactiveReasons[viewedMemberIdStr] : "");
   const isViewedMemberInactive =
     (viewedMember?.membership_status || "active").toLowerCase() === "inactive";
+  const canShowViewedMemberModal =
+    viewedMember &&
+    activeTab !== "members" &&
+    (!viewedMemberReadOnlyDept || canViewWorkspaceMemberDetails);
 
   return (
     <div className="vy-theme-neutral min-h-screen bg-slate-50 text-slate-900">
@@ -3864,7 +3885,7 @@ export default function App() {
       </header>
 
       {/* Member Details Modal (accessible from Departmental Workspace & any tab) */}
-      {viewedMember && activeTab !== "members" && (
+      {canShowViewedMemberModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
@@ -4635,8 +4656,10 @@ export default function App() {
               deptMsg={deptMsg}
               onEnterWorkspace={handleEnterDepartmentWorkspace}
               onExitWorkspace={handleExitDepartmentWorkspace}
-              onOpenMemberDetails={(member) =>
-                handleViewMemberDetails(member, { readOnlyDept: true })
+              onOpenMemberDetails={
+                canViewWorkspaceMemberDetails
+                  ? (member) => handleViewMemberDetails(member, { readOnlyDept: true })
+                  : null
               }
               onOpenCreateEventModal={openCreateEventModal}
               onOpenCreateAnnouncementModal={openNewPostModal}
