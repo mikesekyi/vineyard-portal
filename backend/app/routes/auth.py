@@ -232,6 +232,27 @@ def _resolve_church_for_auth(
     return None
 
 
+def _resolve_church_and_branch_names_for_user(
+    db: Session,
+    user: User,
+) -> tuple[Optional[str], Optional[str]]:
+    church = db.scalar(select(Church).where(Church.id == user.church_id))
+    branch = (
+        db.scalar(
+            select(Branch).where(
+                Branch.id == user.branch_id,
+                Branch.church_id == user.church_id,
+            )
+        )
+        if user.branch_id is not None
+        else None
+    )
+    return (
+        church.name if church and church.name else None,
+        branch.name if branch and branch.name else None,
+    )
+
+
 def _find_users_by_identifier(
     db: Session,
     identifier: str,
@@ -486,10 +507,12 @@ def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(g
     db.refresh(member)
 
     send_member_invite_via_brevo(
-        member_name=f"{member.first_name} {member.last_name}",
+        member_name=f"{member.first_name} {member.last_name}".strip(),
         invite_url=invite_url,
         email=member.email,
         phone=member.phone,
+        church_name=church.name,
+        branch_name=branch.name,
     )
 
     return {
@@ -847,6 +870,7 @@ def forgot_password(
     if user is not None:
         channel = _select_reset_channel(payload.channel, identifier, user)
         now = datetime.now(timezone.utc)
+        church_name, branch_name = _resolve_church_and_branch_names_for_user(db, user)
 
         if channel == "sms" and user.phone:
             otp_code = _generate_numeric_otp(6)
@@ -891,6 +915,8 @@ def forgot_password(
                     code=otp_code,
                     expires_minutes=SMS_OTP_EXPIRE_MINUTES,
                     member_name=user.full_name or "Member",
+                    church_name=church_name,
+                    branch_name=branch_name,
                 )
                 if sent:
                     delivered_channel = "sms"
@@ -939,6 +965,8 @@ def forgot_password(
                     reset_url=reset_url,
                     email=user.email,
                     phone=None,
+                    church_name=church_name,
+                    branch_name=branch_name,
                 )
                 if isinstance(delivery, dict) and delivery.get("email"):
                     delivered_channel = "email"

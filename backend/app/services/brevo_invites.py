@@ -46,6 +46,21 @@ def _parse_whatsapp_template_id(raw_value: str) -> Optional[int]:
         return None
 
 
+def _format_portal_label(
+    church_name: Optional[str] = None,
+    branch_name: Optional[str] = None,
+) -> str:
+    clean_church = (church_name or "").strip()
+    clean_branch = (branch_name or "").strip()
+    if clean_church and clean_branch:
+        return f"{clean_church} ({clean_branch})"
+    if clean_church:
+        return clean_church
+    if clean_branch:
+        return clean_branch
+    return "VineYard"
+
+
 def _post_json(
     client: httpx.Client,
     *,
@@ -101,6 +116,8 @@ def send_auth_link_via_brevo(
     action_url: str,
     email: Optional[str] = None,
     phone: Optional[str] = None,
+    church_name: Optional[str] = None,
+    branch_name: Optional[str] = None,
 ) -> dict[str, bool]:
     api_key = os.getenv("BREVO_API_KEY", "").strip()
     sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
@@ -122,26 +139,33 @@ def send_auth_link_via_brevo(
     enabled = _parse_enabled_channels()
     sent = {"email": False, "sms": False, "whatsapp": False}
 
+    portal_label = _format_portal_label(church_name, branch_name)
+    display_name = (recipient_name or "Member").strip()
     is_reset = purpose == "password_reset"
+
     subject = (
-        "Reset Your VineYard Member Portal Password"
+        f"Reset Your {portal_label} Member Portal Password"
         if is_reset
-        else "Activate Your VineYard Member Portal Account"
+        else f"Activate Your {portal_label} Member Portal Account"
     )
     cta_label = "Reset Your Password" if is_reset else "Set Your Portal Password"
     intro_line = (
-        "We received a request to reset your password."
+        f"We received a request to reset the password for your {portal_label} member portal."
         if is_reset
-        else "Your member portal account has been created. Set your password to access your portal and QR pass:"
+        else f"set your password to access your {portal_label} member portal:"
     )
     sms_text = (
-        f"VineYard: Reset your password here: {action_url}"
+        f"VineYard: Reset your {portal_label} member portal password here: {action_url}"
         if is_reset
-        else f"VineYard: Hi {recipient_name}, set your password: {action_url}"
+        else (
+            f"Hi {display_name}, set your password to access your "
+            f"{portal_label} member portal: {action_url}"
+        )
     )
 
     e164_phone = _normalize_gh_e164(phone)
-    safe_name = html.escape(recipient_name or "Member")
+    safe_name = html.escape(display_name)
+    safe_portal_label = html.escape(portal_label)
     safe_url = html.escape(action_url, quote=True)
 
     with httpx.Client(timeout=10.0) as client:
@@ -157,13 +181,25 @@ def send_auth_link_via_brevo(
                     "Content-Type": "application/json",
                     "Accept": "application/json",
                 }
+                email_body_line = (
+                    f"<p>{html.escape(intro_line)}</p>"
+                    if is_reset
+                    else (
+                        f"<p>Hi {safe_name}, set your password to access your "
+                        f"<strong>{safe_portal_label}</strong> member portal:</p>"
+                    )
+                )
+                email_greeting = "" if not is_reset else f"<p>Hello {safe_name},</p>"
                 email_payload = {
-                    "sender": {"name": sender_name, "email": sender_email},
-                    "to": [{"email": email.strip(), "name": recipient_name or "Member"}],
+                    "sender": {
+                        "name": (church_name or sender_name or "The VineYard").strip(),
+                        "email": sender_email,
+                    },
+                    "to": [{"email": email.strip(), "name": display_name}],
                     "subject": subject,
                     "htmlContent": (
-                        f"<p>Hello {safe_name},</p>"
-                        f"<p>{html.escape(intro_line)}</p>"
+                        f"{email_greeting}"
+                        f"{email_body_line}"
                         f'<p><a href="{safe_url}">{html.escape(cta_label)}</a></p>'
                     ),
                 }
@@ -249,7 +285,10 @@ def send_auth_link_via_brevo(
                     "contactNumbers": [e164_phone.lstrip("+")],
                     "templateId": whatsapp_template_id,
                     "params": {
-                        "NAME": recipient_name or "Member",
+                        "NAME": display_name,
+                        "CHURCH_NAME": (church_name or "").strip(),
+                        "BRANCH_NAME": (branch_name or "").strip(),
+                        "PORTAL_LABEL": portal_label,
                         "INVITE_URL": action_url,
                         "ACTION_URL": action_url,
                         "PURPOSE": purpose,
@@ -275,6 +314,8 @@ def send_member_invite_via_brevo(
     invite_url: str,
     email: Optional[str] = None,
     phone: Optional[str] = None,
+    church_name: Optional[str] = None,
+    branch_name: Optional[str] = None,
 ) -> dict[str, bool]:
     return send_auth_link_via_brevo(
         purpose="member_invite",
@@ -282,6 +323,8 @@ def send_member_invite_via_brevo(
         action_url=invite_url,
         email=email,
         phone=phone,
+        church_name=church_name,
+        branch_name=branch_name,
     )
 
 
@@ -291,6 +334,8 @@ def send_password_reset_via_brevo(
     reset_url: str,
     email: Optional[str] = None,
     phone: Optional[str] = None,
+    church_name: Optional[str] = None,
+    branch_name: Optional[str] = None,
 ) -> dict[str, bool]:
     return send_auth_link_via_brevo(
         purpose="password_reset",
@@ -298,6 +343,8 @@ def send_password_reset_via_brevo(
         action_url=reset_url,
         email=email,
         phone=phone,
+        church_name=church_name,
+        branch_name=branch_name,
     )
 
 
@@ -307,6 +354,8 @@ def send_password_reset_otp_via_arkesel(
     code: str,
     expires_minutes: int = 15,
     member_name: str = "Member",
+    church_name: Optional[str] = None,
+    branch_name: Optional[str] = None,
 ) -> bool:
     e164_phone = _normalize_gh_e164(phone)
     if not e164_phone:
@@ -323,8 +372,9 @@ def send_password_reset_otp_via_arkesel(
         or os.getenv("BREVO_SMS_SENDER")
         or "VineYard"
     ).strip()[:11]
+    portal_label = _format_portal_label(church_name, branch_name)
     message = (
-        f"VineYard: Hi {member_name}, your password reset code is {code}. "
+        f"{portal_label}: Hi {member_name}, your password reset code is {code}. "
         f"It expires in {expires_minutes} minutes."
     )
 

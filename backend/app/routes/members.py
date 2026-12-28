@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
 from app.models.audit import AuditLog
-from app.models.church import Branch, Role
+from app.models.church import Branch, Church, Role
 from app.models.member import Department, FamilyGroup, Member, MemberDepartment
 from app.models.member_invite import MemberInvite
 from app.models.user import AuthToken, User
@@ -91,12 +91,37 @@ def _normalize_phone_digits(raw_phone: str) -> str:
     return digits
 
 
+def _resolve_church_and_branch_names(
+    db: Session,
+    *,
+    church_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+) -> tuple[str | None, str | None]:
+    church = db.scalar(select(Church).where(Church.id == church_id))
+    branch = (
+        db.scalar(
+            select(Branch).where(
+                Branch.id == branch_id,
+                Branch.church_id == church_id,
+            )
+        )
+        if branch_id is not None
+        else None
+    )
+    return (
+        church.name if church and church.name else None,
+        branch.name if branch and branch.name else None,
+    )
+
+
 def _dispatch_member_invite(
     *,
     member_name: str,
     invite_url: str,
     email: str | None,
     phone: str | None,
+    church_name: str | None = None,
+    branch_name: str | None = None,
 ) -> dict[str, bool]:
     try:
         delivery = send_member_invite_via_brevo(
@@ -104,6 +129,8 @@ def _dispatch_member_invite(
             invite_url=invite_url,
             email=email,
             phone=phone,
+            church_name=church_name,
+            branch_name=branch_name,
         )
         if isinstance(delivery, dict):
             return {
@@ -486,11 +513,18 @@ def _issue_and_send_member_invite(
         )
     )
 
+    church_name, branch_name = _resolve_church_and_branch_names(
+        db,
+        church_id=actor_user.church_id,
+        branch_id=member.branch_id,
+    )
     delivery = _dispatch_member_invite(
         member_name=f"{member.first_name} {member.last_name}".strip(),
         invite_url=invite_url,
         email=member.email,
         phone=member.phone,
+        church_name=church_name,
+        branch_name=branch_name,
     )
 
     return {
@@ -751,6 +785,9 @@ def import_members_from_csv(
         )
 
     effective_branch_id = get_effective_branch_id(db, current_user)
+    church_row = db.scalar(select(Church).where(Church.id == current_user.church_id))
+    church_name = church_row.name if church_row and church_row.name else None
+
     church_branches = list(
         db.scalars(select(Branch).where(Branch.church_id == current_user.church_id)).all()
     )
@@ -1015,6 +1052,8 @@ def import_members_from_csv(
                         invite_url=invite_url,
                         email=clean_email,
                         phone=phone,
+                        church_name=church_name,
+                        branch_name=target_branch.name,
                     )
 
         serialized = _serialize_member(member)
@@ -1290,11 +1329,18 @@ def create_member(
     _attach_invite_context(db, [member], current_user.church_id)
 
     if invite_url:
+        church_name, branch_name = _resolve_church_and_branch_names(
+            db,
+            church_id=current_user.church_id,
+            branch_id=member.branch_id,
+        )
         delivery = _dispatch_member_invite(
             member_name=f"{member.first_name} {member.last_name}".strip(),
             invite_url=invite_url,
             email=member.email,
             phone=member.phone,
+            church_name=church_name,
+            branch_name=branch_name,
         )
         setattr(member, "invite_url", invite_url)
         setattr(member, "invite_delivery", delivery)
