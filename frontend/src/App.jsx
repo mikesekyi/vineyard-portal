@@ -366,10 +366,14 @@ export default function App() {
   const [inviteToken, setInviteToken] = useState(() => initialInviteToken);
   const [resetToken, setResetToken] = useState(() => initialResetToken);
 
-  const [token, setToken] = useState(() => localStorage.getItem("vy_access_token") || "");
-  const [refreshToken, setRefreshToken] = useState(
-    () => localStorage.getItem("vy_refresh_token") || ""
-  );
+  const [token, setToken] = useState(() => {
+    try {
+      localStorage.removeItem("vy_refresh_token");
+      return localStorage.getItem("vy_access_token") || "";
+    } catch {
+      return "";
+    }
+  });
   const [sessionNotice, setSessionNotice] = useState("");
   const [isTabLoading, setIsTabLoading] = useState(false);
 
@@ -378,6 +382,8 @@ export default function App() {
   );
   const refreshPromiseRef = useRef(null);
   const initialBranchInitializedRef = useRef(false);
+  const sessionBootstrapKeyRef = useRef("");
+  const lastTabLoadKeyRef = useRef("");
 
   const recordUserActivity = useCallback(() => {
     const now = Date.now();
@@ -944,13 +950,12 @@ export default function App() {
 
   async function clearSessionState({ notice = "" } = {}) {
     try {
-      if (refreshToken) {
-        await fetch(`${API_BASE}/api/auth/logout`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-      }
+      await fetch(`${API_BASE}/api/auth/logout`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
     } catch {
       // ignore network logout error
     }
@@ -959,8 +964,9 @@ export default function App() {
     localStorage.removeItem("vy_active_tab");
     localStorage.removeItem("vy_last_activity");
     initialBranchInitializedRef.current = false;
+    sessionBootstrapKeyRef.current = "";
+    lastTabLoadKeyRef.current = "";
     setToken("");
-    setRefreshToken("");
     setMe(null);
     setMyProfile(null);
     setMemberPortalSummary(null);
@@ -1008,11 +1014,11 @@ export default function App() {
   }
 
   async function refreshSessionTokens() {
-    if (!refreshToken) return null;
     const res = await fetch(`${API_BASE}/api/auth/refresh`, {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
+      body: JSON.stringify({}),
     });
     if (!res.ok) {
       throw new Error("Session expired");
@@ -1022,15 +1028,10 @@ export default function App() {
       localStorage.setItem("vy_access_token", data.access_token);
       setToken(data.access_token);
     }
-    if (data?.refresh_token) {
-      localStorage.setItem("vy_refresh_token", data.refresh_token);
-      setRefreshToken(data.refresh_token);
-    }
     return data?.access_token || null;
   }
 
   async function getFreshAccessToken() {
-    if (!refreshToken) return null;
     if (!refreshPromiseRef.current) {
       refreshPromiseRef.current = (async () => {
         try {
@@ -1049,6 +1050,7 @@ export default function App() {
       const { _overrideToken, ...fetchOptions } = options;
 
       const res = await fetch(`${API_BASE}${path}`, {
+        credentials: "include",
         ...fetchOptions,
         headers: {
           "Content-Type": "application/json",
@@ -1057,7 +1059,7 @@ export default function App() {
         },
       });
 
-      if (res.status === 401 && retry && refreshToken) {
+      if (res.status === 401 && retry) {
         const idleMs = Date.now() - lastActivityRef.current;
         if (idleMs >= IDLE_TIMEOUT_MS) {
           await clearSessionState({
@@ -1086,7 +1088,7 @@ export default function App() {
       }
       return data;
     },
-    [token, refreshToken]
+    [token]
   );
 
   useEffect(() => {
@@ -1128,13 +1130,15 @@ export default function App() {
         window.removeEventListener(ev, onActivity);
       }
     };
-  }, [token, refreshToken, recordUserActivity]);
+  }, [token, recordUserActivity]);
 
   function applySessionTokens(data) {
     setSessionNotice("");
     setInviteToken("");
     setResetToken("");
     initialBranchInitializedRef.current = false;
+    sessionBootstrapKeyRef.current = "";
+    lastTabLoadKeyRef.current = "";
     recordUserActivity();
 
     const incomingChurchId = data?.user?.church_id ? String(data.user.church_id) : "";
@@ -1164,9 +1168,8 @@ export default function App() {
 
     const resolvedSlug = syncLastChurchSlug(data?.user?.church_slug);
     localStorage.setItem("vy_access_token", data.access_token);
-    if (data.refresh_token) localStorage.setItem("vy_refresh_token", data.refresh_token);
+    localStorage.removeItem("vy_refresh_token");
     setToken(data.access_token);
-    setRefreshToken(data.refresh_token || "");
     if (data.user) {
       setMe(resolvedSlug ? { ...data.user, church_slug: resolvedSlug } : data.user);
     }
@@ -1552,6 +1555,7 @@ export default function App() {
     setMemberMsg("");
     try {
       const res = await fetch(`${API_BASE}/api/members/import-template`, {
+        credentials: "include",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error(`Template download failed (${res.status})`);
@@ -2339,6 +2343,10 @@ export default function App() {
       }
     }
 
+    const activeBrKey = isBranchScopedUser ? scopedBranchId : cleanBranch;
+    const meId = me?.id || me?.user_id || jwtClaims.sub || "";
+    lastTabLoadKeyRef.current = `${token}::${meId}::${activeTab}::${activeBrKey}`;
+
     const tasks = [loadTruancyMembers(null, cleanBranch)];
     if (activeTab === "overview") {
       tasks.push(loadOverviewData(cleanBranch));
@@ -2424,6 +2432,7 @@ export default function App() {
       await loadUsers();
       const currentUserId = me?.id || me?.user_id;
       if (currentUserId && String(currentUserId) === String(selectedUserId)) {
+        sessionBootstrapKeyRef.current = "";
         await loadSessionAndData();
       }
     } catch (err) {
@@ -2433,6 +2442,9 @@ export default function App() {
 
   async function loadSessionAndData() {
     if (!token) return;
+    if (sessionBootstrapKeyRef.current === token) return;
+    sessionBootstrapKeyRef.current = token;
+
     try {
       const profile = await apiFetch("/api/auth/me");
       const resolvedSlug = syncLastChurchSlug(profile?.church_slug);
@@ -2454,7 +2466,7 @@ export default function App() {
 
       const canFetchDeptList = hasDeptViewPermission(hydratedProfile, resolvedRole);
 
-      const [rolesData, branchesData, churchData, deptData, postsData, memberSelf, mySumData] =
+      const [rolesData, branchesData, churchData, deptData, memberSelf, mySumData] =
         await Promise.all([
           apiFetch("/api/roles").catch(() => []),
           apiFetch("/api/branches").catch(() => []),
@@ -2462,9 +2474,6 @@ export default function App() {
           canFetchDeptList || resolvedRole === "member"
             ? apiFetch("/api/departments").catch(() => [])
             : Promise.resolve([]),
-          apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`).catch(
-            () => []
-          ),
           apiFetch("/api/me/member").catch(() => null),
           apiFetch("/api/me/summary").catch(() => null),
         ]);
@@ -2475,7 +2484,6 @@ export default function App() {
       setRoles(roleList);
       setBranches(branchList);
       setDepartments(deptList);
-      setAnnouncements(Array.isArray(postsData) ? postsData : []);
       if (mySumData) setMemberPortalSummary(mySumData);
       if (memberSelf) {
         if (!memberSelf.qr_payload && memberSelf.id && memberSelf.qr_token) {
@@ -2540,25 +2548,50 @@ export default function App() {
         }
       }
     } catch (err) {
+      sessionBootstrapKeyRef.current = "";
       setMemberMsg(err.message);
     }
   }
 
-  useEffect(() => {
-    loadSessionAndData();
-  }, [token, categoryFilter]);
-
+  // 1. Bootstrap session data once per token
   useEffect(() => {
     if (!token) return;
+    loadSessionAndData();
+  }, [token]);
+
+  // 2. Fetch announcements independently when token or categoryFilter changes
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`)
+      .then((postsData) => {
+        if (!cancelled && Array.isArray(postsData)) {
+          setAnnouncements(postsData);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token, categoryFilter, apiFetch]);
+
+  const meId = useMemo(
+    () => String(me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id || ""),
+    [me, jwtClaims]
+  );
+
+  // 3. Load active tab data once per (token, meId, activeTab, effectiveSelectedBranchId)
+  useEffect(() => {
+    if (!token || !meId) return;
+    const loadKey = `${token}::${meId}::${activeTab}::${effectiveSelectedBranchId}`;
+    if (lastTabLoadKeyRef.current === loadKey) return;
+    lastTabLoadKeyRef.current = loadKey;
+
     let cancelled = false;
     async function runTabLoad() {
       setIsTabLoading(true);
       try {
-        const activeBr = isBranchScopedUser
-          ? scopedBranchId
-          : canSwitchDashboardBranches
-          ? overviewBranchFilter
-          : "";
+        const activeBr = effectiveSelectedBranchId;
         if (activeTab === "my_profile") await loadMyProfile();
         else if (activeTab === "members") {
           await loadMembers(activeBr);
@@ -2604,15 +2637,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [
-    token,
-    activeTab,
-    me,
-    memberBranchFilter,
-    memberStatusFilter,
-    reportType,
-    overviewBranchFilter,
-  ]);
+  }, [token, meId, activeTab, effectiveSelectedBranchId]);
 
   async function handleSecurityChangePassword({ current_password, new_password }) {
     await apiFetch("/api/auth/change-password", {
@@ -2642,6 +2667,42 @@ export default function App() {
     });
     setMe((prev) => (prev ? { ...prev, totp_enabled: Boolean(res?.enabled) } : prev));
     return res;
+  }
+
+  async function handleListPasskeys() {
+    const rows = await apiFetch("/api/auth/passkeys");
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  async function handleStartPasskeyRegistration(deviceLabel = "") {
+    return apiFetch("/api/auth/passkey/register/options", {
+      method: "POST",
+      body: JSON.stringify({
+        device_label: deviceLabel ? String(deviceLabel).trim() : null,
+      }),
+    });
+  }
+
+  async function handleVerifyPasskeyRegistration({
+    challenge_id,
+    device_label,
+    credential,
+  }) {
+    return apiFetch("/api/auth/passkey/register/verify", {
+      method: "POST",
+      body: JSON.stringify({
+        challenge_id: challenge_id || null,
+        device_label: device_label ? String(device_label).trim() : null,
+        credential,
+      }),
+    });
+  }
+
+  async function handleDeletePasskey(passkeyId) {
+    if (!passkeyId) return;
+    await apiFetch(`/api/auth/passkeys/${encodeURIComponent(String(passkeyId))}`, {
+      method: "DELETE",
+    });
   }
 
   async function handleCopyText(text, label = "Link") {
@@ -3347,6 +3408,7 @@ export default function App() {
     setReportMsg("");
     try {
       const res = await fetch(`${API_BASE}${path}`, {
+        credentials: "include",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error(`Export failed (${res.status})`);
@@ -3381,6 +3443,7 @@ export default function App() {
       setNewRoleName("");
       setNewRoleDesc("");
       setRoleStatusMsg(`Created custom role "${created.name}".`);
+      sessionBootstrapKeyRef.current = "";
       await loadSessionAndData();
       setSelectedRoleId(String(created.id));
     } catch (err) {
@@ -3410,6 +3473,7 @@ export default function App() {
         }),
       });
       setRoleStatusMsg("Role permissions updated.");
+      sessionBootstrapKeyRef.current = "";
       await loadSessionAndData();
     } catch (err) {
       setRoleStatusMsg(err.message);
@@ -3513,7 +3577,10 @@ export default function App() {
         setFeedMsg("Announcement published.");
       }
       closePostModal();
-      await loadSessionAndData();
+      const postsData = await apiFetch(
+        `/api/announcements?category=${encodeURIComponent(categoryFilter)}`
+      ).catch(() => []);
+      if (Array.isArray(postsData)) setAnnouncements(postsData);
       if (effectiveDeptId && workspaceDeptId) {
         setDeptMsg(
           editingPostId ? "Department announcement updated." : "Department announcement published."
@@ -3991,7 +4058,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Remaining JSX in App.jsx is unchanged */}
       {postModalOpen && (canEditAnnouncements || canManageDeptWorkspace(workspaceDeptId || postDeptId)) && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
@@ -5274,6 +5340,10 @@ export default function App() {
                   onStartTotpSetup={handleStartTotpSetup}
                   onVerifyTotpSetup={handleVerifyTotpSetup}
                   onDisableTotp={handleDisableTotp}
+                  onListPasskeys={handleListPasskeys}
+                  onStartPasskeyRegistration={handleStartPasskeyRegistration}
+                  onVerifyPasskeyRegistration={handleVerifyPasskeyRegistration}
+                  onDeletePasskey={handleDeletePasskey}
                 />
               )}
             </section>

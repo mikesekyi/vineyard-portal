@@ -41,8 +41,12 @@ def get_current_user(
 
     try:
         payload = decode_access_token(credentials.credentials)
-        user_id = uuid.UUID(payload["sub"])
-    except (ValueError, KeyError, TypeError):
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid token payload")
+        if payload.get("type") not in (None, "access"):
+            raise ValueError("Invalid token type")
+        user_id = uuid.UUID(str(payload["sub"]))
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired access token",
@@ -75,6 +79,12 @@ def require_writable_church_subscription(
             detail="Church not found",
         )
 
+    if getattr(church, "status", "active") != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Church account is inactive.",
+        )
+
     if bool(getattr(church, "is_exempt", False)):
         return church
 
@@ -86,7 +96,11 @@ def require_writable_church_subscription(
         )
 
     cycle_end = _parse_iso_date(getattr(church, "billing_cycle_end", None))
-    if cycle_end is not None and date.today() > cycle_end and billing_status in {"trialing", "past_due"}:
+    if (
+        cycle_end is not None
+        and date.today() > cycle_end
+        and billing_status in {"trialing", "past_due"}
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Trial or billing cycle has ended without payment. Subscription requires renewal.",
@@ -95,8 +109,8 @@ def require_writable_church_subscription(
     return church
 
 
-def require_roles(*allowed_role_names: str) -> Callable[[User, Session], User]:
-    normalized = {name.strip().lower() for name in allowed_role_names}
+def require_roles(*allowed_role_names: str) -> Callable[..., User]:
+    normalized = {name.strip().lower() for name in allowed_role_names if name and name.strip()}
 
     def _check_role(
         current_user: User = Depends(get_current_user),
@@ -113,7 +127,7 @@ def require_roles(*allowed_role_names: str) -> Callable[[User, Session], User]:
     return _check_role
 
 
-def require_permissions(*required_permissions: str) -> Callable[[User, Session], User]:
+def require_permissions(*required_permissions: str) -> Callable[..., User]:
     required = {perm.strip() for perm in required_permissions if perm and perm.strip()}
 
     def _check_permissions(

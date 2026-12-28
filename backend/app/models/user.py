@@ -3,6 +3,7 @@ from typing import Optional
 import uuid
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -87,3 +88,55 @@ class AuthToken(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserPasskey(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "user_passkeys"
+    __table_args__ = (
+        UniqueConstraint("credential_id", name="uq_user_passkeys_credential_id"),
+        ForeignKeyConstraint(
+            ["user_id", "church_id"],
+            ["users.id", "users.church_id"],
+            name="fk_user_passkeys_user_church",
+            ondelete="CASCADE",
+        ),
+        Index("ix_user_passkeys_church_user", "church_id", "user_id"),
+    )
+
+    church_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("churches.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    credential_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    public_key: Mapped[Text] = mapped_column(Text, nullable=False)
+    sign_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    transports: Mapped[Optional[list[str]]] = mapped_column(JSONB, nullable=True)
+    device_label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    authenticator_attachment: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WebAuthnChallenge(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    __tablename__ = "webauthn_challenges"
+    __table_args__ = (
+        Index("ix_webauthn_challenges_expires_at", "expires_at"),
+        Index("ix_webauthn_challenges_user_purpose", "user_id", "purpose"),
+    )
+
+    church_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("churches.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    purpose: Mapped[str] = mapped_column(String(24), nullable=False)  # "registration" | "authentication"
+    challenge: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

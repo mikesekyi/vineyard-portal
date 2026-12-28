@@ -7,6 +7,8 @@ from jose import JWTError, jwt
 
 from app.core.config import settings
 
+RESERVED_CLAIMS = {"sub", "type", "iat", "nbf", "exp", "church_id", "branch_id", "role_id"}
+
 
 def create_access_token(
     subject: str,
@@ -17,17 +19,25 @@ def create_access_token(
 ) -> tuple[str, datetime]:
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    payload: dict[str, Any] = {
-        "sub": subject,
-        "church_id": church_id,
-        "branch_id": branch_id,
-        "role_id": role_id,
-        "type": "access",
-        "iat": int(now.timestamp()),
-        "exp": expires_at,
-    }
+    payload: dict[str, Any] = {}
+
     if extra_claims:
-        payload.update(extra_claims)
+        for key, value in extra_claims.items():
+            if key not in RESERVED_CLAIMS:
+                payload[key] = value
+
+    payload.update(
+        {
+            "sub": subject,
+            "church_id": church_id,
+            "branch_id": branch_id,
+            "role_id": role_id,
+            "type": "access",
+            "iat": int(now.timestamp()),
+            "nbf": int(now.timestamp()),
+            "exp": expires_at,
+        }
+    )
 
     token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
     return token, expires_at

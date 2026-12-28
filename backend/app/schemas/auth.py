@@ -19,7 +19,7 @@ class LoginRequest(BaseModel):
 
 
 class RefreshTokenRequest(BaseModel):
-    refresh_token: str = Field(..., min_length=1)
+    refresh_token: Optional[str] = Field(default=None, min_length=1)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -80,7 +80,9 @@ class ResetPasswordRequest(BaseModel):
     @model_validator(mode="after")
     def validate_reset_credential(self) -> "ResetPasswordRequest":
         has_token = bool(self.token and self.token.strip())
-        has_code_pair = bool(self.code and self.code.strip() and self.identifier and self.identifier.strip())
+        has_code_pair = bool(
+            self.code and self.code.strip() and self.identifier and self.identifier.strip()
+        )
         if not has_token and not has_code_pair:
             raise ValueError(
                 "Provide either a reset token (email link) or both identifier and code (SMS OTP)."
@@ -106,7 +108,7 @@ class UserProfileResponse(BaseModel):
 
 class TokenResponse(BaseModel):
     access_token: str
-    refresh_token: str
+    refresh_token: Optional[str] = None
     token_type: str = "bearer"
     expires_in: int
     user: UserProfileResponse

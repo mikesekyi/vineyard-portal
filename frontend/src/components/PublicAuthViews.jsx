@@ -56,6 +56,85 @@ function saveChurchSlug(slug) {
   }
 }
 
+function isSafeHttpOrRelativeUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith("/")) return true;
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isWebAuthnSupported() {
+  return (
+    typeof window !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    Boolean(window.PublicKeyCredential && navigator.credentials?.get)
+  );
+}
+
+function base64UrlToArrayBuffer(base64Url) {
+  const padded = String(base64Url || "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(String(base64Url || "").length / 4) * 4, "=");
+  const binary = window.atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+function arrayBufferToBase64Url(buffer) {
+  if (!buffer) return "";
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window
+    .btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function prepareRequestOptions(rawOptions) {
+  const opts = rawOptions?.publicKey ? rawOptions.publicKey : rawOptions || {};
+  return {
+    ...opts,
+    challenge: base64UrlToArrayBuffer(opts.challenge),
+    allowCredentials: Array.isArray(opts.allowCredentials)
+      ? opts.allowCredentials.map((cred) => ({
+          ...cred,
+          id: base64UrlToArrayBuffer(cred.id),
+        }))
+      : undefined,
+  };
+}
+
+function serializeAssertion(credential) {
+  const response = credential.response;
+  return {
+    id: credential.id,
+    rawId: arrayBufferToBase64Url(credential.rawId),
+    type: credential.type,
+    authenticatorAttachment: credential.authenticatorAttachment || null,
+    response: {
+      clientDataJSON: arrayBufferToBase64Url(response.clientDataJSON),
+      authenticatorData: arrayBufferToBase64Url(response.authenticatorData),
+      signature: arrayBufferToBase64Url(response.signature),
+      userHandle: response.userHandle
+        ? arrayBufferToBase64Url(response.userHandle)
+        : null,
+    },
+  };
+}
+
 function SpinnerIcon({ className = "w-4 h-4" }) {
   return (
     <svg
@@ -81,6 +160,36 @@ function SpinnerIcon({ className = "w-4 h-4" }) {
   );
 }
 
+function FingerprintIcon({ className = "w-4 h-4" }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        d="M12 3a7 7 0 0 0-7 7v2.5c0 2.8-.6 5.5-1.8 7.8"
+      />
+      <path
+        strokeLinecap="round"
+        d="M19 10a7 7 0 0 0-7-7M19 10v2.5c0 2.6-.4 5.1-1.3 7.5"
+      />
+      <path
+        strokeLinecap="round"
+        d="M8.5 10a3.5 3.5 0 0 1 7 0v3.2c0 2.4-.5 4.8-1.5 6.8"
+      />
+      <path
+        strokeLinecap="round"
+        d="M12 10v4.2c0 2-.4 4-1.2 5.8"
+      />
+    </svg>
+  );
+}
+
 export default function PublicAuthViews({
   apiBaseUrl,
   bgImageUrl,
@@ -95,10 +204,13 @@ export default function PublicAuthViews({
   onClearSessionNotice,
   statusBanner,
   onSetStatusBanner,
+  onClearStatusBanner,
   onRecordActivity,
 }) {
   const initialSlug = readSavedChurchSlug();
   const cleanUrlResetToken = String(resetToken || "").trim();
+  const cleanInviteToken = String(inviteToken || "").trim();
+  const passkeySupported = isWebAuthnSupported();
 
   // Member Self-Signup via Membership Link (?join_church=...)
   const [memberSignupForm, setMemberSignupForm] = useState(EMPTY_MEMBER_SIGNUP_FORM);
@@ -107,6 +219,7 @@ export default function PublicAuthViews({
   const [memberSignupDepartments, setMemberSignupDepartments] = useState([]);
   const [memberSignupResult, setMemberSignupResult] = useState(null);
   const [memberSignupError, setMemberSignupError] = useState("");
+  const [memberSignupSubmitting, setMemberSignupSubmitting] = useState(false);
 
   // Provisioned Usher Gate Check-In state
   const [usherEventInfo, setUsherEventInfo] = useState(null);
@@ -115,6 +228,8 @@ export default function PublicAuthViews({
   const [usherStatus, setUsherStatus] = useState("present");
   const [usherMsg, setUsherMsg] = useState("");
   const [usherError, setUsherError] = useState("");
+  const [usherSubmitting, setUsherSubmitting] = useState(false);
+  const usherInFlightRef = useRef(false);
 
   // Invite password setup state
   const [invitePassword, setInvitePassword] = useState("");
@@ -122,7 +237,7 @@ export default function PublicAuthViews({
   const [inviteError, setInviteError] = useState("");
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
 
-  // Auth / Church Signup / Forgot Password / 2FA state
+  // Auth / Church Signup / Forgot Password / 2FA / Passkey state
   const [authMode, setAuthMode] = useState(cleanUrlResetToken ? "forgot" : "login");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -132,22 +247,33 @@ export default function PublicAuthViews({
   const [twoFactorChallengeToken, setTwoFactorChallengeToken] = useState("");
   const [loginTwoFactorCode, setLoginTwoFactorCode] = useState("");
   const [signupForm, setSignupForm] = useState(EMPTY_SIGNUP_FORM);
+  const [signupSubmitting, setSignupSubmitting] = useState(false);
+  const [passkeyLoading, setPasskeyLoading] = useState(false);
 
   // Forgot & Reset Password state (Brevo link token OR Arkesel SMS OTP)
   const [forgotIdentifier, setForgotIdentifier] = useState("");
   const [forgotChannel, setForgotChannel] = useState("auto"); // "auto" | "email" | "sms"
   const [forgotChurchSlug, setForgotChurchSlug] = useState(initialSlug);
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
   const [resetMethod, setResetMethod] = useState(cleanUrlResetToken ? "token" : "sms"); // "token" | "sms"
   const [resetTokenInput, setResetTokenInput] = useState(cleanUrlResetToken);
   const [resetIdentifierInput, setResetIdentifierInput] = useState("");
   const [resetOtpCode, setResetOtpCode] = useState("");
   const [resetNewPassword, setResetNewPassword] = useState("");
+  const [resetSubmitting, setResetSubmitting] = useState(false);
   const [forgotMsg, setForgotMsg] = useState("");
   const [deliveryChannel, setDeliveryChannel] = useState(null);
   const [authError, setAuthError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   const churchSlugInputRef = useRef(null);
+  const authBusy = isLoggingIn || passkeyLoading;
+
+  function clearTransientNotices() {
+    setAuthError("");
+    onClearSessionNotice?.();
+    onClearStatusBanner?.();
+  }
 
   useEffect(() => {
     if (!cleanUrlResetToken) return;
@@ -168,7 +294,8 @@ export default function PublicAuthViews({
           params.set("branch_id", scopedBranch);
         }
         const res = await fetch(
-          `${apiBaseUrl}/api/auth/public/departments?${params.toString()}`
+          `${apiBaseUrl}/api/auth/public/departments?${params.toString()}`,
+          { credentials: "include" }
         );
         const data = await res.json().catch(() => []);
         if (active && Array.isArray(data)) {
@@ -193,7 +320,8 @@ export default function PublicAuthViews({
         const res = await fetch(
           `${apiBaseUrl}/api/attendance/usher-event?event_id=${encodeURIComponent(
             usherParams.eventId
-          )}&event_qr_token=${encodeURIComponent(usherParams.eventToken)}`
+          )}&event_qr_token=${encodeURIComponent(usherParams.eventToken)}`,
+          { credentials: "include" }
         );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || "Invalid check-in link");
@@ -209,17 +337,21 @@ export default function PublicAuthViews({
   }, [apiBaseUrl, usherParams]);
 
   async function submitUsherQrPayload(rawPayload) {
-    if (!usherParams || !rawPayload.trim()) return;
+    const cleanPayload = String(rawPayload || "").trim();
+    if (!usherParams || !cleanPayload || usherInFlightRef.current) return;
+    usherInFlightRef.current = true;
+    setUsherSubmitting(true);
     setUsherError("");
     setUsherMsg("");
     try {
       const res = await fetch(`${apiBaseUrl}/api/attendance/usher-check-in`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           event_id: usherParams.eventId,
           event_qr_token: usherParams.eventToken,
-          member_qr_payload: rawPayload.trim(),
+          member_qr_payload: cleanPayload,
           status: usherStatus,
         }),
       }).then(async (r) => {
@@ -228,26 +360,39 @@ export default function PublicAuthViews({
         return d;
       });
       setUsherQrInput("");
-      setUsherMsg(`Checked in ${res.member_name} (${res.status}).`);
-      setUsherEventInfo((prev) =>
-        prev
-          ? { ...prev, attendance_count: res.attendance_count ?? prev.attendance_count + 1 }
-          : prev
+      setUsherMsg(
+        res.already_checked_in
+          ? `${res.member_name} is already checked in (${res.status}).`
+          : `Checked in ${res.member_name} (${res.status}).`
       );
+      setUsherEventInfo((prev) => {
+        if (!prev) return prev;
+        if (typeof res.attendance_count === "number") {
+          return { ...prev, attendance_count: res.attendance_count };
+        }
+        return res.already_checked_in
+          ? prev
+          : { ...prev, attendance_count: (prev.attendance_count ?? 0) + 1 };
+      });
     } catch (err) {
       setUsherError(err.message);
+    } finally {
+      usherInFlightRef.current = false;
+      setUsherSubmitting(false);
     }
   }
 
   async function handleMemberSelfSignup(e) {
     e.preventDefault();
-    if (!memberJoinParams?.churchId) return;
+    if (!memberJoinParams?.churchId || memberSignupSubmitting) return;
     setMemberSignupError("");
     setMemberSignupResult(null);
+    setMemberSignupSubmitting(true);
     const scopedBranch = (memberJoinParams?.branchId || memberSignupBranchId || "").trim() || null;
     try {
       const data = await fetch(`${apiBaseUrl}/api/auth/member-signup`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           church_id: memberJoinParams.churchId,
@@ -271,6 +416,8 @@ export default function PublicAuthViews({
       setMemberSignupDeptId("");
     } catch (err) {
       setMemberSignupError(err.message);
+    } finally {
+      setMemberSignupSubmitting(false);
     }
   }
 
@@ -290,11 +437,91 @@ export default function PublicAuthViews({
     onApplySessionTokens?.(data);
   }
 
+  async function handlePasskeyLogin() {
+    if (authBusy || !passkeySupported) return;
+    setAuthError("");
+    const isDisambiguationRetry = needsChurchDisambiguation || showChurchSlugField;
+    setNeedsChurchDisambiguation(false);
+    onClearSessionNotice?.();
+    onClearStatusBanner?.();
+    setTwoFactorChallengeToken("");
+    setLoginTwoFactorCode("");
+    setPasskeyLoading(true);
+
+    const normalizedSlug = normalizeChurchSlug(churchSlug);
+    const trimmedIdentifier = identifier.trim();
+    const optionsPayload = {};
+    if (trimmedIdentifier) {
+      optionsPayload.identifier = trimmedIdentifier;
+    }
+    if (isDisambiguationRetry && normalizedSlug) {
+      optionsPayload.church_slug = normalizedSlug;
+    }
+
+    try {
+      const optionsRes = await fetch(`${apiBaseUrl}/api/auth/passkey/login/options`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(optionsPayload),
+      });
+      const optionsData = await optionsRes.json().catch(() => ({}));
+      if (!optionsRes.ok) {
+        if (optionsRes.status === 409) {
+          setNeedsChurchDisambiguation(true);
+          setShowChurchSlugField(true);
+          setTimeout(() => churchSlugInputRef.current?.focus(), 0);
+        }
+        throw new Error(optionsData.detail || "Could not start passkey sign-in.");
+      }
+
+      const publicKey = prepareRequestOptions(optionsData);
+      const assertion = await navigator.credentials.get({ publicKey });
+      if (!assertion) {
+        throw new Error("Passkey verification was canceled.");
+      }
+
+      const verifyPayload = {
+        challenge_id: optionsData.challenge_id || optionsData.challengeId || null,
+        credential: serializeAssertion(assertion),
+      };
+      if (isDisambiguationRetry && normalizedSlug) {
+        verifyPayload.church_slug = normalizedSlug;
+      }
+
+      const verifyRes = await fetch(`${apiBaseUrl}/api/auth/passkey/login/verify`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(verifyPayload),
+      });
+      const verifyData = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok) {
+        if (verifyRes.status === 409) {
+          setNeedsChurchDisambiguation(true);
+          setShowChurchSlugField(true);
+          setTimeout(() => churchSlugInputRef.current?.focus(), 0);
+        }
+        throw new Error(verifyData.detail || "Passkey verification failed.");
+      }
+
+      completeLoginWithData(verifyData);
+    } catch (err) {
+      if (err?.name === "NotAllowedError") {
+        setAuthError("Biometric prompt was canceled or timed out. You can try again or sign in with password.");
+      } else {
+        setAuthError(err?.message || "Passkey sign-in failed.");
+      }
+    } finally {
+      setPasskeyLoading(false);
+    }
+  }
+
   async function handleAcceptInvite(e) {
     e.preventDefault();
+    if (inviteSubmitting) return;
     setInviteError("");
-    const cleanToken = String(inviteToken || "").trim();
-    if (!cleanToken) {
+    if (!cleanInviteToken) {
       setInviteError("Invite token is missing. Please reopen the invite link.");
       return;
     }
@@ -314,9 +541,10 @@ export default function PublicAuthViews({
     try {
       const data = await fetch(`${apiBaseUrl}/api/auth/accept-invite`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          token: cleanToken,
+          token: cleanInviteToken,
           new_password: invitePassword,
         }),
       }).then(async (r) => {
@@ -347,10 +575,12 @@ export default function PublicAuthViews({
 
   async function handleLogin(e) {
     e.preventDefault();
+    if (authBusy) return;
     setAuthError("");
     const isDisambiguationRetry = needsChurchDisambiguation || showChurchSlugField;
     setNeedsChurchDisambiguation(false);
     onClearSessionNotice?.();
+    onClearStatusBanner?.();
     setTwoFactorChallengeToken("");
     setLoginTwoFactorCode("");
     setIsLoggingIn(true);
@@ -367,6 +597,7 @@ export default function PublicAuthViews({
     try {
       const res = await fetch(`${apiBaseUrl}/api/auth/login`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -376,10 +607,6 @@ export default function PublicAuthViews({
           setNeedsChurchDisambiguation(true);
           setShowChurchSlugField(true);
           setTimeout(() => churchSlugInputRef.current?.focus(), 0);
-        } else if (res.status === 401 && !isDisambiguationRetry && readSavedChurchSlug()) {
-          saveChurchSlug("");
-          setChurchSlug("");
-          setForgotChurchSlug("");
         }
         throw new Error(data.detail || "Login failed");
       }
@@ -397,12 +624,13 @@ export default function PublicAuthViews({
 
   async function handleVerifyLoginTwoFactor(e) {
     e.preventDefault();
-    if (!twoFactorChallengeToken) return;
+    if (!twoFactorChallengeToken || authBusy) return;
     setAuthError("");
     setIsLoggingIn(true);
     try {
       const data = await fetch(`${apiBaseUrl}/api/auth/2fa/login-verify`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           challenge_token: twoFactorChallengeToken,
@@ -423,8 +651,10 @@ export default function PublicAuthViews({
 
   async function handleChurchSignup(e) {
     e.preventDefault();
+    if (signupSubmitting) return;
     setAuthError("");
     onClearSessionNotice?.();
+    onClearStatusBanner?.();
     const policy = evaluatePasswordPolicy(signupForm.password, [
       signupForm.church_name,
       signupForm.admin_full_name,
@@ -438,9 +668,11 @@ export default function PublicAuthViews({
       );
       return;
     }
+    setSignupSubmitting(true);
     try {
       const data = await fetch(`${apiBaseUrl}/api/auth/signup`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           church_name: signupForm.church_name.trim(),
@@ -460,14 +692,18 @@ export default function PublicAuthViews({
       completeLoginWithData(data);
     } catch (err) {
       setAuthError(err.message);
+    } finally {
+      setSignupSubmitting(false);
     }
   }
 
   async function handleRequestPasswordReset(e) {
     e.preventDefault();
+    if (forgotSubmitting) return;
     setAuthError("");
     setForgotMsg("");
     setDeliveryChannel(null);
+    setForgotSubmitting(true);
 
     const trimmedIdentifier = forgotIdentifier.trim();
     const normalizedSlug = normalizeChurchSlug(forgotChurchSlug);
@@ -482,6 +718,7 @@ export default function PublicAuthViews({
     try {
       const data = await fetch(`${apiBaseUrl}/api/auth/forgot-password`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       }).then(async (r) => {
@@ -492,7 +729,7 @@ export default function PublicAuthViews({
 
       const channelUsed = data.delivery_channel || null;
       setDeliveryChannel(channelUsed);
-      setResetIdentifierInput(trimmedIdentifier);
+      setResetIdentifierInput((prev) => prev || trimmedIdentifier);
       if (channelUsed === "sms") {
         setResetMethod("sms");
       } else if (channelUsed === "email") {
@@ -505,11 +742,14 @@ export default function PublicAuthViews({
       );
     } catch (err) {
       setAuthError(err.message);
+    } finally {
+      setForgotSubmitting(false);
     }
   }
 
   async function handleResetPassword(e) {
     e.preventDefault();
+    if (resetSubmitting) return;
     setAuthError("");
     setForgotMsg("");
 
@@ -538,9 +778,11 @@ export default function PublicAuthViews({
             new_password: resetNewPassword,
           };
 
+    setResetSubmitting(true);
     try {
       const res = await fetch(`${apiBaseUrl}/api/auth/reset-password`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -561,12 +803,18 @@ export default function PublicAuthViews({
       onSetStatusBanner?.("Password reset complete. You can now sign in with your new password.");
     } catch (err) {
       setAuthError(err.message);
+    } finally {
+      setResetSubmitting(false);
     }
   }
 
   if (memberJoinParams) {
     const joinHeaderTitle = memberJoinParams.churchName || "The VineYard";
     const scopedBranchDisplay = (memberJoinParams.branchId || memberSignupBranchId || "").trim();
+    const safeInviteUrl = isSafeHttpOrRelativeUrl(memberSignupResult?.invite_url)
+      ? memberSignupResult.invite_url
+      : "";
+
     return (
       <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
         <div
@@ -601,21 +849,22 @@ export default function PublicAuthViews({
                 Welcome, {memberSignupResult.full_name}!
               </div>
               <p className="text-xs text-emerald-800">{memberSignupResult.message}</p>
-              <div className="p-2.5 rounded-lg bg-white border border-slate-200 break-all text-xs">
-                <a
-                  href={memberSignupResult.invite_url}
-                  className="font-medium text-emerald-700 underline"
-                >
-                  {memberSignupResult.invite_url}
-                </a>
-              </div>
+              {safeInviteUrl && (
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200 break-all text-xs">
+                  <a href={safeInviteUrl} className="font-medium text-emerald-700 underline">
+                    {safeInviteUrl}
+                  </a>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <a
-                  href={memberSignupResult.invite_url}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                >
-                  Set Password & Open Profile
-                </a>
+                {safeInviteUrl && (
+                  <a
+                    href={safeInviteUrl}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  >
+                    Set Password & Open Profile
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => setMemberSignupResult(null)}
@@ -648,6 +897,7 @@ export default function PublicAuthViews({
                   <input
                     type="text"
                     required
+                    disabled={memberSignupSubmitting}
                     value={memberSignupForm.first_name}
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, first_name: e.target.value }))
@@ -660,6 +910,7 @@ export default function PublicAuthViews({
                   <input
                     type="text"
                     required
+                    disabled={memberSignupSubmitting}
                     value={memberSignupForm.last_name}
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, last_name: e.target.value }))
@@ -673,8 +924,9 @@ export default function PublicAuthViews({
                 <div>
                   <label className="block text-xs font-medium text-slate-700">Phone Number</label>
                   <input
-                    type="text"
+                    type="tel"
                     required
+                    disabled={memberSignupSubmitting}
                     value={memberSignupForm.phone}
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, phone: e.target.value }))
@@ -688,6 +940,7 @@ export default function PublicAuthViews({
                   </label>
                   <input
                     type="email"
+                    disabled={memberSignupSubmitting}
                     value={memberSignupForm.email}
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, email: e.target.value }))
@@ -703,6 +956,7 @@ export default function PublicAuthViews({
                     Gender (Optional)
                   </label>
                   <select
+                    disabled={memberSignupSubmitting}
                     value={memberSignupForm.gender}
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, gender: e.target.value }))
@@ -720,6 +974,7 @@ export default function PublicAuthViews({
                   </label>
                   <input
                     type="date"
+                    disabled={memberSignupSubmitting}
                     value={memberSignupForm.date_of_birth}
                     onChange={(e) =>
                       setMemberSignupForm((p) => ({ ...p, date_of_birth: e.target.value }))
@@ -734,6 +989,7 @@ export default function PublicAuthViews({
                   Department (Optional)
                 </label>
                 <select
+                  disabled={memberSignupSubmitting}
                   value={memberSignupDeptId}
                   onChange={(e) => setMemberSignupDeptId(e.target.value)}
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
@@ -753,6 +1009,7 @@ export default function PublicAuthViews({
                 </label>
                 <input
                   type="text"
+                  disabled={memberSignupSubmitting}
                   value={memberSignupForm.address}
                   onChange={(e) =>
                     setMemberSignupForm((p) => ({ ...p, address: e.target.value }))
@@ -764,9 +1021,13 @@ export default function PublicAuthViews({
 
               <button
                 type="submit"
-                className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700"
+                disabled={memberSignupSubmitting}
+                className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
               >
-                Complete Member Signup
+                {memberSignupSubmitting && <SpinnerIcon />}
+                <span>
+                  {memberSignupSubmitting ? "Registering..." : "Complete Member Signup"}
+                </span>
               </button>
             </form>
           )}
@@ -822,8 +1083,11 @@ export default function PublicAuthViews({
             <>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-medium text-slate-700">Status:</label>
+                  <label htmlFor="usher-status-select" className="text-xs font-medium text-slate-700">
+                    Status:
+                  </label>
                   <select
+                    id="usher-status-select"
                     value={usherStatus}
                     onChange={(e) => setUsherStatus(e.target.value)}
                     className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
@@ -858,6 +1122,7 @@ export default function PublicAuthViews({
               >
                 <input
                   type="text"
+                  disabled={usherSubmitting}
                   value={usherQrInput}
                   onChange={(e) => setUsherQrInput(e.target.value)}
                   placeholder="Scan with camera or hardware scanner..."
@@ -865,9 +1130,10 @@ export default function PublicAuthViews({
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 shrink-0"
+                  disabled={usherSubmitting}
+                  className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 disabled:opacity-60 shrink-0"
                 >
-                  Check In
+                  {usherSubmitting ? "Checking..." : "Check In"}
                 </button>
               </form>
             </>
@@ -877,7 +1143,7 @@ export default function PublicAuthViews({
     );
   }
 
-  if (inviteToken) {
+  if (cleanInviteToken && !cleanUrlResetToken) {
     return (
       <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden">
         <div
@@ -950,6 +1216,7 @@ export default function PublicAuthViews({
                   setInvitePassword("");
                   setInviteConfirmPassword("");
                   setInviteError("");
+                  clearTransientNotices();
                   onClearInviteToken?.();
                 }}
                 className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
@@ -1031,7 +1298,7 @@ export default function PublicAuthViews({
             </div>
             <button
               type="submit"
-              disabled={isLoggingIn}
+              disabled={authBusy}
               className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
             >
               {isLoggingIn && <SpinnerIcon />}
@@ -1059,7 +1326,7 @@ export default function PublicAuthViews({
                 <input
                   type="text"
                   required
-                  disabled={isLoggingIn}
+                  disabled={authBusy}
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-emerald-500 disabled:bg-slate-50"
@@ -1072,8 +1339,7 @@ export default function PublicAuthViews({
                     type="button"
                     onClick={() => {
                       setAuthMode("forgot");
-                      setAuthError("");
-                      onClearSessionNotice?.();
+                      clearTransientNotices();
                       setForgotMsg("");
                       setDeliveryChannel(null);
                       setForgotIdentifier(identifier);
@@ -1087,7 +1353,7 @@ export default function PublicAuthViews({
                 </div>
                 <PasswordInput
                   required
-                  disabled={isLoggingIn}
+                  disabled={authBusy}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete="current-password"
@@ -1110,6 +1376,7 @@ export default function PublicAuthViews({
                         type="button"
                         onClick={() => {
                           setChurchSlug("");
+                          setForgotChurchSlug("");
                           saveChurchSlug("");
                         }}
                         className="text-[11px] font-medium text-amber-900 underline hover:text-amber-950"
@@ -1127,10 +1394,17 @@ export default function PublicAuthViews({
                     id="login-church-slug"
                     ref={churchSlugInputRef}
                     type="text"
-                    disabled={isLoggingIn}
+                    disabled={authBusy}
                     value={churchSlug}
-                    onChange={(e) => setChurchSlug(e.target.value)}
-                    onBlur={() => setChurchSlug((v) => normalizeChurchSlug(v))}
+                    onChange={(e) => {
+                      setChurchSlug(e.target.value);
+                      setForgotChurchSlug(e.target.value);
+                    }}
+                    onBlur={() => {
+                      const normalized = normalizeChurchSlug(churchSlug);
+                      setChurchSlug(normalized);
+                      setForgotChurchSlug(normalized);
+                    }}
                     placeholder="e.g. vineyard-accra"
                     className="w-full border border-amber-400 ring-2 ring-amber-200 rounded-lg px-3 py-2 text-sm bg-white font-mono focus:outline-none"
                   />
@@ -1139,12 +1413,28 @@ export default function PublicAuthViews({
 
               <button
                 type="submit"
-                disabled={isLoggingIn}
+                disabled={authBusy}
                 className="w-full bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
               >
                 {isLoggingIn && <SpinnerIcon />}
                 <span>{isLoggingIn ? "Signing in..." : "Sign In"}</span>
               </button>
+
+              {passkeySupported && (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handlePasskeyLogin}
+                  className="w-full border border-slate-300 bg-white text-slate-900 rounded-lg py-2.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  {passkeyLoading ? <SpinnerIcon /> : <FingerprintIcon />}
+                  <span>
+                    {passkeyLoading
+                      ? "Waiting for biometrics..."
+                      : "Sign in with Fingerprint / Passkey"}
+                  </span>
+                </button>
+              )}
 
               <p className="text-center text-xs text-slate-600 pt-1">
                 Don&apos;t have an account yet?{" "}
@@ -1152,8 +1442,7 @@ export default function PublicAuthViews({
                   type="button"
                   onClick={() => {
                     setAuthMode("signup");
-                    setAuthError("");
-                    onClearSessionNotice?.();
+                    clearTransientNotices();
                   }}
                   className="font-semibold text-emerald-700 underline hover:text-emerald-800"
                 >
@@ -1174,6 +1463,7 @@ export default function PublicAuthViews({
                 <input
                   type="text"
                   required
+                  disabled={forgotSubmitting}
                   value={forgotIdentifier}
                   onChange={(e) => {
                     setForgotIdentifier(e.target.value);
@@ -1189,6 +1479,7 @@ export default function PublicAuthViews({
                     Delivery Channel
                   </label>
                   <select
+                    disabled={forgotSubmitting}
                     value={forgotChannel}
                     onChange={(e) => setForgotChannel(e.target.value)}
                     className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
@@ -1204,6 +1495,7 @@ export default function PublicAuthViews({
                   </label>
                   <input
                     type="text"
+                    disabled={forgotSubmitting}
                     value={forgotChurchSlug}
                     onChange={(e) => setForgotChurchSlug(e.target.value)}
                     onBlur={() => setForgotChurchSlug((v) => normalizeChurchSlug(v))}
@@ -1214,9 +1506,11 @@ export default function PublicAuthViews({
               </div>
               <button
                 type="submit"
-                className="w-full bg-emerald-700 text-white rounded-lg py-2 text-xs font-medium hover:bg-emerald-800"
+                disabled={forgotSubmitting}
+                className="w-full bg-emerald-700 text-white rounded-lg py-2 text-xs font-medium hover:bg-emerald-800 disabled:opacity-60 flex items-center justify-center gap-2"
               >
-                Send Reset Instructions
+                {forgotSubmitting && <SpinnerIcon />}
+                <span>{forgotSubmitting ? "Sending..." : "Send Reset Instructions"}</span>
               </button>
             </form>
 
@@ -1271,6 +1565,7 @@ export default function PublicAuthViews({
                   <input
                     type="text"
                     required
+                    disabled={resetSubmitting}
                     value={resetTokenInput}
                     onChange={(e) => setResetTokenInput(e.target.value)}
                     placeholder="Paste token from email link"
@@ -1286,6 +1581,7 @@ export default function PublicAuthViews({
                     <input
                       type="text"
                       required
+                      disabled={resetSubmitting}
                       value={resetIdentifierInput}
                       onChange={(e) => setResetIdentifierInput(e.target.value)}
                       placeholder="+23324..."
@@ -1299,6 +1595,7 @@ export default function PublicAuthViews({
                     <input
                       type="text"
                       required
+                      disabled={resetSubmitting}
                       inputMode="numeric"
                       maxLength={12}
                       value={resetOtpCode}
@@ -1315,6 +1612,7 @@ export default function PublicAuthViews({
                 <PasswordInput
                   required
                   minLength={8}
+                  disabled={resetSubmitting}
                   value={resetNewPassword}
                   onChange={(e) => setResetNewPassword(e.target.value)}
                   placeholder="At least 8 characters"
@@ -1338,7 +1636,7 @@ export default function PublicAuthViews({
                     setResetTokenInput("");
                     onClearResetToken?.();
                     setAuthMode("login");
-                    setAuthError("");
+                    clearTransientNotices();
                   }}
                   className="text-xs text-slate-600 underline hover:text-slate-900"
                 >
@@ -1346,9 +1644,11 @@ export default function PublicAuthViews({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                  disabled={resetSubmitting}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center gap-2"
                 >
-                  Reset Password
+                  {resetSubmitting && <SpinnerIcon />}
+                  <span>{resetSubmitting ? "Resetting..." : "Reset Password"}</span>
                 </button>
               </div>
             </form>
@@ -1363,6 +1663,7 @@ export default function PublicAuthViews({
                 <input
                   type="text"
                   required
+                  disabled={signupSubmitting}
                   value={signupForm.church_name}
                   onChange={(e) =>
                     setSignupForm((p) => ({ ...p, church_name: e.target.value }))
@@ -1377,6 +1678,7 @@ export default function PublicAuthViews({
                 <input
                   type="text"
                   required
+                  disabled={signupSubmitting}
                   value={signupForm.main_branch_name}
                   onChange={(e) =>
                     setSignupForm((p) => ({ ...p, main_branch_name: e.target.value }))
@@ -1392,6 +1694,7 @@ export default function PublicAuthViews({
               <input
                 type="text"
                 required
+                disabled={signupSubmitting}
                 value={signupForm.admin_full_name}
                 onChange={(e) =>
                   setSignupForm((p) => ({ ...p, admin_full_name: e.target.value }))
@@ -1404,6 +1707,7 @@ export default function PublicAuthViews({
                 <label className="block text-xs font-medium text-slate-700">Admin Email</label>
                 <input
                   type="email"
+                  disabled={signupSubmitting}
                   value={signupForm.admin_email}
                   onChange={(e) =>
                     setSignupForm((p) => ({ ...p, admin_email: e.target.value }))
@@ -1414,7 +1718,8 @@ export default function PublicAuthViews({
               <div>
                 <label className="block text-xs font-medium text-slate-700">Admin Phone</label>
                 <input
-                  type="text"
+                  type="tel"
+                  disabled={signupSubmitting}
                   value={signupForm.admin_phone}
                   onChange={(e) =>
                     setSignupForm((p) => ({ ...p, admin_phone: e.target.value }))
@@ -1428,6 +1733,7 @@ export default function PublicAuthViews({
               <PasswordInput
                 required
                 minLength={8}
+                disabled={signupSubmitting}
                 value={signupForm.password}
                 onChange={(e) => setSignupForm((p) => ({ ...p, password: e.target.value }))}
                 autoComplete="new-password"
@@ -1446,16 +1752,18 @@ export default function PublicAuthViews({
             </div>
             <button
               type="submit"
-              className="w-full bg-emerald-600 text-white rounded-lg py-2 text-sm font-medium hover:bg-emerald-700"
+              disabled={signupSubmitting}
+              className="w-full bg-emerald-600 text-white rounded-lg py-2 text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-2"
             >
-              Register Church & Admin
+              {signupSubmitting && <SpinnerIcon />}
+              <span>{signupSubmitting ? "Registering..." : "Register Church & Admin"}</span>
             </button>
             <div className="text-center pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setAuthMode("login");
-                  setAuthError("");
+                  clearTransientNotices();
                 }}
                 className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
               >

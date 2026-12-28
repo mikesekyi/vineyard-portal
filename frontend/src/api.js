@@ -1,29 +1,40 @@
 const STORAGE_KEY = 'vineyard_session';
 const ACCESS_TOKEN_KEY = 'vy_access_token';
-const REFRESH_TOKEN_KEY = 'vy_refresh_token';
+const LEGACY_REFRESH_TOKEN_KEY = 'vy_refresh_token';
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(
   /\/+$/,
   ''
 );
+
+let refreshPromise = null;
 
 function buildApiUrl(path) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   return `${API_BASE_URL}${normalizedPath}`;
 }
 
+function sanitizeSession(session) {
+  if (!session || typeof session !== 'object') return null;
+  const { refresh_token: _ignoredRefreshToken, ...safeSession } = session;
+  return safeSession;
+}
+
 export function getSession() {
   try {
-    const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY) || '';
-    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY) || '';
-    if (accessToken || refreshToken) {
-      return {
-        access_token: accessToken,
-        refresh_token: refreshToken,
-      };
-    }
+    // Clean up any legacy refresh token left in localStorage from earlier builds.
+    localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
 
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const parsed = raw ? JSON.parse(raw) : null;
+    const accessToken =
+      localStorage.getItem(ACCESS_TOKEN_KEY) || parsed?.access_token || '';
+
+    if (!accessToken && !parsed) return null;
+
+    return {
+      ...(parsed && typeof parsed === 'object' ? sanitizeSession(parsed) : {}),
+      access_token: accessToken,
+    };
   } catch {
     return null;
   }
@@ -31,23 +42,18 @@ export function getSession() {
 
 export function setSession(session) {
   try {
+    localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
+
     if (session) {
-      if (session.access_token) {
-        localStorage.setItem(ACCESS_TOKEN_KEY, session.access_token);
+      const safeSession = sanitizeSession(session);
+      if (safeSession?.access_token) {
+        localStorage.setItem(ACCESS_TOKEN_KEY, safeSession.access_token);
       } else {
         localStorage.removeItem(ACCESS_TOKEN_KEY);
       }
-
-      if (session.refresh_token) {
-        localStorage.setItem(REFRESH_TOKEN_KEY, session.refresh_token);
-      } else {
-        localStorage.removeItem(REFRESH_TOKEN_KEY);
-      }
-
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(safeSession));
     } else {
       localStorage.removeItem(ACCESS_TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
       localStorage.removeItem(STORAGE_KEY);
     }
   } catch {
@@ -55,40 +61,86 @@ export function setSession(session) {
   }
 }
 
+export async function clearSession({ notifyBackend = false } = {}) {
+  if (notifyBackend) {
+    try {
+      await fetch(buildApiUrl('/api/auth/logout'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+    } catch {
+      // ignore network errors on logout
+    }
+  }
+  setSession(null);
+}
+
 async function refreshAccessToken() {
-  const session = getSession();
-  if (!session?.refresh_token) return null;
-
-  const res = await fetch(buildApiUrl('/api/auth/refresh'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh_token: session.refresh_token }),
-  });
-
-  if (!res.ok) {
-    setSession(null);
-    return null;
+  if (refreshPromise) {
+    return refreshPromise;
   }
 
-  const updated = await res.json();
-  setSession(updated);
-  return updated.access_token;
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch(buildApiUrl('/api/auth/refresh'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+
+      if (!res.ok) {
+        setSession(null);
+        return null;
+      }
+
+      const updated = await res.json();
+      const current = getSession() || {};
+      const merged = {
+        ...current,
+        ...sanitizeSession(updated),
+        user: updated?.user ?? current.user ?? null,
+      };
+      setSession(merged);
+      return merged.access_token || null;
+    } catch {
+      setSession(null);
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+}
+
+function buildHeaders(options, accessToken) {
+  const isFormData =
+    typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const headers = {
+    ...(options.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.headers || {}),
+  };
+
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+  return headers;
 }
 
 export async function apiFetch(path, options = {}, retry = true) {
   const session = getSession();
-  const headers = {
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(options.headers || {}),
-  };
+  const headers = buildHeaders(options, session?.access_token || '');
 
-  if (session?.access_token) {
-    headers.Authorization = `Bearer ${session.access_token}`;
-  }
+  const res = await fetch(buildApiUrl(path), {
+    ...options,
+    credentials: 'include',
+    headers,
+  });
 
-  const res = await fetch(buildApiUrl(path), { ...options, headers });
-
-  if (res.status === 401 && retry && session?.refresh_token) {
+  if (res.status === 401 && retry && !path.startsWith('/api/auth/login')) {
     const newToken = await refreshAccessToken();
     if (newToken) {
       return apiFetch(path, options, false);
@@ -100,11 +152,15 @@ export async function apiFetch(path, options = {}, retry = true) {
     try {
       const err = await res.json();
       if (typeof err.detail === 'string') message = err.detail;
-      else if (Array.isArray(err.detail)) message = err.detail.map((d) => d.msg).join(', ');
+      else if (Array.isArray(err.detail)) {
+        message = err.detail.map((d) => d.msg).join(', ');
+      }
     } catch {
       // ignore parse failure
     }
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = res.status;
+    throw error;
   }
 
   if (res.status === 204) return null;
@@ -114,6 +170,7 @@ export async function apiFetch(path, options = {}, retry = true) {
 export async function downloadCsv(path, fallbackFilename) {
   const session = getSession();
   const res = await fetch(buildApiUrl(path), {
+    credentials: 'include',
     headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
   });
   if (!res.ok) throw new Error(`Export failed (${res.status})`);

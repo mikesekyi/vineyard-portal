@@ -1,12 +1,11 @@
 from datetime import date, datetime, timedelta, timezone
 import hashlib
-import os
 import re
 import secrets
 from typing import Any, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from jose import JWTError, jwt
 from pydantic import BaseModel, EmailStr, Field
 import pyotp
@@ -20,7 +19,7 @@ from app.models.church import Branch, Church, Role
 from app.models.contribution import ContributionCategory
 from app.models.member import Department, Member, MemberDepartment
 from app.models.member_invite import MemberInvite
-from app.models.user import AuthToken, User
+from app.models.user import AuthToken, User, UserPasskey
 from app.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -35,6 +34,12 @@ from app.security.jwt import create_access_token, generate_opaque_token, hash_op
 from app.security.password import hash_password, verify_password
 from app.security.password_policy import validate_strong_password
 from app.security.permissions import get_user_permissions
+from app.security.webauthn import (
+    create_authentication_options_payload,
+    create_registration_options_payload,
+    verify_and_store_registration,
+    verify_authentication_credential,
+)
 from app.services.brevo_invites import (
     send_member_invite_via_brevo,
     send_password_reset_otp_via_arkesel,
@@ -43,12 +48,42 @@ from app.services.brevo_invites import (
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+FRONTEND_URL = settings.FRONTEND_URL.rstrip("/")
 TOTP_ISSUER_NAME = getattr(settings, "APP_NAME", "The Vineyard")
 TOTP_CHALLENGE_EXPIRE_MINUTES = 5
 EMAIL_RESET_EXPIRE_HOURS = 1
 SMS_OTP_EXPIRE_MINUTES = 15
 SMS_OTP_PURPOSES = ("password_reset_otp", "password_reset")
+
+REFRESH_COOKIE_NAME = settings.REFRESH_COOKIE_NAME
+COOKIE_DOMAIN = settings.normalized_cookie_domain
+COOKIE_SAMESITE = settings.COOKIE_SAMESITE
+COOKIE_SECURE = settings.COOKIE_SECURE
+
+
+def _set_refresh_cookie(response: Response, raw_refresh_token: str) -> None:
+    max_age = int(settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400)
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=raw_refresh_token,
+        max_age=max_age,
+        expires=max_age,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite=COOKIE_SAMESITE,
+        domain=COOKIE_DOMAIN,
+        path="/api/auth",
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        domain=COOKIE_DOMAIN,
+        path="/api/auth",
+        samesite=COOKIE_SAMESITE,
+        secure=COOKIE_SECURE,
+    )
 
 
 def _hash_invite_token(raw_token: str) -> str:
@@ -207,6 +242,29 @@ class LoginTwoFactorRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=16)
 
 
+class PasskeyRegisterOptionsRequest(BaseModel):
+    device_label: Optional[str] = Field(default=None, max_length=120)
+
+
+class PasskeyRegisterVerifyRequest(BaseModel):
+    challenge_id: Optional[str] = Field(default=None, max_length=120)
+    device_label: Optional[str] = Field(default=None, max_length=120)
+    credential: dict[str, Any]
+
+
+class PasskeyLoginOptionsRequest(BaseModel):
+    identifier: Optional[str] = Field(default=None, max_length=255)
+    church_slug: Optional[str] = Field(default=None, max_length=120)
+    church_id: Optional[uuid.UUID] = None
+
+
+class PasskeyLoginVerifyRequest(BaseModel):
+    challenge_id: Optional[str] = Field(default=None, max_length=120)
+    church_slug: Optional[str] = Field(default=None, max_length=120)
+    church_id: Optional[uuid.UUID] = None
+    credential: dict[str, Any]
+
+
 class ChurchSignupRequest(BaseModel):
     church_name: str = Field(..., min_length=2, max_length=200)
     main_branch_name: str = Field(default="Main Branch", min_length=1, max_length=150)
@@ -216,6 +274,17 @@ class ChurchSignupRequest(BaseModel):
     admin_email: Optional[EmailStr] = None
     admin_phone: Optional[str] = Field(default=None, max_length=20)
     password: str = Field(..., min_length=8, max_length=128)
+
+
+def _serialize_passkey(pk: UserPasskey) -> dict[str, Any]:
+    return {
+        "id": str(pk.id),
+        "device_label": pk.device_label,
+        "authenticator_attachment": pk.authenticator_attachment,
+        "transports": pk.transports or [],
+        "created_at": pk.created_at.isoformat() if pk.created_at else None,
+        "last_used_at": pk.last_used_at.isoformat() if pk.last_used_at else None,
+    }
 
 
 def _resolve_church_for_auth(
@@ -527,7 +596,11 @@ def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(g
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
-def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -> dict:
+def signup_church(
+    response: Response,
+    payload: ChurchSignupRequest,
+    db: Session = Depends(get_db),
+) -> dict:
     clean_email = payload.admin_email.lower().strip() if payload.admin_email else None
     clean_phone = payload.admin_phone.strip() if payload.admin_phone else None
 
@@ -624,11 +697,16 @@ def signup_church(payload: ChurchSignupRequest, db: Session = Depends(get_db)) -
         )
     )
     db.commit()
+    _set_refresh_cookie(response, tokens["refresh_token"])
     return tokens
 
 
 @router.post("/login")
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
+def login(
+    response: Response,
+    payload: LoginRequest,
+    db: Session = Depends(get_db),
+) -> dict:
     identifier = payload.identifier.strip()
     church = _resolve_church_for_auth(
         db,
@@ -678,7 +756,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
             "message": "Enter the 6-digit code from your authenticator app to complete sign-in.",
         }
 
-    response = _issue_session_tokens(db, user)
+    tokens = _issue_session_tokens(db, user)
     db.add(
         AuditLog(
             church_id=user.church_id,
@@ -691,11 +769,16 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
         )
     )
     db.commit()
-    return response
+    _set_refresh_cookie(response, tokens["refresh_token"])
+    return tokens
 
 
 @router.post("/2fa/login-verify")
-def verify_login_2fa(payload: LoginTwoFactorRequest, db: Session = Depends(get_db)) -> dict:
+def verify_login_2fa(
+    response: Response,
+    payload: LoginTwoFactorRequest,
+    db: Session = Depends(get_db),
+) -> dict:
     user_id_str = _decode_2fa_challenge_token(payload.challenge_token)
     try:
         user_uuid = uuid.UUID(user_id_str)
@@ -724,7 +807,7 @@ def verify_login_2fa(payload: LoginTwoFactorRequest, db: Session = Depends(get_d
             detail="Invalid authenticator or recovery code",
         )
 
-    response = _issue_session_tokens(db, user)
+    tokens = _issue_session_tokens(db, user)
     db.add(
         AuditLog(
             church_id=user.church_id,
@@ -736,7 +819,226 @@ def verify_login_2fa(payload: LoginTwoFactorRequest, db: Session = Depends(get_d
         )
     )
     db.commit()
-    return response
+    _set_refresh_cookie(response, tokens["refresh_token"])
+    return tokens
+
+
+@router.get("/passkeys")
+def list_passkeys(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = list(
+        db.scalars(
+            select(UserPasskey)
+            .where(
+                UserPasskey.user_id == current_user.id,
+                UserPasskey.church_id == current_user.church_id,
+                UserPasskey.revoked_at.is_(None),
+            )
+            .order_by(UserPasskey.created_at.desc())
+        ).all()
+    )
+    return [_serialize_passkey(pk) for pk in rows]
+
+
+@router.post("/passkey/register/options")
+def passkey_register_options(
+    payload: Optional[PasskeyRegisterOptionsRequest] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ = payload
+    try:
+        options = create_registration_options_payload(db, current_user)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    db.commit()
+    return options
+
+
+@router.post("/passkey/register/verify", status_code=status.HTTP_201_CREATED)
+def passkey_register_verify(
+    payload: PasskeyRegisterVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        passkey = verify_and_store_registration(
+            db=db,
+            user=current_user,
+            credential=payload.credential,
+            challenge_id=payload.challenge_id,
+            device_label=payload.device_label,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=current_user.branch_id,
+            user_id=current_user.id,
+            action="auth.passkey_registered",
+            table_name="user_passkeys",
+            record_id=passkey.id,
+            new_value={"device_label": passkey.device_label},
+        )
+    )
+    db.commit()
+    return _serialize_passkey(passkey)
+
+
+@router.delete("/passkeys/{passkey_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_passkey(
+    passkey_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    passkey = db.scalar(
+        select(UserPasskey).where(
+            UserPasskey.id == passkey_id,
+            UserPasskey.user_id == current_user.id,
+            UserPasskey.church_id == current_user.church_id,
+            UserPasskey.revoked_at.is_(None),
+        )
+    )
+    if passkey is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Passkey not found",
+        )
+
+    passkey.revoked_at = datetime.now(timezone.utc)
+    db.add(
+        AuditLog(
+            church_id=current_user.church_id,
+            branch_id=current_user.branch_id,
+            user_id=current_user.id,
+            action="auth.passkey_revoked",
+            table_name="user_passkeys",
+            record_id=passkey.id,
+        )
+    )
+    db.commit()
+
+
+@router.post("/passkey/login/options")
+def passkey_login_options(
+    payload: Optional[PasskeyLoginOptionsRequest] = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    req = payload or PasskeyLoginOptionsRequest()
+    church = _resolve_church_for_auth(
+        db,
+        church_id=req.church_id,
+        church_slug=req.church_slug,
+    )
+    if (req.church_id is not None or _normalize_slug(req.church_slug)) and church is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid church code",
+        )
+
+    candidate_users: Optional[list[User]] = None
+    if req.identifier and req.identifier.strip():
+        matches = _find_users_by_identifier(
+            db,
+            req.identifier.strip(),
+            church_id=church.id if church is not None else None,
+        )
+        active_matches = [u for u in matches if u.status == "active"]
+        if church is None and len(active_matches) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Account matches multiple churches. Provide your church code to sign in.",
+            )
+        candidate_users = active_matches or matches
+
+    try:
+        options = create_authentication_options_payload(
+            db=db,
+            candidate_users=candidate_users,
+            church_id=church.id if church is not None else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    db.commit()
+    return options
+
+
+@router.post("/passkey/login/verify")
+def passkey_login_verify(
+    response: Response,
+    payload: PasskeyLoginVerifyRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    church = _resolve_church_for_auth(
+        db,
+        church_id=payload.church_id,
+        church_slug=payload.church_slug,
+    )
+    if (payload.church_id is not None or _normalize_slug(payload.church_slug)) and church is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid church code",
+        )
+
+    try:
+        passkey = verify_authentication_credential(
+            db=db,
+            credential=payload.credential,
+            challenge_id=payload.challenge_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+        ) from exc
+
+    if church is not None and passkey.church_id != church.id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Passkey does not belong to the selected church",
+        )
+
+    user = db.scalar(
+        select(User).where(
+            User.id == passkey.user_id,
+            User.church_id == passkey.church_id,
+        )
+    )
+    if user is None or user.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is not active",
+        )
+
+    tokens = _issue_session_tokens(db, user)
+    db.add(
+        AuditLog(
+            church_id=user.church_id,
+            branch_id=user.branch_id,
+            user_id=user.id,
+            action="auth.passkey_login",
+            table_name="user_passkeys",
+            record_id=passkey.id,
+            new_value={"device_label": passkey.device_label},
+        )
+    )
+    db.commit()
+    _set_refresh_cookie(response, tokens["refresh_token"])
+    return tokens
 
 
 @router.post("/2fa/setup")
@@ -1075,8 +1377,22 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
 
 
 @router.post("/refresh")
-def refresh_tokens(payload: RefreshTokenRequest, db: Session = Depends(get_db)) -> dict:
-    token_hash = hash_opaque_token(payload.refresh_token)
+def refresh_tokens(
+    response: Response,
+    request: Request,
+    payload: Optional[RefreshTokenRequest] = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME) or (
+        payload.refresh_token if payload else None
+    )
+    if not raw_refresh:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing refresh token",
+        )
+
+    token_hash = hash_opaque_token(raw_refresh.strip())
     now = datetime.now(timezone.utc)
 
     stored_token = db.scalar(
@@ -1090,6 +1406,7 @@ def refresh_tokens(payload: RefreshTokenRequest, db: Session = Depends(get_db)) 
         or stored_token.revoked_at is not None
         or stored_token.expires_at <= now
     ):
+        _clear_refresh_cookie(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid, expired, or revoked refresh token",
@@ -1097,30 +1414,42 @@ def refresh_tokens(payload: RefreshTokenRequest, db: Session = Depends(get_db)) 
 
     user = db.scalar(select(User).where(User.id == stored_token.user_id))
     if user is None or user.status != "active":
+        _clear_refresh_cookie(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account is inactive or not found",
         )
 
     stored_token.revoked_at = now
-    response = _issue_session_tokens(db, user)
+    tokens = _issue_session_tokens(db, user)
     db.commit()
-    return response
+    _set_refresh_cookie(response, tokens["refresh_token"])
+    return tokens
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(payload: RefreshTokenRequest, db: Session = Depends(get_db)) -> None:
-    token_hash = hash_opaque_token(payload.refresh_token)
-    stored_token = db.scalar(
-        select(AuthToken).where(
-            AuthToken.token_hash == token_hash,
-            AuthToken.purpose == "refresh",
-            AuthToken.revoked_at.is_(None),
-        )
+def logout(
+    response: Response,
+    request: Request,
+    payload: Optional[RefreshTokenRequest] = None,
+    db: Session = Depends(get_db),
+) -> None:
+    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME) or (
+        payload.refresh_token if payload else None
     )
-    if stored_token is not None:
-        stored_token.revoked_at = datetime.now(timezone.utc)
-        db.commit()
+    if raw_refresh:
+        token_hash = hash_opaque_token(raw_refresh.strip())
+        stored_token = db.scalar(
+            select(AuthToken).where(
+                AuthToken.token_hash == token_hash,
+                AuthToken.purpose == "refresh",
+                AuthToken.revoked_at.is_(None),
+            )
+        )
+        if stored_token is not None:
+            stored_token.revoked_at = datetime.now(timezone.utc)
+            db.commit()
+    _clear_refresh_cookie(response)
 
 
 @router.get("/me")
@@ -1132,7 +1461,11 @@ def get_me(
 
 
 @router.post("/accept-invite")
-def accept_member_invite(payload: AcceptInviteRequest, db: Session = Depends(get_db)) -> dict:
+def accept_member_invite(
+    response: Response,
+    payload: AcceptInviteRequest,
+    db: Session = Depends(get_db),
+) -> dict:
     token_hash = _hash_invite_token(payload.token.strip())
     invite = db.scalar(select(MemberInvite).where(MemberInvite.token_hash == token_hash))
     if invite is None or not invite.is_valid:
@@ -1158,7 +1491,7 @@ def accept_member_invite(payload: AcceptInviteRequest, db: Session = Depends(get
     user.must_change_password = False
     invite.used_at = now
 
-    response = _issue_session_tokens(db, user)
+    tokens = _issue_session_tokens(db, user)
     db.add(
         AuditLog(
             church_id=user.church_id,
@@ -1171,7 +1504,8 @@ def accept_member_invite(payload: AcceptInviteRequest, db: Session = Depends(get
         )
     )
     db.commit()
-    return response
+    _set_refresh_cookie(response, tokens["refresh_token"])
+    return tokens
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
