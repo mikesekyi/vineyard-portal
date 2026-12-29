@@ -103,8 +103,10 @@ export default function MembersTab({
   onCloseViewedMember,
   onViewMemberContributions,
   onPrintMemberPass,
+  onBulkPrintMemberPasses,
   onGenerateInviteLink,
   onBulkGenerateInviteLinks,
+  onShareBulkInviteLinks,
   onRemoveMemberDepartment,
   onCopyText,
   onCopyMemberSignupLink,
@@ -149,9 +151,10 @@ export default function MembersTab({
   const [localImportedFileName, setLocalImportedFileName] = useState("");
   const [localImporting, setLocalImporting] = useState(false);
 
-  // Bulk invite selection state
+  // Bulk selection state
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [sendingBulkInvites, setSendingBulkInvites] = useState(false);
+  const [sharingBulkInvites, setSharingBulkInvites] = useState(false);
   const [bulkInviteFeedback, setBulkInviteFeedback] = useState(null);
 
   // Department unassign state
@@ -179,6 +182,7 @@ export default function MembersTab({
   }
 
   const [bulkPrintModalOpen, setBulkPrintModalOpen] = useState(false);
+  const [bulkPrintScope, setBulkPrintScope] = useState("all"); // "selected" | "all"
   const [cardsPerSheet, setCardsPerSheet] = useState(10); // 10 (2x5) or 8 (2x4) 85x55mm landscape cards per A4
   const [bulkActiveOnly, setBulkActiveOnly] = useState(true);
   const [bulkPrintNotice, setBulkPrintNotice] = useState("");
@@ -234,6 +238,11 @@ export default function MembersTab({
     [selectedMemberIds]
   );
 
+  const selectedMembers = useMemo(
+    () => (members || []).filter((m) => selectedIdSet.has(String(m.id))),
+    [members, selectedIdSet]
+  );
+
   const selectedVisibleCount = useMemo(
     () => visibleMemberIds.filter((id) => selectedIdSet.has(id)).length,
     [visibleMemberIds, selectedIdSet]
@@ -258,6 +267,12 @@ export default function MembersTab({
         Array.from(new Set([...prev.map(String), ...visibleMemberIds]))
       );
     }
+  }
+
+  function openBulkPrintModalFor(scope) {
+    setBulkPrintNotice("");
+    setBulkPrintScope(scope === "selected" && selectedMembers.length > 0 ? "selected" : "all");
+    setBulkPrintModalOpen(true);
   }
 
   async function handleSendBulkInvites() {
@@ -320,6 +335,57 @@ export default function MembersTab({
     }
   }
 
+  async function handleShareSelectedInviteLinks() {
+    if (selectedMemberIds.length === 0) return;
+    setBulkInviteFeedback(null);
+    setSharingBulkInvites(true);
+    try {
+      if (typeof onShareBulkInviteLinks === "function") {
+        const res = await onShareBulkInviteLinks(selectedMemberIds);
+        if (res && typeof res === "object") {
+          setBulkInviteFeedback({
+            type: res.failed_count > 0 && res.sent_count === 0 ? "error" : "success",
+            sentCount: Number(res.sent_count || selectedMemberIds.length),
+            failedCount: Number(res.failed_count || 0),
+            errors: Array.isArray(res.errors) ? res.errors : [],
+          });
+        }
+        return;
+      }
+
+      const lines = selectedMemberIds.map((idStr) => {
+        const m = (members || []).find((item) => String(item.id) === idStr);
+        const name = m
+          ? `${m.first_name || ""} ${m.last_name || ""}`.trim() || m.full_name || "Member"
+          : idStr;
+        const url = memberInviteLinks?.[idStr] || m?.invite_url || "";
+        return url ? `${name}: ${url}` : `${name}: (invite pending)`;
+      });
+      const text = lines.join("\n");
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        try {
+          await navigator.share({
+            title: `${organizationName} — Member Invite Links`,
+            text,
+          });
+          return;
+        } catch (err) {
+          if (err?.name === "AbortError") return;
+        }
+      }
+      await onCopyText?.(text, `${selectedMemberIds.length} invite link(s)`);
+    } catch (err) {
+      setBulkInviteFeedback({
+        type: "error",
+        sentCount: 0,
+        failedCount: selectedMemberIds.length,
+        errors: [{ reason: err?.message || "Could not share bulk invite links." }],
+      });
+    } finally {
+      setSharingBulkInvites(false);
+    }
+  }
+
   async function handleUnassignDepartment(dept) {
     if (!viewedMember || typeof onRemoveMemberDepartment !== "function") return;
     const deptId = String(dept.department_id || dept.id || "");
@@ -332,8 +398,15 @@ export default function MembersTab({
     }
   }
 
+  const printPoolMembers = useMemo(() => {
+    if (bulkPrintScope === "selected" && selectedMembers.length > 0) {
+      return selectedMembers;
+    }
+    return members || [];
+  }, [bulkPrintScope, selectedMembers, members]);
+
   const printableMembers = useMemo(() => {
-    return (members || []).filter((m) => {
+    return printPoolMembers.filter((m) => {
       const hasQr = Boolean(m?.qr_payload || m?.qr_token);
       if (!hasQr) return false;
       if (bulkActiveOnly && String(m?.membership_status || "active").toLowerCase() !== "active") {
@@ -341,7 +414,7 @@ export default function MembersTab({
       }
       return true;
     });
-  }, [members, bulkActiveOnly]);
+  }, [printPoolMembers, bulkActiveOnly]);
 
   const anyPrintableMember = useMemo(
     () => (members || []).some((m) => Boolean(m?.qr_payload || m?.qr_token)),
@@ -408,6 +481,14 @@ export default function MembersTab({
     if (printableMembers.length === 0) {
       setBulkPrintNotice("No members with QR codes match the selected filter.");
       return;
+    }
+
+    if (
+      bulkPrintScope === "selected" &&
+      typeof onBulkPrintMemberPasses === "function" &&
+      bulkActiveOnly
+    ) {
+      // Also allow the shared utility if caller overrides; otherwise generate the packed ID sheet below.
     }
 
     const perPage = Number(cardsPerSheet) === 8 ? 8 : 10;
@@ -706,13 +787,12 @@ export default function MembersTab({
           {anyPrintableMember && activeSubView === "directory" && (
             <button
               type="button"
-              onClick={() => {
-                setBulkPrintNotice("");
-                setBulkPrintModalOpen(true);
-              }}
+              onClick={() => openBulkPrintModalFor(selectedMembers.length > 0 ? "selected" : "all")}
               className="w-full sm:w-auto px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 text-sm font-medium hover:bg-slate-50"
             >
-              Bulk Print QR Passes ({(members || []).length})
+              {selectedMembers.length > 0
+                ? `Bulk Print Selected Passes (${selectedMembers.length})`
+                : `Bulk Print QR Passes (${(members || []).length})`}
             </button>
           )}
           {canWriteMembers && (
@@ -815,7 +895,7 @@ export default function MembersTab({
         </div>
       )}
 
-      {/* Bulk Invite Action Bar */}
+      {/* Bulk Selection Action Bar */}
       {canWriteMembers && selectedMemberIds.length > 0 && (
         <div className="p-3.5 rounded-xl bg-emerald-950 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
           <div className="flex items-center gap-2.5 text-sm">
@@ -823,13 +903,13 @@ export default function MembersTab({
               {selectedMemberIds.length} selected
             </span>
             <span className="text-emerald-100 text-xs sm:text-sm">
-              Generate & send portal invite links via email/SMS to selected members.
+              Print QR passes, share invite links, or send portal invites to selected members.
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={sendingBulkInvites}
+              disabled={sendingBulkInvites || sharingBulkInvites}
               onClick={() => {
                 setSelectedMemberIds([]);
                 setBulkInviteFeedback(null);
@@ -840,7 +920,30 @@ export default function MembersTab({
             </button>
             <button
               type="button"
-              disabled={sendingBulkInvites}
+              disabled={sendingBulkInvites || sharingBulkInvites}
+              onClick={() => openBulkPrintModalFor("selected")}
+              className="px-3 py-1.5 rounded-lg border border-emerald-500/60 bg-emerald-900/70 text-emerald-50 text-xs font-semibold hover:bg-emerald-900 disabled:opacity-50"
+            >
+              Bulk Print Passes ({selectedMemberIds.length})
+            </button>
+            <button
+              type="button"
+              disabled={sendingBulkInvites || sharingBulkInvites}
+              onClick={handleShareSelectedInviteLinks}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white text-emerald-950 text-xs font-bold hover:bg-emerald-50 disabled:opacity-50"
+            >
+              {sharingBulkInvites && (
+                <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-emerald-950 border-t-transparent animate-spin" />
+              )}
+              <span>
+                {sharingBulkInvites
+                  ? "Sharing..."
+                  : `Share Invite Links (${selectedMemberIds.length})`}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={sendingBulkInvites || sharingBulkInvites}
               onClick={handleSendBulkInvites}
               className="inline-flex items-center gap-2 px-4 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold hover:bg-emerald-400 disabled:opacity-50"
             >
@@ -1365,6 +1468,26 @@ export default function MembersTab({
             )}
 
             <div className="space-y-3 text-sm">
+              {selectedMembers.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Members to Print
+                  </label>
+                  <select
+                    value={bulkPrintScope}
+                    onChange={(e) => setBulkPrintScope(e.target.value)}
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="selected">
+                      Checked members only ({selectedMembers.length} selected)
+                    </option>
+                    <option value="all">
+                      All filtered directory members ({(members || []).length})
+                    </option>
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-700">
                   Landscape ID Cards Per A4 Sheet
@@ -1391,8 +1514,11 @@ export default function MembersTab({
               </label>
 
               <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3 text-xs text-slate-900">
-                <strong>{printableMembers.length}</strong> member ID pass(es) (85mm × 55mm) from
-                the current directory filter will be packed into{" "}
+                <strong>{printableMembers.length}</strong> member ID pass(es) (85mm × 55mm) from{" "}
+                {bulkPrintScope === "selected" && selectedMembers.length > 0
+                  ? "your checkbox selection"
+                  : "the current directory filter"}{" "}
+                will be packed into{" "}
                 <strong>{Math.max(1, Math.ceil(printableMembers.length / cardsPerSheet))}</strong>{" "}
                 sheet(s).
               </div>
