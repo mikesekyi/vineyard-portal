@@ -2858,7 +2858,7 @@ export default function App() {
   async function handleBulkGenerateInviteLinks(memberIds) {
     const ids = Array.from(new Set((memberIds || []).map(String).filter(Boolean)));
     if (ids.length === 0) {
-      return { sent_count: 0, failed_count: 0, errors: [] };
+      return { sent_count: 0, failed_count: 0, errors: [], results: [] };
     }
 
     try {
@@ -2888,6 +2888,7 @@ export default function App() {
 
       let sentCount = 0;
       const errors = [];
+      const results = [];
       for (const idStr of ids) {
         const mObj = members.find((m) => String(m.id) === idStr);
         const mName = mObj
@@ -2895,8 +2896,10 @@ export default function App() {
           : idStr;
         try {
           const singleRes = await apiFetch(`/api/members/${idStr}/invite`, { method: "POST" });
-          if (singleRes?.invite_url) {
-            setMemberInviteLinks((prev) => ({ ...prev, [idStr]: singleRes.invite_url }));
+          const inviteUrl = singleRes?.invite_url || "";
+          if (inviteUrl) {
+            setMemberInviteLinks((prev) => ({ ...prev, [idStr]: inviteUrl }));
+            results.push({ member_id: idStr, invite_url: inviteUrl });
           }
           sentCount += 1;
         } catch (singleErr) {
@@ -2911,8 +2914,47 @@ export default function App() {
         sent_count: sentCount,
         failed_count: errors.length,
         errors,
+        results,
       };
     }
+  }
+
+  async function handleShareBulkInviteLinks(memberIds) {
+    const ids = Array.from(new Set((memberIds || []).map(String).filter(Boolean)));
+    if (ids.length === 0) {
+      return { sent_count: 0, failed_count: 0, errors: [] };
+    }
+
+    const res = await handleBulkGenerateInviteLinks(ids);
+    const results = Array.isArray(res?.results) ? res.results : [];
+
+    const lines = ids.map((idStr) => {
+      const m = members.find((item) => String(item.id) === idStr);
+      const name = m
+        ? `${m.first_name || ""} ${m.last_name || ""}`.trim() || m.full_name || "Member"
+        : idStr;
+      const fromBatch = results.find((r) => String(r?.member_id) === idStr)?.invite_url;
+      const url = fromBatch || memberInviteLinks[idStr] || m?.invite_url || "";
+      return url ? `${name}: ${url}` : `${name}: (invite pending)`;
+    });
+
+    const shareText = lines.join("\n");
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: `${organizationName} — Member Invite Links`,
+          text: shareText,
+        });
+        setMemberMsg(`Shared invite links for ${ids.length} selected member(s).`);
+        return res;
+      } catch (err) {
+        if (err?.name === "AbortError") return res;
+      }
+    }
+
+    await handleCopyText(shareText, `${ids.length} invite link(s)`);
+    return res;
   }
 
   async function handleRemoveMemberDepartment(member, dept) {
@@ -4586,6 +4628,7 @@ export default function App() {
               onBulkPrintMemberPasses={handleBulkPrintMemberPasses}
               onGenerateInviteLink={handleGenerateInviteLink}
               onBulkGenerateInviteLinks={handleBulkGenerateInviteLinks}
+              onShareBulkInviteLinks={handleShareBulkInviteLinks}
               onRemoveMemberDepartment={handleRemoveMemberDepartment}
               onCopyText={handleCopyText}
               onCopyMemberSignupLink={handleCopyMemberSignupLink}
