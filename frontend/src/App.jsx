@@ -4595,13 +4595,6 @@ export default function App() {
         )}
 
         <main className="w-full max-w-none px-3 sm:px-5 lg:px-6 py-4 sm:py-6 space-y-6">
-          {isTabLoading && (
-            <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-slate-700 shadow-2xs">
-              <SpinnerIcon className="w-4 h-4 text-emerald-600" />
-              <span>Loading tab data...</span>
-            </div>
-          )}
-
           {activeTab === "overview" && (
             <OverviewTab
               canSwitchDashboardBranches={canSwitchDashboardBranches}
