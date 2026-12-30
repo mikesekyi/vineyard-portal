@@ -1,9 +1,15 @@
 from datetime import date
 from decimal import Decimal
+from io import BytesIO
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
@@ -101,6 +107,81 @@ def _serialize_cause(c: DepartmentCause, dept: Department | None, db: Session) -
     }
 
 
+def _build_cause_pdf_bytes(
+    cause: DepartmentCause,
+    dept: Department | None,
+    contributions: list[DepartmentContribution],
+    member_names: dict[str, str],
+) -> bytes:
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=letter, title=f"{cause.title} - Contributions")
+    styles = getSampleStyleSheet()
+    story = []
+
+    story.append(Paragraph(f"Department Project Report: {cause.title}", styles["Title"]))
+    story.append(Spacer(1, 8))
+
+    dept_label = dept.name if dept else str(cause.department_id)
+    posted_total = sum(
+        (r.amount for r in contributions if r.status == "posted"),
+        Decimal("0.00"),
+    )
+    meta_rows = [
+        ["Department", dept_label],
+        ["Currency", cause.currency],
+        ["Target Amount", f"{cause.target_amount:.2f}"],
+        ["Collected (Posted)", f"{posted_total:.2f}"],
+        ["Status", "Active" if cause.is_active else "Inactive"],
+    ]
+    meta_table = Table(meta_rows, colWidths=[150, 340])
+    meta_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f1f5f9")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ]
+        )
+    )
+    story.append(meta_table)
+    story.append(Spacer(1, 14))
+
+    table_data = [["Date", "Contributor", "Method", "Status", "Amount"]]
+    for r in contributions:
+        name = (
+            r.contributor_name
+            or (member_names.get(str(r.member_id)) if r.member_id else None)
+            or "Department Member"
+        )
+        table_data.append(
+            [
+                r.transaction_date.isoformat(),
+                name,
+                r.payment_method,
+                r.status,
+                f"{r.amount:.2f}",
+            ]
+        )
+
+    contrib_table = Table(table_data, colWidths=[80, 200, 80, 70, 80], repeatRows=1)
+    contrib_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("ALIGN", (-1, 1), (-1, -1), "RIGHT"),
+                ("PADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(contrib_table)
+
+    doc.build(story)
+    return buf.getvalue()
+
+
 @router.get("/causes")
 def list_causes(
     department_id: UUID | None = Query(default=None),
@@ -154,6 +235,61 @@ def create_cause(
     return _serialize_cause(c, dept, db)
 
 
+@router.get("/causes/{cause_id}/export.pdf")
+def export_cause_pdf(
+    cause_id: UUID,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    cause = (
+        db.query(DepartmentCause)
+        .filter(
+            DepartmentCause.id == cause_id,
+            DepartmentCause.church_id == current_user.church_id,
+        )
+        .first()
+    )
+    if not cause:
+        raise HTTPException(status_code=404, detail="Department cause not found.")
+
+    dept = db.query(Department).filter(Department.id == cause.department_id).first()
+    rows = (
+        db.query(DepartmentContribution)
+        .filter(
+            DepartmentContribution.cause_id == cause.id,
+            DepartmentContribution.church_id == current_user.church_id,
+        )
+        .order_by(
+            DepartmentContribution.transaction_date.desc(),
+            DepartmentContribution.created_at.desc(),
+        )
+        .all()
+    )
+
+    member_ids = {r.member_id for r in rows if r.member_id}
+    member_names: dict[str, str] = {}
+    if member_ids:
+        members = db.query(Member).filter(Member.id.in_(member_ids)).all()
+        member_names = {str(m.id): f"{m.first_name} {m.last_name}".strip() for m in members}
+
+    pdf_bytes = _build_cause_pdf_bytes(cause, dept, rows, member_names)
+    safe_slug = (
+        "".join(
+            ch if ch.isalnum() or ch in ("-", "_") else "-"
+            for ch in (cause.title or "department-project").strip().lower()
+        ).strip("-")
+        or "department-project"
+    )
+
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_slug}-contributions.pdf"'
+        },
+    )
+
+
 @router.get("/contributions")
 def list_dept_contributions(
     cause_id: UUID | None = Query(default=None),
@@ -180,7 +316,8 @@ def list_dept_contributions(
                 "cause_title": cause.title if cause else None,
                 "department_id": str(r.department_id),
                 "department_name": dept.name if dept else None,
-                "contributor_name": r.contributor_name or (f"{mem.first_name} {mem.last_name}" if mem else "Department Member"),
+                "contributor_name": r.contributor_name
+                or (f"{mem.first_name} {mem.last_name}" if mem else "Department Member"),
                 "amount": f"{r.amount:.2f}",
                 "currency": cause.currency if cause else "GHS",
                 "payment_method": r.payment_method,

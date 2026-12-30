@@ -79,6 +79,18 @@ function safeJsonStringify(value) {
   }
 }
 
+function getAnnouncementTime(post) {
+  const raw = post?.created_at || post?.updated_at || post?.published_at || 0;
+  const ts = new Date(raw).getTime();
+  return Number.isNaN(ts) ? 0 : ts;
+}
+
+function compareAnnouncementsNewestFirst(a, b) {
+  const diff = getAnnouncementTime(b) - getAnnouncementTime(a);
+  if (diff !== 0) return diff;
+  return String(b?.id || "").localeCompare(String(a?.id || ""));
+}
+
 export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
   return (
     <section className="space-y-6">
@@ -1896,8 +1908,10 @@ export function AnnouncementsTab({
     );
   };
 
-  const { churchPosts, deptPosts } = useMemo(() => {
-    const list = Array.isArray(announcements) ? announcements : [];
+  const { sortedAllPosts, churchPosts, deptPosts } = useMemo(() => {
+    const list = Array.isArray(announcements) ? [...announcements] : [];
+    list.sort(compareAnnouncementsNewestFirst);
+
     const church = [];
     const dept = [];
     for (const post of list) {
@@ -1907,12 +1921,13 @@ export function AnnouncementsTab({
         church.push(post);
       }
     }
-    return { churchPosts: church, deptPosts: dept };
+    return { sortedAllPosts: list, churchPosts: church, deptPosts: dept };
   }, [announcements]);
 
   const renderPostCard = (post) => {
     const isDeptPost = Boolean(post?.department_id);
     const deptLabel = getDeptLabel(post);
+    const timestampLabel = post?.created_at || post?.updated_at || post?.published_at;
 
     return (
       <article
@@ -1940,7 +1955,10 @@ export function AnnouncementsTab({
               )}
             </div>
             <h3 className="text-lg font-bold mt-1.5 text-slate-900">{post.title}</h3>
-            <p className="text-xs text-slate-500">Posted by {post.author_name}</p>
+            <p className="text-xs text-slate-500">
+              Posted by {post.author_name}
+              {timestampLabel ? ` • ${formatBillingDate(timestampLabel)}` : ""}
+            </p>
           </div>
           {canEditAnnouncements && (
             <div className="flex gap-2 shrink-0">
@@ -2035,17 +2053,14 @@ export function AnnouncementsTab({
     );
   };
 
-  const showChurchSection = effectiveScope === "all" || effectiveScope === "church";
-  const showDeptSection = effectiveScope === "all" || effectiveScope === "department";
-
   return (
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900">Newsletter & Announcements</h2>
           <p className="text-sm text-slate-600">
-            Scriptures, church fliers, and updates. Department posts are separated and only visible
-            to members of that department (and admins).
+            Scriptures, church fliers, and updates sorted newest first. Department posts remain
+            scoped to members of that department (and admins).
           </p>
         </div>
         <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
@@ -2055,7 +2070,7 @@ export function AnnouncementsTab({
             onChange={(e) => handleScopeChange(e.target.value)}
             className="w-full sm:w-auto border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
           >
-            <option value="all">All Visible</option>
+            <option value="all">All Visible (Latest First)</option>
             <option value="church">Church-Wide</option>
             <option value="department">Department Only</option>
           </select>
@@ -2258,50 +2273,26 @@ export function AnnouncementsTab({
         </div>
       )}
 
-      {(announcements || []).length === 0 ? (
+      {sortedAllPosts.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200/80 p-6 text-sm text-slate-500 shadow-2xs">
           No announcements or newsletter posts yet.
         </div>
-      ) : (
-        <div className="space-y-6">
-          {showChurchSection && (
-            <div className="space-y-3">
-              {effectiveScope === "all" && (
-                <div className="flex items-center gap-3">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 shrink-0">
-                    Church-Wide Announcements
-                  </h3>
-                  <div className="h-px bg-slate-200 flex-1" />
-                </div>
-              )}
-              {churchPosts.length === 0 ? (
-                <div className="bg-white rounded-xl border border-slate-200/80 p-5 text-sm text-slate-500 shadow-2xs">
-                  No church-wide announcements in this view.
-                </div>
-              ) : (
-                <div className="space-y-4">{churchPosts.map(renderPostCard)}</div>
-              )}
-            </div>
-          )}
-
-          {showDeptSection && deptPosts.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-3 pt-1">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-800 shrink-0">
-                  Department Announcements
-                </h3>
-                <div className="h-px bg-amber-200 flex-1" />
-              </div>
-              <div className="space-y-4">{deptPosts.map(renderPostCard)}</div>
-            </div>
-          )}
-
-          {effectiveScope === "department" && deptPosts.length === 0 && (
-            <div className="bg-white rounded-xl border border-slate-200/80 p-5 text-sm text-slate-500 shadow-2xs">
-              No department announcements visible to your account.
-            </div>
-          )}
+      ) : effectiveScope === "all" ? (
+        <div className="space-y-4">{sortedAllPosts.map(renderPostCard)}</div>
+      ) : effectiveScope === "church" ? (
+        churchPosts.length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200/80 p-5 text-sm text-slate-500 shadow-2xs">
+            No church-wide announcements in this view.
+          </div>
+        ) : (
+          <div className="space-y-4">{churchPosts.map(renderPostCard)}</div>
+        )
+      ) : deptPosts.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200/80 p-5 text-sm text-slate-500 shadow-2xs">
+          No department announcements visible to your account.
         </div>
+      ) : (
+        <div className="space-y-4">{deptPosts.map(renderPostCard)}</div>
       )}
     </section>
   );
