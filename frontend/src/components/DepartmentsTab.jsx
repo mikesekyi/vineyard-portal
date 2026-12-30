@@ -6,6 +6,32 @@ import EventsTab from "./EventsTab";
 
 const DEPT_LEADER_ROLES = new Set(["hod", "assistant_hod"]);
 
+function getTodayIsoDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function formatDeptMsg(msg) {
+  if (!msg) return "";
+  if (typeof msg === "string") return msg;
+  if (Array.isArray(msg?.detail)) {
+    return msg.detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        const field = Array.isArray(item?.loc) ? item.loc.slice(1).join(".") : "";
+        const text = item?.msg || "Invalid value";
+        return field ? `${field}: ${text}` : text;
+      })
+      .join("; ");
+  }
+  if (typeof msg?.detail === "string") return msg.detail;
+  if (typeof msg?.message === "string") return msg.message;
+  try {
+    return JSON.stringify(msg);
+  } catch {
+    return "An unexpected error occurred.";
+  }
+}
+
 function getCauseCurrency(cause, getBranchCurrency) {
   if (typeof getBranchCurrency === "function") {
     return getBranchCurrency(cause?.branch_id, cause?.currency);
@@ -85,6 +111,7 @@ export default function DepartmentsTab({
   const [contribMemberId, setContribMemberId] = useState("");
   const [contribAmount, setContribAmount] = useState("");
   const [contribMethod, setContribMethod] = useState("cash");
+  const [contribDate, setContribDate] = useState(() => getTodayIsoDate());
   const [contribNotes, setContribNotes] = useState("");
   const [submittingContrib, setSubmittingContrib] = useState(false);
 
@@ -94,6 +121,8 @@ export default function DepartmentsTab({
       (branches || []).find((b) => String(b.id) === lockedBranchId)?.name ||
       lockedBranchId
     : "";
+
+  const formattedDeptMsg = useMemo(() => formatDeptMsg(deptMsg), [deptMsg]);
 
   const memberNameById = useMemo(() => {
     const map = {};
@@ -253,6 +282,7 @@ export default function DepartmentsTab({
         member_id: contribMemberId || null,
         amount: Number(contribAmount),
         payment_method: contribMethod,
+        transaction_date: contribDate || getTodayIsoDate(),
         notes: contribNotes.trim() || null,
       });
       setContribAmount("");
@@ -314,9 +344,9 @@ export default function DepartmentsTab({
             </div>
           </div>
 
-          {deptMsg && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-all">
-              {deptMsg}
+          {formattedDeptMsg && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-words">
+              {formattedDeptMsg}
             </div>
           )}
 
@@ -563,7 +593,7 @@ export default function DepartmentsTab({
                 }
                 branches={branches}
                 branchNameById={branchNameById}
-                attendanceMsg={deptMsg || eventsTabProps?.attendanceMsg || ""}
+                attendanceMsg={formatDeptMsg(deptMsg) || eventsTabProps?.attendanceMsg || ""}
                 selectedEventId={selectedDeptEventId}
                 selectedEventObj={selectedDeptEventObj}
                 onSelectEvent={handleSelectDeptEvent}
@@ -682,7 +712,7 @@ export default function DepartmentsTab({
                   {typeof onRecordDeptContribution === "function" && (
                     <form
                       onSubmit={handleDeptContributionSubmit}
-                      className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-5 gap-2"
+                      className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-6 gap-2"
                     >
                       <select
                         value={activeCauseForContrib?.id || ""}
@@ -726,6 +756,14 @@ export default function DepartmentsTab({
                         <option value="mobile_money">Mobile Money</option>
                         <option value="bank_transfer">Bank Transfer</option>
                       </select>
+                      <input
+                        type="date"
+                        required
+                        value={contribDate}
+                        onChange={(e) => setContribDate(e.target.value)}
+                        aria-label="Contribution date"
+                        className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900"
+                      />
                       <button
                         type="submit"
                         disabled={submittingContrib}
@@ -825,9 +863,9 @@ export default function DepartmentsTab({
             </div>
           )}
 
-          {deptMsg && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-all">
-              {deptMsg}
+          {formattedDeptMsg && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm break-words">
+              {formattedDeptMsg}
             </div>
           )}
 

@@ -41,6 +41,29 @@ const VINEYARD_BG_URL =
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function formatApiErrorDetail(detail, status) {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        const field = Array.isArray(item?.loc) ? item.loc.slice(1).join(".") : "";
+        const msg = item?.msg || "Invalid value";
+        return field ? `${field}: ${msg}` : msg;
+      })
+      .join("; ");
+  }
+  if (detail && typeof detail === "object") {
+    if (typeof detail.msg === "string" && detail.msg.trim()) return detail.msg;
+    try {
+      return JSON.stringify(detail);
+    } catch {
+      return `Request failed (${status})`;
+    }
+  }
+  return `Request failed (${status})`;
+}
+
 function syncLastChurchSlug(slug) {
   try {
     const normalized = String(slug || "")
@@ -1102,7 +1125,7 @@ export default function App() {
       if (res.status === 204) return null;
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || `Request failed (${res.status})`);
+        throw new Error(formatApiErrorDetail(data.detail, res.status));
       }
       return data;
     },
@@ -3445,14 +3468,19 @@ export default function App() {
 
   async function handleRecordDeptContribution(payload) {
     setDeptMsg("");
+    const body = {
+      ...payload,
+      transaction_date:
+        payload?.transaction_date || new Date().toISOString().slice(0, 10),
+    };
     try {
       await apiFetch("/api/department-finance/contributions", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       });
       setDeptMsg("Department project contribution recorded.");
       await loadDepartmentsAndWorkspace(
-        payload.department_id || workspaceDeptId,
+        body.department_id || workspaceDeptId,
         Boolean(workspaceDeptId)
       );
     } catch (err) {
@@ -3765,9 +3793,9 @@ export default function App() {
     setFeedMsg("");
     setDeptMsg("");
     const rawDept = normalizeIdArg(postDeptId);
-    const effectiveDeptId = UUID_REGEX.test(rawDept) ? rawDept : null;
+    const effectiveDeptId = rawDept || null;
     const rawBranch = (isBranchScopedUser && scopedBranchId) || normalizeIdArg(postBranchId);
-    const targetBranch = UUID_REGEX.test(rawBranch) ? rawBranch : null;
+    const targetBranch = UUID_REGEX.test(rawBranch) ? rawBranch : rawBranch || null;
     const payload = {
       branch_id: targetBranch,
       department_id: effectiveDeptId,
@@ -4545,6 +4573,164 @@ export default function App() {
             </form>
           </div>
         )}
+
+      {/* Shell-level Announcement Modal (works from DepartmentsTab & AnnouncementsTab) */}
+      {postModalOpen && canEditAnnouncements && (
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveAnnouncement}
+            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-base text-slate-900">
+                {editingPostId ? "Edit Announcement" : "New Announcement"}
+              </h3>
+              <button
+                type="button"
+                onClick={closePostModal}
+                className="text-xs text-slate-600 underline"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Category</label>
+                <select
+                  value={postCategory}
+                  onChange={(e) => setPostCategory(e.target.value)}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="announcement">Announcement</option>
+                  <option value="newsletter">Newsletter</option>
+                  <option value="devotional">Devotional</option>
+                </select>
+              </div>
+
+              {isBranchScopedUser ? (
+                renderLockedBranchField(postBranchId || scopedBranchId, "Branch")
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Branch</label>
+                  <select
+                    value={postBranchId}
+                    onChange={(e) => setPostBranchId(e.target.value)}
+                    className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">All Branches</option>
+                    {(branches || []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {postDeptId && (
+              <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                Department:{" "}
+                <span className="font-semibold">
+                  {departments.find((d) => String(d.id) === String(postDeptId))?.name ||
+                    activeWorkspaceDept?.name ||
+                    "Assigned Department"}
+                </span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Title</label>
+              <input
+                type="text"
+                required
+                value={postTitle}
+                onChange={(e) => setPostTitle(e.target.value)}
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Scripture Reference
+                </label>
+                <input
+                  type="text"
+                  value={scriptureRef}
+                  onChange={(e) => setScriptureRef(e.target.value)}
+                  placeholder="e.g., Psalm 150:6"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Flier Image</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFlierFileChange}
+                  className="mt-1 w-full text-xs text-slate-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Scripture Text</label>
+              <textarea
+                rows={2}
+                value={scriptureText}
+                onChange={(e) => setScriptureText(e.target.value)}
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Message</label>
+              <textarea
+                rows={4}
+                required
+                value={postBody}
+                onChange={(e) => setPostBody(e.target.value)}
+                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            {flierUrl && (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-2">
+                <img
+                  src={flierUrl}
+                  alt="Flier preview"
+                  className="h-14 w-20 object-cover rounded"
+                />
+                <button
+                  type="button"
+                  onClick={() => setFlierUrl("")}
+                  className="text-xs text-rose-700 underline"
+                >
+                  Remove flier
+                </button>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closePostModal}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                {editingPostId ? "Save Changes" : "Publish"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <div className="relative w-full">
         {drawerOpen && (
