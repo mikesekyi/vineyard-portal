@@ -47,6 +47,22 @@ const COUNTRY_CODE_OPTIONS = [
   { code: "+55", label: "BR (+55)" },
 ];
 
+const KNOWN_DIAL_CODES = COUNTRY_CODE_OPTIONS.map((opt) => opt.code.replace(/^\+/, "")).sort(
+  (a, b) => b.length - a.length
+);
+
+const CSV_HEADER_ALIASES = {
+  "country code": "country_code",
+  dial_code: "country_code",
+  mobile: "phone",
+  mobile_number: "phone",
+  phone_number: "phone",
+  "phone number": "phone",
+  "emergency contact phone": "emergency_contact_phone",
+  emergency_phone: "emergency_contact_phone",
+  "emergency contact country code": "emergency_contact_country_code",
+};
+
 function buildCountryCodeOptions(currentCode) {
   const normalized = String(currentCode || "").trim();
   if (!normalized) return COUNTRY_CODE_OPTIONS;
@@ -68,6 +84,203 @@ function formatMemberPhone(countryCode, phone) {
   if (!num) return "—";
   const cc = String(countryCode || "+233").trim();
   return cc ? `${cc} ${num}` : num;
+}
+
+function unwrapSpreadsheetCell(raw) {
+  let val = String(raw ?? "").trim();
+  if (!val) return "";
+  if (val.startsWith('="') && val.endsWith('"') && val.length >= 3) {
+    val = val.slice(2, -1).trim();
+  } else if (val.startsWith("=")) {
+    val = val.slice(1).trim().replace(/^"(.*)"$/, "$1");
+  }
+  if (val.startsWith("'")) {
+    val = val.slice(1).trim();
+  }
+  return val;
+}
+
+function canonicalCsvHeader(raw) {
+  const cleaned = unwrapSpreadsheetCell(raw).replace(/\s+/g, " ").toLowerCase();
+  return CSV_HEADER_ALIASES[cleaned] || cleaned.replace(/ /g, "_");
+}
+
+function detectCsvDelimiter(headerLine) {
+  const candidates = [",", ";", "\t", "|"];
+  let best = ",";
+  let maxCount = 0;
+  for (const delim of candidates) {
+    const count = headerLine.split(delim).length - 1;
+    if (count > maxCount) {
+      maxCount = count;
+      best = delim;
+    }
+  }
+  return best;
+}
+
+function normalizeCsvCountryCode(rawCode, fallback = "+233") {
+  const cleaned = unwrapSpreadsheetCell(rawCode).replace(/[\s\-()]/g, "");
+  if (!cleaned) return fallback;
+  if (cleaned.startsWith("+")) {
+    const digits = cleaned.slice(1).replace(/\D/g, "");
+    return digits ? `+${digits}` : fallback;
+  }
+  if (cleaned.startsWith("00")) {
+    const digits = cleaned.slice(2).replace(/\D/g, "");
+    return digits ? `+${digits}` : fallback;
+  }
+  const digits = cleaned.replace(/\D/g, "");
+  return digits ? `+${digits}` : fallback;
+}
+
+function normalizeCsvPhonePair(rawCountryCode, rawPhone, defaultCode = "+233") {
+  let phone = unwrapSpreadsheetCell(rawPhone);
+  const rawCode = unwrapSpreadsheetCell(rawCountryCode);
+
+  if (!phone) {
+    return {
+      country_code: rawCode ? normalizeCsvCountryCode(rawCode, defaultCode) : defaultCode,
+      phone: "",
+    };
+  }
+
+  if (/^\d+(\.\d+)?e\+\d+$/i.test(phone)) {
+    const num = Number(phone);
+    if (Number.isFinite(num)) {
+      phone = num.toLocaleString("fullwide", { useGrouping: false });
+    }
+  }
+
+  const compact = phone.replace(/[\s\-()]/g, "");
+  let resolvedCode = rawCode ? normalizeCsvCountryCode(rawCode, "") : "";
+
+  if (compact.startsWith("+") || compact.startsWith("00")) {
+    const intlDigits = compact.replace(/^(\+|00)/, "").replace(/\D/g, "");
+    const matchedCode = KNOWN_DIAL_CODES.find((c) => intlDigits.startsWith(c));
+    if (matchedCode) {
+      if (!resolvedCode) resolvedCode = `+${matchedCode}`;
+      const localPart = intlDigits.slice(matchedCode.length).replace(/^0+/, "");
+      return { country_code: resolvedCode || defaultCode, phone: localPart };
+    }
+    return {
+      country_code: resolvedCode || defaultCode,
+      phone: intlDigits,
+    };
+  }
+
+  const digitsOnly = compact.replace(/\D/g, "");
+  const effectiveCode = resolvedCode || defaultCode;
+  const codeDigits = effectiveCode.replace(/^\+/, "");
+
+  if (
+    codeDigits &&
+    digitsOnly.startsWith(codeDigits) &&
+    digitsOnly.length >= codeDigits.length + 7
+  ) {
+    const localPart = digitsOnly.slice(codeDigits.length).replace(/^0+/, "");
+    return { country_code: effectiveCode, phone: localPart };
+  }
+
+  return {
+    country_code: effectiveCode,
+    phone: digitsOnly.replace(/^0+/, ""),
+  };
+}
+
+function parseCsvLine(line, delimiter = ",") {
+  const cells = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur);
+  return cells;
+}
+
+function serializeCsvLine(cells, delimiter = ",") {
+  return cells
+    .map((cell) => {
+      const str = String(cell ?? "");
+      if (
+        str.includes('"') ||
+        str.includes("\r") ||
+        str.includes("\n") ||
+        str.includes(delimiter)
+      ) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    })
+    .join(delimiter);
+}
+
+function normalizeMemberImportCsv(csvText) {
+  const raw = String(csvText || "");
+  if (!raw.trim()) return raw;
+
+  const lines = raw.split(/\r?\n/);
+  const headerIdx = lines.findIndex((line) => line.trim().length > 0);
+  if (headerIdx === -1) return raw;
+
+  const delimiter = detectCsvDelimiter(lines[headerIdx]);
+  const headers = parseCsvLine(lines[headerIdx], delimiter).map(canonicalCsvHeader);
+
+  const phoneIdx = headers.indexOf("phone");
+  const codeIdx = headers.indexOf("country_code");
+  const emPhoneIdx = headers.indexOf("emergency_contact_phone");
+  const emCodeIdx = headers.indexOf("emergency_contact_country_code");
+
+  if (phoneIdx === -1 && codeIdx === -1 && emPhoneIdx === -1 && emCodeIdx === -1) {
+    return raw;
+  }
+
+  const outLines = [...lines];
+  for (let i = headerIdx + 1; i < outLines.length; i += 1) {
+    if (!outLines[i].trim()) continue;
+    const row = parseCsvLine(outLines[i], delimiter);
+    while (row.length < headers.length) row.push("");
+
+    let primaryCountryCode = "+233";
+    if (phoneIdx !== -1 || codeIdx !== -1) {
+      const normalizedPrimary = normalizeCsvPhonePair(
+        codeIdx !== -1 ? row[codeIdx] : "",
+        phoneIdx !== -1 ? row[phoneIdx] : "",
+        "+233"
+      );
+      primaryCountryCode = normalizedPrimary.country_code;
+      if (codeIdx !== -1) row[codeIdx] = normalizedPrimary.country_code;
+      if (phoneIdx !== -1) row[phoneIdx] = normalizedPrimary.phone;
+    }
+
+    if (emPhoneIdx !== -1 || emCodeIdx !== -1) {
+      const rawEmPhone = emPhoneIdx !== -1 ? unwrapSpreadsheetCell(row[emPhoneIdx]) : "";
+      const rawEmCode = emCodeIdx !== -1 ? unwrapSpreadsheetCell(row[emCodeIdx]) : "";
+      if (rawEmPhone || rawEmCode) {
+        const normalizedEm = normalizeCsvPhonePair(rawEmCode, rawEmPhone, primaryCountryCode);
+        if (emCodeIdx !== -1) row[emCodeIdx] = normalizedEm.country_code;
+        if (emPhoneIdx !== -1) row[emPhoneIdx] = normalizedEm.phone;
+      }
+    }
+
+    outLines[i] = serializeCsvLine(row, delimiter);
+  }
+
+  return outLines.join("\n");
 }
 
 function escapeHtml(value) {
@@ -215,8 +428,8 @@ export default function MembersTab({
   onSaveMember,
   onCreateFamilyGroup,
 }) {
-  const [activeSubView, setActiveSubView] = useState("directory"); // "directory" | "invites"
-  const [inviteStatusFilter, setInviteStatusFilter] = useState("all"); // "all" | "pending" | "expired" | "activated" | "no_account"
+  const [activeSubView, setActiveSubView] = useState("directory");
+  const [inviteStatusFilter, setInviteStatusFilter] = useState("all");
   const [inviteSearch, setInviteSearch] = useState("");
 
   const [newFamilyName, setNewFamilyName] = useState("");
@@ -225,14 +438,12 @@ export default function MembersTab({
   const [localImportedFileName, setLocalImportedFileName] = useState("");
   const [localImporting, setLocalImporting] = useState(false);
 
-  // Bulk selection & single-invite loading state
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [sendingInviteMemberId, setSendingInviteMemberId] = useState("");
   const [sendingBulkInvites, setSendingBulkInvites] = useState(false);
   const [sharingBulkInvites, setSharingBulkInvites] = useState(false);
   const [bulkInviteFeedback, setBulkInviteFeedback] = useState(null);
 
-  // Department unassign state
   const [removingDeptId, setRemovingDeptId] = useState("");
 
   const activeImportedFileName =
@@ -248,9 +459,13 @@ export default function MembersTab({
 
   async function handleImportFormSubmit(e) {
     if (typeof onSubmitImportMembers !== "function") return;
+    const normalizedCsv = normalizeMemberImportCsv(importCsvText);
+    if (normalizedCsv !== importCsvText && typeof onChangeImportCsvText === "function") {
+      onChangeImportCsvText(normalizedCsv);
+    }
     setLocalImporting(true);
     try {
-      await onSubmitImportMembers(e);
+      await onSubmitImportMembers(e, normalizedCsv);
     } finally {
       setLocalImporting(false);
     }
@@ -267,8 +482,8 @@ export default function MembersTab({
   }
 
   const [bulkPrintModalOpen, setBulkPrintModalOpen] = useState(false);
-  const [bulkPrintScope, setBulkPrintScope] = useState("all"); // "selected" | "all"
-  const [cardsPerSheet, setCardsPerSheet] = useState(10); // 10 (2x5) or 8 (2x4) 85x55mm landscape cards per A4
+  const [bulkPrintScope, setBulkPrintScope] = useState("all");
+  const [cardsPerSheet, setCardsPerSheet] = useState(10);
   const [bulkActiveOnly, setBulkActiveOnly] = useState(true);
   const [bulkPrintNotice, setBulkPrintNotice] = useState("");
 
@@ -554,13 +769,12 @@ export default function MembersTab({
   );
 
   function handleFamilyRoleChange(nextRole) {
-    const normalized = nextRole;
     const isDependent = ["child", "dependent"].includes(
-      String(normalized || "").toLowerCase()
+      String(nextRole || "").toLowerCase()
     );
     onChangeMemberForm((p) => ({
       ...p,
-      family_role: normalized,
+      family_role: nextRole,
       ...(memberModalMode === "create" && isDependent && !p.user_id
         ? { user_id: "" }
         : {}),
@@ -665,171 +879,50 @@ export default function MembersTab({
         <head>
           <title>Bulk Member QR Passes (${printableMembers.length} ID Cards • 85mm × 55mm)</title>
           <style>
-            @page {
-              size: A4 portrait;
-              margin: 6mm;
-            }
-            *, *::before, *::after {
-              box-sizing: border-box;
-            }
+            @page { size: A4 portrait; margin: 6mm; }
+            *, *::before, *::after { box-sizing: border-box; }
             body {
-              margin: 0;
-              padding: 12px;
+              margin: 0; padding: 12px;
               font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-              background: #f8fafc;
-              color: #0f172a;
+              background: #f8fafc; color: #0f172a;
             }
             .toolbar {
-              max-width: 198mm;
-              margin: 0 auto 12px;
-              padding: 10px 14px;
-              background: #ffffff;
-              border: 1px solid #e2e8f0;
-              border-radius: 10px;
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              gap: 12px;
-              font-size: 13px;
+              max-width: 198mm; margin: 0 auto 12px; padding: 10px 14px;
+              background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px;
+              display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px;
             }
             .toolbar button {
-              background: #059669;
-              color: #ffffff;
-              border: none;
-              border-radius: 8px;
-              padding: 8px 14px;
-              font-size: 12px;
-              font-weight: 600;
-              cursor: pointer;
-              flex-shrink: 0;
+              background: #059669; color: #ffffff; border: none; border-radius: 8px;
+              padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer; flex-shrink: 0;
             }
             .sheet {
-              width: 198mm;
-              height: 284mm;
-              margin: 0 auto 16px;
-              background: #ffffff;
-              padding: 1.5mm;
-              box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+              width: 198mm; height: 284mm; margin: 0 auto 16px;
+              background: #ffffff; padding: 1.5mm; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
             }
-            .sheet-break {
-              page-break-after: always;
-              break-after: page;
-            }
+            .sheet-break { page-break-after: always; break-after: page; }
             .cards-grid {
-              width: 100%;
-              display: grid;
-              grid-template-columns: repeat(2, 85mm);
-              column-gap: 8mm;
-              justify-content: center;
-              align-content: start;
+              width: 100%; display: grid; grid-template-columns: repeat(2, 85mm);
+              column-gap: 8mm; justify-content: center; align-content: start;
             }
             .qr-card {
-              width: 85mm;
-              height: 55mm;
-              padding: 1.8mm 2.5mm;
-              border: 0.35mm dashed #94a3b8;
-              border-radius: 2.2mm;
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: center;
-              gap: 1.4mm;
-              text-align: center;
-              background: #ffffff;
-              overflow: hidden;
-              page-break-inside: avoid;
-              break-inside: avoid;
+              width: 85mm; height: 55mm; padding: 1.8mm 2.5mm;
+              border: 0.35mm dashed #94a3b8; border-radius: 2.2mm;
+              display: flex; flex-direction: column; align-items: center; justify-content: center;
+              gap: 1.4mm; text-align: center; background: #ffffff; overflow: hidden;
+              page-break-inside: avoid; break-inside: avoid;
             }
-            .card-header {
-              width: 100%;
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              gap: 0.3mm;
-              flex-shrink: 0;
-            }
-            .card-org {
-              font-size: 6.2pt;
-              font-weight: 800;
-              text-transform: uppercase;
-              letter-spacing: 0.04em;
-              color: #047857;
-              line-height: 1.1;
-              max-width: 100%;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .card-branch {
-              font-size: 5.8pt;
-              font-weight: 600;
-              color: #475569;
-              line-height: 1.1;
-              max-width: 100%;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .card-name {
-              font-size: 8.5pt;
-              font-weight: 700;
-              color: #0f172a;
-              line-height: 1.15;
-              max-width: 100%;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-            .card-qr-wrap {
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              flex-shrink: 0;
-            }
-            .card-qr {
-              width: 26mm;
-              height: 26mm;
-              border: 0.25mm solid #cbd5e1;
-              border-radius: 1.2mm;
-              padding: 0.4mm;
-              background: #ffffff;
-              object-fit: contain;
-            }
-            .card-footer {
-              width: 100%;
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              flex-shrink: 0;
-            }
-            .card-payload {
-              font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-              font-size: 5.2pt;
-              line-height: 1.15;
-              max-width: 100%;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              color: #0f172a;
-              background: #f1f5f9;
-              padding: 0.6mm 1.2mm;
-              border-radius: 1mm;
-            }
+            .card-header { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 0.3mm; flex-shrink: 0; }
+            .card-org { font-size: 6.2pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #047857; line-height: 1.1; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .card-branch { font-size: 5.8pt; font-weight: 600; color: #475569; line-height: 1.1; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .card-name { font-size: 8.5pt; font-weight: 700; color: #0f172a; line-height: 1.15; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .card-qr-wrap { display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+            .card-qr { width: 26mm; height: 26mm; border: 0.25mm solid #cbd5e1; border-radius: 1.2mm; padding: 0.4mm; background: #ffffff; object-fit: contain; }
+            .card-footer { width: 100%; display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+            .card-payload { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 5.2pt; line-height: 1.15; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #0f172a; background: #f1f5f9; padding: 0.6mm 1.2mm; border-radius: 1mm; }
             @media print {
-              body {
-                background: #ffffff;
-                padding: 0;
-              }
-              .toolbar {
-                display: none !important;
-              }
-              .sheet {
-                width: auto;
-                height: auto;
-                margin: 0;
-                padding: 0;
-                box-shadow: none;
-              }
+              body { background: #ffffff; padding: 0; }
+              .toolbar { display: none !important; }
+              .sheet { width: auto; height: auto; margin: 0; padding: 0; box-shadow: none; }
             }
           </style>
         </head>
@@ -846,12 +939,8 @@ export default function MembersTab({
           <script>
             (function () {
               var imgs = Array.prototype.slice.call(document.images || []);
-              if (imgs.length === 0) {
-                window.print();
-                return;
-              }
-              var done = 0;
-              var triggered = false;
+              if (imgs.length === 0) { window.print(); return; }
+              var done = 0; var triggered = false;
               function triggerPrint() {
                 if (triggered) return;
                 triggered = true;
@@ -862,14 +951,8 @@ export default function MembersTab({
                   done++;
                   if (done >= imgs.length) triggerPrint();
                 } else {
-                  img.addEventListener("load", function () {
-                    done++;
-                    if (done >= imgs.length) triggerPrint();
-                  });
-                  img.addEventListener("error", function () {
-                    done++;
-                    if (done >= imgs.length) triggerPrint();
-                  });
+                  img.addEventListener("load", function () { done++; if (done >= imgs.length) triggerPrint(); });
+                  img.addEventListener("error", function () { done++; if (done >= imgs.length) triggerPrint(); });
                 }
               });
               setTimeout(triggerPrint, 4500);
@@ -2036,6 +2119,8 @@ export default function MembersTab({
                 </h3>
                 <p className="text-xs text-slate-600">
                   Upload a <code>.csv</code> file or paste CSV rows using our template columns.
+                  Spreadsheet-stripped <code>+</code> codes and leading <code>0</code>s are restored
+                  automatically.
                 </p>
               </div>
               <button
@@ -2101,7 +2186,7 @@ export default function MembersTab({
                     const reader = new FileReader();
                     reader.onload = () => {
                       if (typeof reader.result === "string") {
-                        onChangeImportCsvText(reader.result);
+                        onChangeImportCsvText(normalizeMemberImportCsv(reader.result));
                       }
                     };
                     reader.readAsText(file);
@@ -2115,7 +2200,8 @@ export default function MembersTab({
               <label className="block text-xs font-medium text-slate-700">
                 CSV Rows (first_name, other_names, last_name, country_code, phone, email, gender,
                 date_of_birth, address, emergency_contact_name, emergency_contact_country_code,
-                emergency_contact_phone, membership_status, branch_name, family_name, family_role)
+                emergency_contact_phone, membership_status, inactive_reason, branch_name,
+                family_name, family_role)
               </label>
               <textarea
                 rows={6}
@@ -2123,7 +2209,7 @@ export default function MembersTab({
                 disabled={isImporting}
                 value={importCsvText}
                 onChange={(e) => onChangeImportCsvText(e.target.value)}
-                placeholder="first_name,other_names,last_name,country_code,phone,email,gender,date_of_birth,address,emergency_contact_name,emergency_contact_country_code,emergency_contact_phone,membership_status,branch_name,family_name,family_role"
+                placeholder="first_name,other_names,last_name,country_code,phone,email,gender,date_of_birth,address,emergency_contact_name,emergency_contact_country_code,emergency_contact_phone,membership_status,inactive_reason,branch_name,family_name,family_role"
                 className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono bg-white disabled:bg-slate-50"
               />
             </div>

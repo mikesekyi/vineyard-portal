@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney } from "./FinanceTab";
 
 const FALLBACK_TIMEZONES = [
@@ -52,6 +52,33 @@ function formatBillingDate(value) {
   return parsed.toISOString().slice(0, 10);
 }
 
+function sanitizeTelHref(phone) {
+  const cleaned = String(phone || "").replace(/[^\d+]/g, "");
+  return cleaned ? `tel:${cleaned}` : "";
+}
+
+function isSafeImageSrc(url) {
+  const trimmed = String(url || "").trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/")) return true;
+  if (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function safeJsonStringify(value) {
+  if (value === null || value === undefined) return "";
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return "[Unserializable value]";
+  }
+}
+
 export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
   return (
     <section className="space-y-6">
@@ -65,7 +92,7 @@ export function MyProfileTab({ myProfile, branchNameById, onPrintMemberPass }) {
         {myProfile && (myProfile.qr_payload || myProfile.qr_token) && (
           <button
             type="button"
-            onClick={() => onPrintMemberPass(myProfile)}
+            onClick={() => onPrintMemberPass?.(myProfile)}
             className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 shrink-0"
           >
             Print QR Pass
@@ -200,7 +227,7 @@ export function MyContributionsTab({
                   <div className="pt-1">
                     <button
                       type="button"
-                      onClick={() => onOpenPrintableReceipt(c, matchedReceipt)}
+                      onClick={() => onOpenPrintableReceipt?.(c, matchedReceipt)}
                       className="w-full py-2 px-3 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                     >
                       {matchedReceipt.receipt_number || "View Receipt"}
@@ -258,7 +285,7 @@ export function MyContributionsTab({
                       {matchedReceipt ? (
                         <button
                           type="button"
-                          onClick={() => onOpenPrintableReceipt(c, matchedReceipt)}
+                          onClick={() => onOpenPrintableReceipt?.(c, matchedReceipt)}
                           className="px-2.5 py-1 rounded border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
                         >
                           {matchedReceipt.receipt_number || "View Receipt"}
@@ -313,9 +340,10 @@ export function WelfareTab({
 }) {
   const showOfficerCaseControls = Boolean(canManageWelfareCases && !isMemberOnly);
 
-  const [feedbackReport, setFeedbackReport] = useState(null);
+  const [feedbackReportId, setFeedbackReportId] = useState(null);
   const [feedbackInput, setFeedbackInput] = useState("");
   const [feedbackStatusInput, setFeedbackStatusInput] = useState("open");
+  const [savingFeedback, setSavingFeedback] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -323,9 +351,24 @@ export function WelfareTab({
   const [contactModalData, setContactModalData] = useState(null);
   const [contactLoading, setContactLoading] = useState(false);
   const [contactError, setContactError] = useState("");
+  const contactRequestIdRef = useRef(0);
+
+  const feedbackReport = useMemo(() => {
+    if (!feedbackReportId) return null;
+    return (welfareReports || []).find((w) => String(w.id) === String(feedbackReportId)) || null;
+  }, [welfareReports, feedbackReportId]);
+
+  useEffect(() => {
+    return () => {
+      contactRequestIdRef.current += 1;
+    };
+  }, []);
 
   const normalizeStatusValue = (raw) => {
-    const cleaned = String(raw || "open").trim().toLowerCase().replace(" ", "_");
+    const cleaned = String(raw || "open")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
     if (cleaned === "no_response" || cleaned === "closed" || cleaned === "open") {
       return cleaned;
     }
@@ -419,10 +462,12 @@ export function WelfareTab({
 
   const handleOpenContactModal = async (report) => {
     if (!showOfficerCaseControls) return;
+    const requestId = ++contactRequestIdRef.current;
     setContactError("");
     const fallbackName = report?.member_name || "Member";
 
     if (!report?.member_id) {
+      setContactLoading(false);
       setContactModalData({
         fullName: fallbackName,
         memberId: null,
@@ -453,6 +498,7 @@ export function WelfareTab({
     });
 
     if (cached && (cached.phone || cached.email || cached.address)) {
+      setContactLoading(false);
       return;
     }
 
@@ -466,12 +512,19 @@ export function WelfareTab({
         const res = await fetch(`${base}/api/members/${report.member_id}`, {
           headers: { Authorization: `Bearer ${authToken}` },
         });
+        if (requestId !== contactRequestIdRef.current) return;
         if (res.ok) {
           fetched = await res.json();
         } else if (res.status === 404) {
           setContactError("Member record not found.");
+        } else if (res.status === 401 || res.status === 403) {
+          setContactError("You do not have permission to view this member's contact details.");
+        } else {
+          setContactError(`Could not load contact details (HTTP ${res.status}).`);
         }
       }
+
+      if (requestId !== contactRequestIdRef.current) return;
 
       if (fetched) {
         setContactModalData((prev) => ({
@@ -494,13 +547,17 @@ export function WelfareTab({
         }));
       }
     } catch {
+      if (requestId !== contactRequestIdRef.current) return;
       setContactError("Could not load full contact details right now.");
     } finally {
-      setContactLoading(false);
+      if (requestId === contactRequestIdRef.current) {
+        setContactLoading(false);
+      }
     }
   };
 
   const closeContactModal = () => {
+    contactRequestIdRef.current += 1;
     setContactModalData(null);
     setContactError("");
     setContactLoading(false);
@@ -508,14 +565,15 @@ export function WelfareTab({
 
   const openFeedbackModal = (report) => {
     if (!showOfficerCaseControls) return;
-    setFeedbackReport(report);
+    setFeedbackReportId(report?.id ?? null);
     setFeedbackInput("");
     setFeedbackStatusInput(normalizeStatusValue(report?.status));
   };
 
   const closeFeedbackModal = () => {
-    setFeedbackReport(null);
+    setFeedbackReportId(null);
     setFeedbackInput("");
+    setSavingFeedback(false);
   };
 
   const handleTakeUpClick = async (report) => {
@@ -539,20 +597,27 @@ export function WelfareTab({
 
   const handleSubmitFeedback = async (e) => {
     e.preventDefault();
-    if (!showOfficerCaseControls || !feedbackReport) return;
-    const trimmed = feedbackInput.trim();
-    const normalized = normalizeStatusValue(feedbackStatusInput);
-    if (typeof onLogWelfareFeedback === "function") {
-      await onLogWelfareFeedback(feedbackReport, trimmed, normalized);
-    } else if (typeof onUpdateWelfareCase === "function") {
-      await onUpdateWelfareCase(feedbackReport.id, {
-        take_up: true,
-        feedback: trimmed || undefined,
-        status: normalized,
-      });
+    if (!showOfficerCaseControls || !feedbackReport || savingFeedback) return;
+    setSavingFeedback(true);
+    try {
+      const trimmed = feedbackInput.trim();
+      const normalized = normalizeStatusValue(feedbackStatusInput);
+      if (typeof onLogWelfareFeedback === "function") {
+        await onLogWelfareFeedback(feedbackReport, trimmed, normalized);
+      } else if (typeof onUpdateWelfareCase === "function") {
+        await onUpdateWelfareCase(feedbackReport.id, {
+          take_up: true,
+          feedback: trimmed || undefined,
+          status: normalized,
+        });
+      }
+      closeFeedbackModal();
+    } finally {
+      setSavingFeedback(false);
     }
-    closeFeedbackModal();
   };
+
+  const telHref = sanitizeTelHref(contactModalData?.phone);
 
   return (
     <section className="space-y-6">
@@ -797,9 +862,9 @@ export function WelfareTab({
                       {contactModalData.phone || "Not provided"}
                     </span>
                   </div>
-                  {contactModalData.phone && (
+                  {telHref && (
                     <a
-                      href={`tel:${contactModalData.phone}`}
+                      href={telHref}
                       className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 shrink-0"
                     >
                       Call
@@ -906,15 +971,17 @@ export function WelfareTab({
               <button
                 type="button"
                 onClick={closeFeedbackModal}
-                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
+                disabled={savingFeedback}
+                className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                disabled={savingFeedback}
+                className="w-full sm:w-auto px-4 py-2 sm:py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
               >
-                Save Feedback
+                {savingFeedback ? "Saving..." : "Save Feedback"}
               </button>
             </div>
           </form>
@@ -1102,13 +1169,12 @@ export function BranchesTab({
   const [localEditTimezone, setLocalEditTimezone] = useState("");
   const [localEditIsMain, setLocalEditIsMain] = useState(false);
   const [localEditStatus, setLocalEditStatus] = useState("active");
+  const [savingBranchEdit, setSavingBranchEdit] = useState(false);
 
   const effectiveNewTz = newBranchTimezone !== undefined ? newBranchTimezone : localNewBranchTz;
   const handleNewTzChange = (val) => {
     setLocalNewBranchTz(val);
-    if (typeof onChangeNewBranchTimezone === "function") {
-      onChangeNewBranchTimezone(val);
-    }
+    onChangeNewBranchTimezone?.(val);
   };
 
   const activeEditId = editingBranchId !== undefined ? editingBranchId : localEditingId;
@@ -1191,21 +1257,30 @@ export function BranchesTab({
   };
 
   const handleSaveBranchEdit = async (e) => {
-    const payload = {
-      name: effectiveEditName.trim(),
-      address: effectiveEditAddress.trim() || null,
-      phone: effectiveEditPhone.trim() || null,
-      currency: (effectiveEditCurrency || "GHS").trim().toUpperCase(),
-      timezone: effectiveEditTz.trim() || null,
-      is_main: Boolean(effectiveEditIsMain),
-      status: effectiveEditStatus || "active",
-    };
-    if (typeof onUpdateBranchSettings === "function") {
-      await onUpdateBranchSettings(e, payload);
-    } else if (typeof onUpdateBranchCurrency === "function") {
-      await onUpdateBranchCurrency(e, payload);
+    e?.preventDefault?.();
+    if (savingBranchEdit) return;
+    setSavingBranchEdit(true);
+    try {
+      const payload = {
+        name: String(effectiveEditName || "").trim(),
+        address: String(effectiveEditAddress || "").trim() || null,
+        phone: String(effectiveEditPhone || "").trim() || null,
+        currency: String(effectiveEditCurrency || "GHS").trim().toUpperCase(),
+        timezone: String(effectiveEditTz || "").trim() || null,
+        is_main: Boolean(effectiveEditIsMain),
+        status: effectiveEditStatus || "active",
+      };
+      if (typeof onUpdateBranchSettings === "function") {
+        await onUpdateBranchSettings(e, payload);
+      } else if (typeof onUpdateBranchCurrency === "function") {
+        await onUpdateBranchCurrency(e, payload);
+      }
+      setLocalEditingId("");
+      onCancelEditBranch?.();
+      onCancelEditBranchCurrency?.();
+    } finally {
+      setSavingBranchEdit(false);
     }
-    setLocalEditingId("");
   };
 
   const orgTzOptions = useMemo(
@@ -1222,11 +1297,8 @@ export function BranchesTab({
   );
 
   const planLabel = church?.plan_name || "pilot";
-  const statusLabel = church?.is_exempt
-    ? "exempt"
-    : church?.billing_status || "active";
-  const cycleLabel =
-    church?.billing_cycle || church?.billing_interval || church?.cycle || "—";
+  const statusLabel = church?.is_exempt ? "exempt" : church?.billing_status || "active";
+  const cycleLabel = church?.billing_cycle || church?.billing_interval || church?.cycle || "—";
   const cycleStartLabel = formatBillingDate(
     church?.billing_cycle_start || church?.cycle_start || church?.current_period_start
   );
@@ -1599,15 +1671,17 @@ export function BranchesTab({
                         <button
                           type="button"
                           onClick={handleCancelEdit}
-                          className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                          disabled={savingBranchEdit}
+                          className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 disabled:opacity-50"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
-                          className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                          disabled={savingBranchEdit}
+                          className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
                         >
-                          Save
+                          {savingBranchEdit ? "Saving..." : "Save"}
                         </button>
                       </div>
                     </div>
@@ -1690,7 +1764,7 @@ export function ReportsTab({
             </select>
           </div>
           <pre className="bg-slate-50 border border-slate-200/80 text-slate-800 rounded-lg p-3 text-xs overflow-x-auto">
-            {JSON.stringify(reportResult, null, 2)}
+            {safeJsonStringify(reportResult)}
           </pre>
         </div>
       )}
@@ -1733,7 +1807,7 @@ export function ReportsTab({
                     </span>
                   </div>
                   <span className="text-slate-600 break-all sm:truncate sm:max-w-md">
-                    {log.new_value ? JSON.stringify(log.new_value) : ""}
+                    {safeJsonStringify(log.new_value)}
                   </span>
                 </div>
               ))
@@ -1786,6 +1860,23 @@ export function AnnouncementsTab({
     ? (branches || []).find((b) => String(b.id) === lockedBranchId)?.name || lockedBranchId
     : "";
 
+  const handleModalSubmit = (e) => {
+    if (lockedBranchId && String(postBranchId || "") !== lockedBranchId) {
+      onChangePostBranchId?.(lockedBranchId);
+    }
+    onSaveAnnouncement?.(e);
+  };
+
+  const handleFileSelect = async (e) => {
+    try {
+      await onFlierFileChange?.(e);
+    } finally {
+      if (e?.target) {
+        e.target.value = "";
+      }
+    }
+  };
+
   return (
     <section className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1829,7 +1920,7 @@ export function AnnouncementsTab({
       {postModalOpen && canEditAnnouncements && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
-            onSubmit={onSaveAnnouncement}
+            onSubmit={handleModalSubmit}
             className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-2xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
@@ -1923,7 +2014,7 @@ export function AnnouncementsTab({
                 <label className="block text-xs font-medium text-slate-700">
                   Flier Image URL or Upload
                 </label>
-                <div className="mt-1 flex flex-col sm:flex-row gap-2">
+                <div className="mt-1 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
                   <input
                     type="text"
                     value={flierUrl}
@@ -1931,10 +2022,19 @@ export function AnnouncementsTab({
                     placeholder="https://... or upload image"
                     className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm"
                   />
+                  {flierUrl && (
+                    <button
+                      type="button"
+                      onClick={() => onChangeFlierUrl?.("")}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-700 hover:bg-slate-50 shrink-0"
+                    >
+                      Clear
+                    </button>
+                  )}
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={onFlierFileChange}
+                    onChange={handleFileSelect}
                     className="text-xs w-full sm:w-40"
                   />
                 </div>
@@ -2010,14 +2110,14 @@ export function AnnouncementsTab({
                   <div className="flex gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => onStartEditingPost(post)}
+                      onClick={() => onStartEditingPost?.(post)}
                       className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
                     >
                       Edit
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDeleteAnnouncement(post)}
+                      onClick={() => onDeleteAnnouncement?.(post)}
                       className="flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium hover:bg-rose-100"
                     >
                       Delete
@@ -2039,11 +2139,11 @@ export function AnnouncementsTab({
                 </blockquote>
               )}
 
-              {post.flier_url && (
+              {isSafeImageSrc(post.flier_url) && (
                 <div className="rounded-lg overflow-hidden border border-slate-200/80 bg-slate-50">
                   <img
                     src={post.flier_url}
-                    alt={post.title}
+                    alt={`${post.title} flier`}
                     className="max-h-96 w-full object-contain mx-auto"
                   />
                 </div>
@@ -2054,7 +2154,7 @@ export function AnnouncementsTab({
               <div className="pt-2 border-t border-slate-100 flex items-center gap-4">
                 <button
                   type="button"
-                  onClick={() => onToggleLike(post.id)}
+                  onClick={() => onToggleLike?.(post.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
                     post.liked_by_me
                       ? "bg-emerald-600 border-emerald-600 text-white"
@@ -2077,13 +2177,13 @@ export function AnnouncementsTab({
                 ))}
 
                 <form
-                  onSubmit={(e) => onAddComment(e, post.id)}
+                  onSubmit={(e) => onAddComment?.(e, post.id)}
                   className="flex flex-col sm:flex-row gap-2 pt-1"
                 >
                   <input
                     type="text"
                     value={commentDrafts?.[post.id] || ""}
-                    onChange={(e) => onChangeCommentDraft(post.id, e.target.value)}
+                    onChange={(e) => onChangeCommentDraft?.(post.id, e.target.value)}
                     placeholder="Write a comment..."
                     className="flex-1 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs"
                   />
@@ -2128,6 +2228,9 @@ export function RolesTab({
   onToggleEditRolePerm,
   onSaveRolePermissions,
 }) {
+  const safeNewPerms = Array.isArray(newRolePerms) ? newRolePerms : [];
+  const safeEditPerms = Array.isArray(editRolePerms) ? editRolePerms : [];
+
   return (
     <section className="space-y-6">
       <div>
@@ -2238,8 +2341,8 @@ export function RolesTab({
             >
               <input
                 type="checkbox"
-                checked={newRolePerms.includes(perm)}
-                onChange={() => onToggleNewRolePerm(perm)}
+                checked={safeNewPerms.includes(perm)}
+                onChange={() => onToggleNewRolePerm?.(perm)}
               />
               <span>{perm}</span>
             </label>
@@ -2293,8 +2396,8 @@ export function RolesTab({
             >
               <input
                 type="checkbox"
-                checked={editRolePerms.includes(perm)}
-                onChange={() => onToggleEditRolePerm(perm)}
+                checked={safeEditPerms.includes(perm)}
+                onChange={() => onToggleEditRolePerm?.(perm)}
               />
               <span>{perm}</span>
             </label>

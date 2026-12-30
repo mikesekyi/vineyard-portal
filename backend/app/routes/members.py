@@ -67,6 +67,7 @@ IMPORT_TEMPLATE_HEADERS = [
     "emergency_contact_country_code",
     "emergency_contact_phone",
     "membership_status",
+    "inactive_reason",
     "branch_name",
     "family_name",
     "family_role",
@@ -86,10 +87,80 @@ IMPORT_TEMPLATE_SAMPLE_ROW = [
     "+233",
     "209876543",
     "active",
+    "",
     "Main Branch",
     "The Mensah Family",
     "head",
 ]
+
+HEADER_ALIASES = {
+    "first name": "first_name",
+    "firstname": "first_name",
+    "given_name": "first_name",
+    "other name": "other_names",
+    "other names": "other_names",
+    "middle_name": "other_names",
+    "middle name": "other_names",
+    "last name": "last_name",
+    "lastname": "last_name",
+    "surname": "last_name",
+    "country code": "country_code",
+    "dial_code": "country_code",
+    "mobile": "phone",
+    "mobile_number": "phone",
+    "phone_number": "phone",
+    "e_mail": "email",
+    "email_address": "email",
+    "sex": "gender",
+    "dob": "date_of_birth",
+    "birth_date": "date_of_birth",
+    "date of birth": "date_of_birth",
+    "status": "membership_status",
+    "membership status": "membership_status",
+    "reason": "inactive_reason",
+    "inactive reason": "inactive_reason",
+    "branch": "branch_name",
+    "branch name": "branch_name",
+    "family": "family_name",
+    "family group": "family_name",
+    "family name": "family_name",
+    "family role": "family_role",
+    "emergency contact": "emergency_contact_name",
+    "emergency_contact": "emergency_contact_name",
+    "emergency_phone": "emergency_contact_phone",
+}
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _canonical_header(raw_header: str | None) -> str:
+    cleaned = re.sub(r"\s+", " ", (raw_header or "").replace("\ufeff", "").strip().lower())
+    return HEADER_ALIASES.get(cleaned, cleaned.replace(" ", "_"))
+
+
+def _detect_csv_delimiter(sample_text: str) -> str:
+    first_lines = "\n".join(sample_text.splitlines()[:5])
+    try:
+        dialect = csv.Sniffer().sniff(first_lines, delimiters=",;\t|")
+        return dialect.delimiter
+    except csv.Error:
+        return ","
+
+
+def _parse_dob(raw_dob: str) -> date | None:
+    cleaned = (raw_dob or "").strip()
+    if not cleaned:
+        return None
+    try:
+        return date.fromisoformat(cleaned[:10])
+    except ValueError:
+        pass
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(cleaned, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 def _format_full_name(
@@ -109,25 +180,33 @@ def _normalize_country_code(raw_code: str | None, default: str = "+233") -> str:
     if not cleaned:
         return default
     digits = re.sub(r"\D+", "", cleaned)
-    return f"+{digits}" if digits else default
+    if not digits:
+        return default
+    if digits.startswith("00") and len(digits) > 4:
+        digits = digits[2:]
+    return f"+{digits}"
 
 
 def _normalize_local_phone(raw_phone: str | None, country_code: str) -> str:
     raw = (raw_phone or "").strip()
     if not raw:
         return ""
-    cc_digits = country_code.lstrip("+")
+    cc_digits = _normalize_country_code(country_code).lstrip("+")
     digits = re.sub(r"\D+", "", raw)
-    if cc_digits and digits.startswith(cc_digits) and len(digits) > len(cc_digits) + 5:
+    if not digits:
+        return ""
+    if digits.startswith("00") and cc_digits and digits.startswith(f"00{cc_digits}"):
+        digits = digits[2 + len(cc_digits) :]
+    elif cc_digits and digits.startswith(cc_digits) and len(digits) > len(cc_digits) + 5:
         digits = digits[len(cc_digits) :]
-    return digits or raw
+    return digits.lstrip("0")
 
 
 def _format_e164_phone(country_code: str | None, phone: str | None) -> str | None:
     if not phone or not phone.strip():
         return None
     cc = _normalize_country_code(country_code)
-    local = _normalize_local_phone(phone, cc).lstrip("0")
+    local = _normalize_local_phone(phone, cc)
     if not local:
         return phone.strip()
     return f"{cc}{local}"
@@ -813,7 +892,7 @@ def download_member_import_template(
     writer = csv.writer(buf)
     writer.writerow(IMPORT_TEMPLATE_HEADERS)
     sample_row = list(IMPORT_TEMPLATE_SAMPLE_ROW)
-    sample_row[13] = branch_label
+    sample_row[14] = branch_label
     writer.writerow(sample_row)
 
     return Response(
@@ -838,14 +917,20 @@ def import_members_from_csv(
             detail="CSV content is empty",
         )
 
-    reader = csv.DictReader(io.StringIO(raw_csv))
+    delimiter = _detect_csv_delimiter(raw_csv)
+    reader = csv.DictReader(io.StringIO(raw_csv), delimiter=delimiter)
     if not reader.fieldnames:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="CSV header row is missing",
         )
 
-    normalized_headers = {h.strip().lower() for h in reader.fieldnames if h and h.strip()}
+    header_map = {
+        raw_h: _canonical_header(raw_h)
+        for raw_h in reader.fieldnames
+        if raw_h and raw_h.strip()
+    }
+    normalized_headers = set(header_map.values())
     required_cols = {"first_name", "last_name", "phone"}
     missing_cols = sorted(required_cols - normalized_headers)
     if missing_cols:
@@ -906,10 +991,14 @@ def import_members_from_csv(
     branch_emails: dict[tuple[str, str], str] = {}
     for m in existing_members:
         b_key = str(m.branch_id)
-        owner_name = _format_full_name(m.first_name, getattr(m, "other_names", None), m.last_name) or "Existing Member"
-        norm_p = _normalize_phone_digits(m.phone or "")
-        if norm_p:
-            branch_phones.setdefault((b_key, norm_p), owner_name)
+        owner_name = (
+            _format_full_name(m.first_name, getattr(m, "other_names", None), m.last_name)
+            or "Existing Member"
+        )
+        e164_existing = _format_e164_phone(getattr(m, "country_code", None), m.phone) or (m.phone or "")
+        for p_key in {_normalize_phone_digits(m.phone or ""), _normalize_phone_digits(e164_existing)}:
+            if p_key:
+                branch_phones.setdefault((b_key, p_key), owner_name)
         if m.email and m.email.strip():
             branch_emails.setdefault((b_key, m.email.strip().lower()), owner_name)
 
@@ -920,10 +1009,12 @@ def import_members_from_csv(
     skipped_count = 0
 
     for row_num, raw_row in enumerate(reader, start=2):
-        row = {
-            (k or "").strip().lower(): (v or "").strip()
-            for k, v in (raw_row or {}).items()
-        }
+        row: dict[str, str] = {}
+        for k, v in (raw_row or {}).items():
+            canon_k = header_map.get(k) or _canonical_header(k)
+            if canon_k:
+                row[canon_k] = (v or "").strip()
+
         if not any(row.values()):
             continue
 
@@ -941,6 +1032,16 @@ def import_members_from_csv(
                 {
                     "row": row_num,
                     "reason": "first_name, last_name, and phone are required",
+                }
+            )
+            continue
+
+        if clean_email and not EMAIL_RE.match(clean_email):
+            skipped_count += 1
+            errors.append(
+                {
+                    "row": row_num,
+                    "reason": f"Invalid email '{email_raw}'",
                 }
             )
             continue
@@ -973,24 +1074,22 @@ def import_members_from_csv(
             )
             continue
 
-        dob_parsed: date | None = None
         dob_raw = row.get("date_of_birth", "")
-        if dob_raw:
-            try:
-                dob_parsed = date.fromisoformat(dob_raw[:10])
-            except ValueError:
-                skipped_count += 1
-                errors.append(
-                    {
-                        "row": row_num,
-                        "reason": f"Invalid date_of_birth '{dob_raw}' (expected YYYY-MM-DD)",
-                    }
-                )
-                continue
+        dob_parsed = _parse_dob(dob_raw)
+        if dob_raw and dob_parsed is None:
+            skipped_count += 1
+            errors.append(
+                {
+                    "row": row_num,
+                    "reason": f"Invalid date_of_birth '{dob_raw}' (expected YYYY-MM-DD)",
+                }
+            )
+            continue
 
         status_raw = (row.get("membership_status", "") or "active").lower()
         if status_raw not in ("active", "inactive"):
             status_raw = "active"
+        inactive_reason = (row.get("inactive_reason", "") or None) if status_raw == "inactive" else None
 
         family_role_raw = (row.get("family_role", "") or "").lower()
         clean_family_role = family_role_raw if family_role_raw in VALID_FAMILY_ROLES else None
@@ -1067,6 +1166,7 @@ def import_members_from_csv(
             emergency_contact_country_code=ec_country_code,
             emergency_contact_phone=ec_phone,
             membership_status=status_raw,
+            inactive_reason=inactive_reason,
             qr_token=secrets.token_urlsafe(12),
         )
         db.add(member)
@@ -1085,8 +1185,9 @@ def import_members_from_csv(
             continue
 
         if status_raw == "active":
-            if norm_phone:
-                branch_phones[(b_key, norm_phone)] = owner_label
+            for p_key in {_normalize_phone_digits(phone), norm_phone}:
+                if p_key:
+                    branch_phones[(b_key, p_key)] = owner_label
             if clean_email:
                 branch_emails[(b_key, clean_email)] = owner_label
 
