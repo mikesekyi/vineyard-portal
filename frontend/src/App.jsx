@@ -500,6 +500,7 @@ export default function App() {
   // Departments & workspace
   const [departments, setDepartments] = useState([]);
   const [deptCauses, setDeptCauses] = useState([]);
+  const [deptContributions, setDeptContributions] = useState([]);
   const [leaderDeptIds, setLeaderDeptIds] = useState(() => new Set());
   const [assignedDeptIds, setAssignedDeptIds] = useState(() => new Set());
   const [workspaceDeptId, setWorkspaceDeptId] = useState("");
@@ -658,6 +659,7 @@ export default function App() {
   // Announcements
   const [announcements, setAnnouncements] = useState([]);
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [announcementScopeFilter, setAnnouncementScopeFilter] = useState("all");
   const [postModalOpen, setPostModalOpen] = useState(false);
   const [postBranchId, setPostBranchId] = useState("");
   const [postDeptId, setPostDeptId] = useState("");
@@ -885,6 +887,14 @@ export default function App() {
     return map;
   }, [branches]);
 
+  const deptNameById = useMemo(() => {
+    const map = {};
+    for (const d of departments || []) {
+      if (d?.id) map[String(d.id)] = d.name;
+    }
+    return map;
+  }, [departments]);
+
   const branchCurrencyById = useMemo(() => {
     const fallback = (church?.currency || "GHS").toUpperCase();
     const map = {};
@@ -988,6 +998,23 @@ export default function App() {
     );
   }
 
+  const fetchAnnouncements = useCallback(
+    async (cat = categoryFilter, scope = announcementScopeFilter) => {
+      const cleanCat = cat || "all";
+      const cleanScope = scope || "all";
+      if (cleanScope && cleanScope !== "all") {
+        const qs = `?category=${encodeURIComponent(cleanCat)}&scope=${encodeURIComponent(cleanScope)}`;
+        const scopedRows = await apiFetch(`/api/announcements${qs}`).catch(() => null);
+        if (Array.isArray(scopedRows)) return scopedRows;
+      }
+      const fallbackRows = await apiFetch(
+        `/api/announcements?category=${encodeURIComponent(cleanCat)}`
+      ).catch(() => []);
+      return Array.isArray(fallbackRows) ? fallbackRows : [];
+    },
+    [apiFetch, categoryFilter, announcementScopeFilter]
+  );
+
   const clearSessionState = useCallback(async ({ notice = "" } = {}) => {
     try {
       await fetch(`${API_BASE}/api/auth/logout`, {
@@ -1013,6 +1040,8 @@ export default function App() {
     setChurch(null);
     setBranches([]);
     setDepartments([]);
+    setDeptCauses([]);
+    setDeptContributions([]);
     setMembers([]);
     setFamilyGroups([]);
     setRoles([]);
@@ -1023,6 +1052,7 @@ export default function App() {
     setRecentContributions([]);
     setExpenses([]);
     setAnnouncements([]);
+    setAnnouncementScopeFilter("all");
     setEvents([]);
     setWelfareReports([]);
     setAuditLogs([]);
@@ -1188,6 +1218,8 @@ export default function App() {
       setChurch(null);
       setBranches([]);
       setDepartments([]);
+      setDeptCauses([]);
+      setDeptContributions([]);
       setMembers([]);
       setFamilyGroups([]);
       setRoles([]);
@@ -1385,9 +1417,10 @@ export default function App() {
   const loadDepartmentsAndWorkspace = useCallback(
     async (deptIdOverride = null, openWorkspace = false, branchOverride = undefined) => {
       if (!token) return;
-      const [deptRows, causeRows] = await Promise.all([
+      const [deptRows, causeRows, contribRows] = await Promise.all([
         apiFetch("/api/departments").catch(() => []),
         apiFetch("/api/department-finance/causes").catch(() => []),
+        apiFetch("/api/department-finance/contributions").catch(() => []),
       ]);
       const rawList = Array.isArray(deptRows) ? deptRows : [];
       const activeBr =
@@ -1402,8 +1435,10 @@ export default function App() {
         ? rawList.filter((d) => !d.branch_id || String(d.branch_id) === String(activeBr))
         : rawList;
       const causes = Array.isArray(causeRows) ? causeRows : [];
+      const contribs = Array.isArray(contribRows) ? contribRows : [];
       setDepartments(list);
       setDeptCauses(causes);
+      setDeptContributions(contribs);
 
       const userId = me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id;
       const { leaderIds } = await detectDepartmentAccess(list, userId, roleName);
@@ -1466,8 +1501,12 @@ export default function App() {
     if (!isBranchScopedUser && dept.branch_id) setProjectBranchId(String(dept.branch_id));
     setIsTabLoading(true);
     try {
-      const ws = await apiFetch(`/api/departments/${dept.id}/workspace`);
+      const [ws, contribRows] = await Promise.all([
+        apiFetch(`/api/departments/${dept.id}/workspace`),
+        apiFetch("/api/department-finance/contributions").catch(() => null),
+      ]);
       setDeptWorkspace(ws);
+      if (Array.isArray(contribRows)) setDeptContributions(contribRows);
       const firstEvId = ws?.events?.[0]?.id ? String(ws.events[0].id) : "";
       if (firstEvId) {
         setSelectedEventId(firstEvId);
@@ -2428,7 +2467,7 @@ export default function App() {
         canViewAllContributions
           ? apiFetch(`/api/contributions${summaryQs}`).catch(() => [])
           : apiFetch("/api/me/contributions").catch(() => []),
-        apiFetch("/api/announcements?category=all").catch(() => []),
+        fetchAnnouncements("all", announcementScopeFilter),
         fetchCategoriesWithFallback(),
         apiFetch(`/api/events${summaryQs}`).catch(() => []),
       ]);
@@ -2471,6 +2510,8 @@ export default function App() {
       canViewFinance,
       apiFetch,
       hasPermission,
+      fetchAnnouncements,
+      announcementScopeFilter,
       fetchCategoriesWithFallback,
       church?.currency,
       jwtClaims,
@@ -2726,7 +2767,7 @@ export default function App() {
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    apiFetch(`/api/announcements?category=${encodeURIComponent(categoryFilter)}`)
+    fetchAnnouncements(categoryFilter, announcementScopeFilter)
       .then((postsData) => {
         if (!cancelled && Array.isArray(postsData)) {
           setAnnouncements(postsData);
@@ -2736,7 +2777,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [token, categoryFilter, apiFetch]);
+  }, [token, categoryFilter, announcementScopeFilter, fetchAnnouncements]);
 
   const meId = useMemo(
     () => String(me?.id || me?.user_id || jwtClaims.sub || jwtClaims.user_id || ""),
@@ -3488,6 +3529,63 @@ export default function App() {
     }
   }
 
+  async function handleVoidDeptContribution(contributionItem, reason) {
+    const contribId = contributionItem?.id;
+    if (!contribId) return;
+    setDeptMsg("");
+    try {
+      await apiFetch(`/api/department-finance/contributions/${contribId}/void`, {
+        method: "POST",
+        body: JSON.stringify({ reason: String(reason || "").trim() }),
+      });
+      setDeptMsg("Department project contribution voided.");
+      await loadDepartmentsAndWorkspace(
+        contributionItem?.department_id || workspaceDeptId,
+        Boolean(workspaceDeptId)
+      );
+    } catch (err) {
+      setDeptMsg(err.message);
+      throw err;
+    }
+  }
+
+  async function handleExportCausePdf(cause) {
+    if (!cause?.id) return;
+    setDeptMsg("");
+    let url = "";
+    let a = null;
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/department-finance/causes/${encodeURIComponent(String(cause.id))}/export.pdf`,
+        {
+          credentials: "include",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        }
+      );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(formatApiErrorDetail(errData.detail, res.status));
+      }
+      const blob = await res.blob();
+      url = URL.createObjectURL(blob);
+      const safeTitle = String(cause.title || "project")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeTitle || "department-project"}-contributions.pdf`;
+      document.body.appendChild(a);
+      a.click();
+    } catch (err) {
+      setDeptMsg(err.message);
+    } finally {
+      if (a) a.remove();
+      if (url) URL.revokeObjectURL(url);
+    }
+  }
+
   function openCreateEventModal(lockedDeptId = "", lockedBranchId = "") {
     setEventLockedDeptId(lockedDeptId ? String(lockedDeptId) : "");
     setEventDeptId(lockedDeptId ? String(lockedDeptId) : "");
@@ -3822,9 +3920,7 @@ export default function App() {
         setFeedMsg("Announcement published.");
       }
       closePostModal();
-      const postsData = await apiFetch(
-        `/api/announcements?category=${encodeURIComponent(categoryFilter)}`
-      ).catch(() => []);
+      const postsData = await fetchAnnouncements(categoryFilter, announcementScopeFilter);
       if (Array.isArray(postsData)) setAnnouncements(postsData);
       if (effectiveDeptId && workspaceDeptId) {
         setDeptMsg(
@@ -4633,7 +4729,7 @@ export default function App() {
               <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
                 Department:{" "}
                 <span className="font-semibold">
-                  {departments.find((d) => String(d.id) === String(postDeptId))?.name ||
+                  {deptNameById[String(postDeptId)] ||
                     activeWorkspaceDept?.name ||
                     "Assigned Department"}
                 </span>
@@ -4894,8 +4990,11 @@ export default function App() {
 
           {activeTab === "departments" && (
             <DepartmentsTab
+              authToken={token}
+              apiBaseUrl={API_BASE}
               departments={departments}
               deptCauses={deptCauses}
+              deptContributions={deptContributions}
               announcements={announcements}
               deptWorkspace={deptWorkspace}
               workspaceDeptId={workspaceDeptId}
@@ -4939,6 +5038,8 @@ export default function App() {
               }}
               onCopyUsherCheckInLink={handleCopyUsherCheckInLink}
               onRecordDeptContribution={handleRecordDeptContribution}
+              onVoidDeptContribution={handleVoidDeptContribution}
+              onExportCausePdf={handleExportCausePdf}
               deptModalMode={deptModalMode}
               onOpenDeptModal={setDeptModalMode}
               onCloseDeptModal={() => setDeptModalMode(null)}
@@ -5502,6 +5603,9 @@ export default function App() {
               announcements={announcements}
               categoryFilter={categoryFilter}
               onChangeCategoryFilter={setCategoryFilter}
+              scopeFilter={announcementScopeFilter}
+              onChangeScopeFilter={setAnnouncementScopeFilter}
+              deptNameById={deptNameById}
               isBranchScopedUser={isBranchScopedUser}
               scopedBranchId={scopedBranchId}
               canEditAnnouncements={canEditAnnouncements}

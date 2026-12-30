@@ -74,6 +74,27 @@ def _get_user_role_name(db: Session, user: User) -> str:
     return ""
 
 
+def _user_department_links(
+    db: Session, current_user: User
+) -> list[MemberDepartment]:
+    member = db.scalar(
+        select(Member).where(
+            Member.user_id == current_user.id,
+            Member.church_id == current_user.church_id,
+        )
+    )
+    if member is None:
+        return []
+    return list(
+        db.scalars(
+            select(MemberDepartment).where(
+                MemberDepartment.member_id == member.id,
+                MemberDepartment.church_id == current_user.church_id,
+            )
+        ).all()
+    )
+
+
 def _enforce_branch_access(
     db: Session,
     current_user: User,
@@ -91,6 +112,24 @@ def _enforce_branch_access(
         )
 
 
+def _enforce_department_read_access(
+    db: Session,
+    current_user: User,
+    department_id: Optional[uuid.UUID],
+) -> None:
+    if department_id is None:
+        return
+    role_name = _get_user_role_name(db, current_user)
+    if role_name in EDITOR_ROLES:
+        return
+    dept_ids = {link.department_id for link in _user_department_links(db, current_user)}
+    if department_id not in dept_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not belong to this department",
+        )
+
+
 def _can_manage_announcement(
     db: Session,
     current_user: User,
@@ -105,26 +144,11 @@ def _can_manage_announcement(
     if department_id is None:
         return False
 
-    member = db.scalar(
-        select(Member).where(
-            Member.user_id == current_user.id,
-            Member.church_id == current_user.church_id,
-        )
-    )
-    if member is None:
-        return False
+    for link in _user_department_links(db, current_user):
+        if link.department_id == department_id:
+            return str(link.role or "").strip().lower() in DEPT_LEADER_ROLES
 
-    dept_link = db.scalar(
-        select(MemberDepartment).where(
-            MemberDepartment.member_id == member.id,
-            MemberDepartment.department_id == department_id,
-            MemberDepartment.church_id == current_user.church_id,
-        )
-    )
-    if dept_link is None:
-        return False
-
-    return str(dept_link.role or "").strip().lower() in DEPT_LEADER_ROLES
+    return False
 
 
 def _author_name_map(db: Session, church_id: uuid.UUID) -> dict[uuid.UUID, str]:
@@ -189,18 +213,27 @@ def _serialize_announcement(
 def list_announcements(
     branch_id: Optional[uuid.UUID] = Query(default=None),
     department_id: Optional[uuid.UUID] = Query(default=None),
+    scope: Optional[str] = Query(
+        default=None, pattern="^(all|church|department)$"
+    ),
     category: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     effective_branch = get_effective_branch_id(db, current_user)
-    if effective_branch is not None and branch_id is not None and branch_id != effective_branch:
+    if (
+        effective_branch is not None
+        and branch_id is not None
+        and branch_id != effective_branch
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access to announcements for another branch is not permitted",
         )
 
     target_branch = effective_branch if effective_branch is not None else branch_id
+    role_name = _get_user_role_name(db, current_user)
+    is_editor = role_name in EDITOR_ROLES
 
     stmt = select(Announcement).where(Announcement.church_id == current_user.church_id)
     if target_branch is not None:
@@ -210,8 +243,36 @@ def list_announcements(
                 Announcement.branch_id.is_(None),
             )
         )
+
     if department_id is not None:
+        _enforce_department_read_access(db, current_user, department_id)
         stmt = stmt.where(Announcement.department_id == department_id)
+    elif scope == "church":
+        stmt = stmt.where(Announcement.department_id.is_(None))
+    elif scope == "department":
+        if is_editor:
+            stmt = stmt.where(Announcement.department_id.is_not(None))
+        else:
+            dept_ids = [
+                link.department_id for link in _user_department_links(db, current_user)
+            ]
+            if not dept_ids:
+                return []
+            stmt = stmt.where(Announcement.department_id.in_(dept_ids))
+    elif not is_editor:
+        dept_ids = [
+            link.department_id for link in _user_department_links(db, current_user)
+        ]
+        if dept_ids:
+            stmt = stmt.where(
+                or_(
+                    Announcement.department_id.is_(None),
+                    Announcement.department_id.in_(dept_ids),
+                )
+            )
+        else:
+            stmt = stmt.where(Announcement.department_id.is_(None))
+
     if category and category != "all":
         stmt = stmt.where(Announcement.category == category.strip().lower())
 
@@ -387,8 +448,6 @@ def update_announcement(
                 detail="Branch does not belong to this church",
             )
         post.branch_id = next_branch_id
-    elif payload.branch_id is None and effective_branch is None:
-        pass
 
     if payload.department_id is not None:
         dept = db.scalar(
@@ -501,6 +560,7 @@ def toggle_like(
         )
 
     _enforce_branch_access(db, current_user, post.branch_id)
+    _enforce_department_read_access(db, current_user, post.department_id)
 
     existing = db.scalar(
         select(AnnouncementLike).where(
@@ -545,6 +605,7 @@ def add_comment(
         )
 
     _enforce_branch_access(db, current_user, post.branch_id)
+    _enforce_department_read_access(db, current_user, post.department_id)
 
     display_name = (
         current_user.full_name

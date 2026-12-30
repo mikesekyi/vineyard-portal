@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { formatMoney } from "./FinanceTab";
 import { hasEventElapsed, sortEventsNewestFirst } from "../utils/formatters";
 import { filterVisibleEvents } from "../utils/eventFilters";
@@ -8,6 +8,15 @@ const DEPT_LEADER_ROLES = new Set(["hod", "assistant_hod"]);
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function formatDeptMsg(msg) {
@@ -42,6 +51,7 @@ function getCauseCurrency(cause, getBranchCurrency) {
 export default function DepartmentsTab({
   departments,
   deptCauses,
+  deptContributions = [],
   announcements,
   deptWorkspace,
   workspaceDeptId,
@@ -60,6 +70,10 @@ export default function DepartmentsTab({
   branchNameById,
   getBranchCurrency,
   deptMsg,
+  authToken = "",
+  apiBaseUrl = "",
+  onVoidDeptContribution = null,
+  onExportCausePdf = null,
   onEnterWorkspace,
   onExitWorkspace,
   onOpenMemberDetails = null,
@@ -114,6 +128,14 @@ export default function DepartmentsTab({
   const [contribDate, setContribDate] = useState(() => getTodayIsoDate());
   const [contribNotes, setContribNotes] = useState("");
   const [submittingContrib, setSubmittingContrib] = useState(false);
+
+  // Contributors modal state
+  const [contributorsCause, setContributorsCause] = useState(null);
+  const [causeContributions, setCauseContributions] = useState([]);
+  const [loadingContributors, setLoadingContributors] = useState(false);
+  const [contributorsError, setContributorsError] = useState("");
+  const [groupByContributor, setGroupByContributor] = useState(false);
+  const [voidingId, setVoidingId] = useState("");
 
   const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
   const lockedBranchDisplayName = lockedBranchId
@@ -269,6 +291,249 @@ export default function DepartmentsTab({
     [workspaceEvents, selectedDeptEventId]
   );
 
+  const fallbackContributionsForCause = (causeId) => {
+    const combined = [
+      ...(Array.isArray(deptWorkspace?.contributions) ? deptWorkspace.contributions : []),
+      ...(Array.isArray(deptContributions) ? deptContributions : []),
+    ];
+    const seen = new Set();
+    return combined.filter((row) => {
+      if (String(row?.cause_id || "") !== String(causeId)) return false;
+      const key = String(row?.id || `${row?.transaction_date}-${row?.amount}-${row?.contributor_name}`);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+
+  async function fetchContributionsForCause(cause) {
+    if (!cause?.id) return;
+    setLoadingContributors(true);
+    setContributorsError("");
+
+    const localRows = fallbackContributionsForCause(cause.id);
+    if (localRows.length > 0) {
+      setCauseContributions(localRows);
+    }
+
+    if (!authToken) {
+      setLoadingContributors(false);
+      return;
+    }
+
+    try {
+      const base = String(apiBaseUrl || "").replace(/\/$/, "");
+      const res = await fetch(
+        `${base}/api/department-finance/contributions?cause_id=${encodeURIComponent(cause.id)}`,
+        {
+          headers: { Authorization: `Bearer ${authToken}` },
+        }
+      );
+      if (!res.ok) {
+        if (localRows.length === 0) {
+          setContributorsError(`Could not load contributors (HTTP ${res.status}).`);
+        }
+        return;
+      }
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        setCauseContributions(data);
+      }
+    } catch {
+      if (localRows.length === 0) {
+        setContributorsError("Could not load contributors right now.");
+      }
+    } finally {
+      setLoadingContributors(false);
+    }
+  }
+
+  async function handleOpenContributorsModal(cause) {
+    setContributorsCause(cause);
+    setGroupByContributor(false);
+    setCauseContributions([]);
+    await fetchContributionsForCause(cause);
+  }
+
+  function handleCloseContributorsModal() {
+    setContributorsCause(null);
+    setCauseContributions([]);
+    setContributorsError("");
+    setLoadingContributors(false);
+    setVoidingId("");
+  }
+
+  async function handleVoidRow(row) {
+    if (!row?.id || typeof onVoidDeptContribution !== "function") return;
+    const reason = window.prompt("Enter reason for voiding this contribution:");
+    if (!reason || reason.trim().length < 3) return;
+    setVoidingId(String(row.id));
+    try {
+      await onVoidDeptContribution(row.id, reason.trim());
+      if (contributorsCause) {
+        await fetchContributionsForCause(contributorsCause);
+      }
+    } finally {
+      setVoidingId("");
+    }
+  }
+
+  const contributorStats = useMemo(() => {
+    const rows = Array.isArray(causeContributions) ? causeContributions : [];
+    let postedTotal = 0;
+    let voidedTotal = 0;
+    let postedCount = 0;
+    const groupedMap = new Map();
+
+    for (const r of rows) {
+      const amt = Number(r.amount || 0);
+      const isVoided = String(r.status || "").toLowerCase() === "voided";
+      const label = (r.contributor_name || "").trim() || "Anonymous";
+      if (isVoided) {
+        voidedTotal += amt;
+      } else {
+        postedTotal += amt;
+        postedCount += 1;
+        const prev = groupedMap.get(label) || {
+          contributor_name: label,
+          gifts_count: 0,
+          total_amount: 0,
+          last_date: r.transaction_date || "",
+        };
+        prev.gifts_count += 1;
+        prev.total_amount += amt;
+        if ((r.transaction_date || "") > prev.last_date) {
+          prev.last_date = r.transaction_date || "";
+        }
+        groupedMap.set(label, prev);
+      }
+    }
+
+    const groupedRows = Array.from(groupedMap.values()).sort(
+      (a, b) => b.total_amount - a.total_amount
+    );
+
+    return {
+      postedTotal,
+      voidedTotal,
+      postedCount,
+      totalRows: rows.length,
+      uniqueGifterCount: groupedRows.length,
+      groupedRows,
+    };
+  }, [causeContributions]);
+
+  function handleExportPdf() {
+    if (!contributorsCause) return;
+    if (typeof onExportCausePdf === "function") {
+      onExportCausePdf(contributorsCause, causeContributions);
+      return;
+    }
+
+    const curr = getCauseCurrency(contributorsCause, getBranchCurrency);
+    const branchLabel = contributorsCause.branch_id
+      ? branchNameById?.[String(contributorsCause.branch_id)] || "Main Branch"
+      : "Main Branch";
+
+    const rowsHtml = groupByContributor
+      ? contributorStats.groupedRows
+          .map(
+            (g) => `
+          <tr>
+            <td>${escapeHtml(g.contributor_name)}</td>
+            <td>${escapeHtml(g.last_date || "—")}</td>
+            <td>${escapeHtml(`${g.gifts_count} gift(s)`)}</td>
+            <td>POSTED</td>
+            <td style="text-align:right;">${escapeHtml(formatMoney(g.total_amount, curr))}</td>
+          </tr>`
+          )
+          .join("")
+      : causeContributions
+          .map((r) => {
+            const name = (r.contributor_name || "").trim() || "Anonymous";
+            const status = String(r.status || "posted").toUpperCase();
+            return `
+          <tr class="${status === "VOIDED" ? "voided" : ""}">
+            <td>${escapeHtml(name)}</td>
+            <td>${escapeHtml(r.transaction_date || "—")}</td>
+            <td>${escapeHtml(r.payment_method || "—")}</td>
+            <td>${escapeHtml(status)}</td>
+            <td style="text-align:right;">${escapeHtml(formatMoney(r.amount, curr))}</td>
+          </tr>`;
+          })
+          .join("");
+
+    const printWindow = window.open("", "_blank", "width=860,height=700");
+    if (!printWindow) {
+      window.print();
+      return;
+    }
+
+    printWindow.document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>${escapeHtml(contributorsCause.title)} - Contributors Report</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; margin: 28px; color: #0f172a; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      .meta { font-size: 12px; color: #475569; margin-bottom: 18px; }
+      .summary { display: flex; gap: 16px; margin-bottom: 18px; }
+      .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 14px; min-width: 140px; }
+      .label { font-size: 11px; text-transform: uppercase; color: #64748b; }
+      .val { font-size: 16px; font-weight: 700; margin-top: 2px; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      th, td { border-bottom: 1px solid #e2e8f0; padding: 8px 6px; text-align: left; }
+      th { background: #f8fafc; font-weight: 600; }
+      tr.voided { color: #94a3b8; text-decoration: line-through; }
+      @media print { body { margin: 12px; } }
+    </style>
+  </head>
+  <body>
+    <h1>${escapeHtml(contributorsCause.title)} — Contributions Report</h1>
+    <div class="meta">
+      Department: ${escapeHtml(workspaceDeptObj?.name || contributorsCause.department_name || "Department")} •
+      Branch: ${escapeHtml(branchLabel)} •
+      Generated: ${escapeHtml(new Date().toLocaleString())}
+    </div>
+    <div class="summary">
+      <div class="card"><div class="label">Posted Total</div><div class="val">${escapeHtml(
+        formatMoney(contributorStats.postedTotal, curr)
+      )}</div></div>
+      <div class="card"><div class="label">Voided Total</div><div class="val">${escapeHtml(
+        formatMoney(contributorStats.voidedTotal, curr)
+      )}</div></div>
+      <div class="card"><div class="label">Unique Gifters</div><div class="val">${escapeHtml(
+        String(contributorStats.uniqueGifterCount)
+      )}</div></div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Contributor / Gifter</th>
+          <th>Date</th>
+          <th>${groupByContributor ? "Gifts" : "Method"}</th>
+          <th>Status</th>
+          <th style="text-align:right;">Amount</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml || '<tr><td colspan="5">No contributions recorded.</td></tr>'}</tbody>
+    </table>
+    <script>window.onload = function() { window.print(); };</script>
+  </body>
+</html>`);
+    printWindow.document.close();
+  }
+
+  useEffect(() => {
+    if (!contributorsCause) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") handleCloseContributorsModal();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [contributorsCause]);
+
   async function handleDeptContributionSubmit(e) {
     e.preventDefault();
     if (!workspaceDeptObj || !activeCauseForContrib || !contribAmount) return;
@@ -288,6 +553,9 @@ export default function DepartmentsTab({
       setContribAmount("");
       setContribNotes("");
       setContribCauseId("");
+      if (contributorsCause && String(contributorsCause.id) === String(activeCauseForContrib.id)) {
+        await fetchContributionsForCause(contributorsCause);
+      }
     } finally {
       setSubmittingContrib(false);
     }
@@ -691,7 +959,7 @@ export default function DepartmentsTab({
                     return (
                       <div
                         key={c.id}
-                        className="rounded-xl border border-slate-200/80 p-3.5 flex flex-wrap items-center justify-between gap-2"
+                        className="rounded-xl border border-slate-200/80 p-3.5 flex flex-wrap items-center justify-between gap-3"
                       >
                         <div>
                           <div className="font-semibold text-sm text-slate-900">{c.title}</div>
@@ -699,11 +967,20 @@ export default function DepartmentsTab({
                             <div className="text-xs text-slate-600 mt-0.5">{c.description}</div>
                           )}
                         </div>
-                        <div className="text-right text-xs font-semibold text-slate-900">
-                          <div>
-                            Raised: {formatMoney(collected, curr)}
-                            {target > 0 ? ` / ${formatMoney(target, curr)}` : ""}
+                        <div className="flex flex-wrap items-center gap-3">
+                          <div className="text-right text-xs font-semibold text-slate-900">
+                            <div>
+                              Raised: {formatMoney(collected, curr)}
+                              {target > 0 ? ` / ${formatMoney(target, curr)}` : ""}
+                            </div>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenContributorsModal(c)}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                          >
+                            Contributors
+                          </button>
                         </div>
                       </div>
                     );
@@ -919,6 +1196,219 @@ export default function DepartmentsTab({
             )}
           </div>
         </>
+      )}
+
+      {/* Contributors / Gifters Modal */}
+      {contributorsCause && (
+        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-3xl w-full p-5 sm:p-6 space-y-4 max-h-[88vh] flex flex-col">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-base text-slate-900">
+                  {contributorsCause.title} — Contributors & Gifters
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Posted gifts count toward project totals; voided entries are preserved for audit.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGroupByContributor((v) => !v)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                >
+                  {groupByContributor ? "Show All Gifts" : "Group by Gifter"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportPdf}
+                  disabled={loadingContributors}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  Export PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloseContributorsModal}
+                  className="px-2.5 py-1.5 text-xs text-slate-600 underline"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {(() => {
+              const curr = getCauseCurrency(contributorsCause, getBranchCurrency);
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-2.5">
+                    <div className="text-[11px] uppercase font-semibold text-slate-500">
+                      Posted Total
+                    </div>
+                    <div className="text-base font-bold text-slate-900 mt-0.5">
+                      {formatMoney(contributorStats.postedTotal, curr)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-2.5">
+                    <div className="text-[11px] uppercase font-semibold text-slate-500">
+                      Voided Total
+                    </div>
+                    <div className="text-base font-bold text-slate-700 mt-0.5">
+                      {formatMoney(contributorStats.voidedTotal, curr)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-2.5">
+                    <div className="text-[11px] uppercase font-semibold text-slate-500">
+                      Unique Gifters
+                    </div>
+                    <div className="text-base font-bold text-slate-900 mt-0.5">
+                      {contributorStats.uniqueGifterCount}{" "}
+                      <span className="text-xs font-normal text-slate-500">
+                        ({contributorStats.postedCount} posted)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {contributorsError && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                {contributorsError}
+              </div>
+            )}
+
+            <div className="overflow-auto border border-slate-200/80 rounded-lg flex-1">
+              {loadingContributors && causeContributions.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  Loading contributors...
+                </div>
+              ) : groupByContributor ? (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-700 sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3">Contributor / Gifter</th>
+                      <th className="py-2.5 px-3">Last Gift</th>
+                      <th className="py-2.5 px-3">Gifts</th>
+                      <th className="py-2.5 px-3 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {contributorStats.groupedRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-6 px-3 text-center text-slate-500">
+                          No posted gifts found for this project.
+                        </td>
+                      </tr>
+                    ) : (
+                      contributorStats.groupedRows.map((g) => (
+                        <tr key={g.contributor_name}>
+                          <td className="py-2.5 px-3 font-medium text-slate-900">
+                            {g.contributor_name}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600">{g.last_date || "—"}</td>
+                          <td className="py-2.5 px-3 text-slate-600">{g.gifts_count}</td>
+                          <td className="py-2.5 px-3 text-right font-semibold text-slate-900">
+                            {formatMoney(
+                              g.total_amount,
+                              getCauseCurrency(contributorsCause, getBranchCurrency)
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-700 sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3">Contributor / Gifter</th>
+                      <th className="py-2.5 px-3">Date</th>
+                      <th className="py-2.5 px-3">Method</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3 text-right">Amount</th>
+                      {canManageCurrentWorkspace && typeof onVoidDeptContribution === "function" && (
+                        <th className="py-2.5 px-3 text-right">Action</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {causeContributions.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 px-3 text-center text-slate-500">
+                          No contributions recorded for this project yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      causeContributions.map((r) => {
+                        const isVoided = String(r.status || "").toLowerCase() === "voided";
+                        return (
+                          <tr key={r.id} className={isVoided ? "bg-slate-50/70" : ""}>
+                            <td
+                              className={`py-2.5 px-3 font-medium ${
+                                isVoided ? "line-through text-slate-400" : "text-slate-900"
+                              }`}
+                            >
+                              {(r.contributor_name || "").trim() || "Anonymous"}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600">
+                              {r.transaction_date || "—"}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600 capitalize">
+                              {r.payment_method || "—"}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                                  isVoided
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                                    : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                }`}
+                              >
+                                {r.status || "posted"}
+                              </span>
+                              {r.void_reason && (
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {r.void_reason}
+                                </div>
+                              )}
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right font-semibold ${
+                                isVoided ? "line-through text-slate-400" : "text-slate-900"
+                              }`}
+                            >
+                              {formatMoney(
+                                r.amount,
+                                getCauseCurrency(contributorsCause, getBranchCurrency)
+                              )}
+                            </td>
+                            {canManageCurrentWorkspace &&
+                              typeof onVoidDeptContribution === "function" && (
+                                <td className="py-2.5 px-3 text-right">
+                                  {!isVoided && (
+                                    <button
+                                      type="button"
+                                      disabled={voidingId === String(r.id)}
+                                      onClick={() => handleVoidRow(r)}
+                                      className="px-2 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                    >
+                                      {voidingId === String(r.id) ? "Voiding..." : "Void"}
+                                    </button>
+                                  )}
+                                </td>
+                              )}
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modals for Create Department, Assign Role, Create Project */}
