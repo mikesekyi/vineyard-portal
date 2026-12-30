@@ -188,12 +188,17 @@ const EMPTY_MEMBER_FORM = {
   family_id: "",
   family_role: "",
   first_name: "",
+  other_names: "",
   last_name: "",
+  country_code: "+233",
   phone: "",
   email: "",
   gender: "",
   date_of_birth: "",
   address: "",
+  emergency_contact_name: "",
+  emergency_contact_country_code: "+233",
+  emergency_contact_phone: "",
   membership_status: "active",
   inactive_reason: "",
 };
@@ -341,14 +346,26 @@ function getMemberJoinParamsFromUrl() {
   return null;
 }
 
+function formatMemberFullName(member) {
+  if (!member) return "";
+  const joined = [member.first_name, member.other_names, member.last_name]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join(" ");
+  return joined || String(member.full_name || "").trim();
+}
+
+function formatMemberPhone(countryCode, phone) {
+  const num = String(phone || "").trim();
+  if (!num) return "—";
+  const cc = String(countryCode || "+233").trim();
+  return cc ? `${cc} ${num}` : num;
+}
+
 function sortMembersAlphabetically(list) {
   return [...(Array.isArray(list) ? list : [])].sort((a, b) => {
-    const nameA = `${a?.first_name || ""} ${a?.last_name || ""} ${a?.full_name || ""}`
-      .trim()
-      .toLowerCase();
-    const nameB = `${b?.first_name || ""} ${b?.last_name || ""} ${b?.full_name || ""}`
-      .trim()
-      .toLowerCase();
+    const nameA = formatMemberFullName(a).toLowerCase();
+    const nameB = formatMemberFullName(b).toLowerCase();
     return nameA.localeCompare(nameB);
   });
 }
@@ -2010,9 +2027,7 @@ export default function App() {
     const matchedMember = members.find((m) => String(m.id) === String(contribMemberId)) || null;
     const resolvedContributorName = contribMemberId
       ? contributorName.trim() ||
-        (matchedMember
-          ? `${matchedMember.first_name} ${matchedMember.last_name}`.trim()
-          : null)
+        (matchedMember ? formatMemberFullName(matchedMember) : null)
       : contributorName.trim() || "Whole Church";
     const targetBranch =
       (isBranchScopedUser && scopedBranchId) || contribBranchId || getDefaultBranchForCreate();
@@ -2092,7 +2107,7 @@ export default function App() {
         contributorName:
           contrib.contributor_name ||
           contrib.member_name ||
-          (myProfile ? `${myProfile.first_name} ${myProfile.last_name}`.trim() : "Member"),
+          (myProfile ? formatMemberFullName(myProfile) : "Member"),
         paymentMethod: contrib.payment_method,
         amount: contrib.amount,
         status: contrib.status,
@@ -2553,13 +2568,11 @@ export default function App() {
     }
   }
 
-  // 1. Bootstrap session data once per token
   useEffect(() => {
     if (!token) return;
     loadSessionAndData();
   }, [token]);
 
-  // 2. Fetch announcements independently when token or categoryFilter changes
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -2580,7 +2593,6 @@ export default function App() {
     [me, jwtClaims]
   );
 
-  // 3. Load active tab data once per (token, meId, activeTab, effectiveSelectedBranchId)
   useEffect(() => {
     if (!token || !meId) return;
     const loadKey = `${token}::${meId}::${activeTab}::${effectiveSelectedBranchId}`;
@@ -2759,6 +2771,7 @@ export default function App() {
     setViewedMemberReadOnlyDept(false);
     setEditingMemberId(memberId);
     const nameParts = String(member?.full_name || "").trim().split(/\s+/);
+    const primaryCc = member?.country_code || "+233";
     setMemberForm({
       branch_id:
         (isBranchScopedUser && scopedBranchId) ||
@@ -2767,12 +2780,18 @@ export default function App() {
       family_id: member?.family_id ? String(member.family_id) : "",
       family_role: member?.family_role || "",
       first_name: member?.first_name || nameParts[0] || "",
+      other_names: member?.other_names || "",
       last_name: member?.last_name || nameParts.slice(1).join(" ") || "",
+      country_code: primaryCc,
       phone: member?.phone || "",
       email: member?.email || "",
       gender: member?.gender || "",
       date_of_birth: member?.date_of_birth ? String(member.date_of_birth).slice(0, 10) : "",
       address: member?.address || "",
+      emergency_contact_name: member?.emergency_contact_name || "",
+      emergency_contact_country_code:
+        member?.emergency_contact_country_code || primaryCc,
+      emergency_contact_phone: member?.emergency_contact_phone || "",
       membership_status: member?.membership_status || "active",
       inactive_reason:
         member?.inactive_reason || (memberId ? inactiveReasons[String(memberId)] : "") || "",
@@ -2791,7 +2810,13 @@ export default function App() {
       ...member,
       id: memberId,
       first_name: member?.first_name || nameParts[0] || "Member",
+      other_names: member?.other_names || "",
       last_name: member?.last_name || nameParts.slice(1).join(" ") || "",
+      country_code: member?.country_code || "+233",
+      emergency_contact_name: member?.emergency_contact_name || "",
+      emergency_contact_country_code:
+        member?.emergency_contact_country_code || member?.country_code || "+233",
+      emergency_contact_phone: member?.emergency_contact_phone || "",
       dept_role: member?.role || "",
       dept_is_primary: Boolean(member?.is_primary),
     };
@@ -2836,10 +2861,7 @@ export default function App() {
     try {
       const res = await apiFetch(`/api/members/${memberId}/invite`, { method: "POST" });
       const inviteLink = res?.invite_url || "";
-      const fullName =
-        `${member.first_name || ""} ${member.last_name || ""}`.trim() ||
-        member.full_name ||
-        "Member";
+      const fullName = formatMemberFullName(member) || "Member";
       if (inviteLink) {
         setMemberInviteLinks((prev) => ({ ...prev, [memberId]: inviteLink }));
         setLatestCreatedInvite({ memberName: fullName, inviteUrl: inviteLink });
@@ -2891,9 +2913,7 @@ export default function App() {
       const results = [];
       for (const idStr of ids) {
         const mObj = members.find((m) => String(m.id) === idStr);
-        const mName = mObj
-          ? `${mObj.first_name || ""} ${mObj.last_name || ""}`.trim() || "Member"
-          : idStr;
+        const mName = mObj ? formatMemberFullName(mObj) || "Member" : idStr;
         try {
           const singleRes = await apiFetch(`/api/members/${idStr}/invite`, { method: "POST" });
           const inviteUrl = singleRes?.invite_url || "";
@@ -2930,9 +2950,7 @@ export default function App() {
 
     const lines = ids.map((idStr) => {
       const m = members.find((item) => String(item.id) === idStr);
-      const name = m
-        ? `${m.first_name || ""} ${m.last_name || ""}`.trim() || m.full_name || "Member"
-        : idStr;
+      const name = m ? formatMemberFullName(m) || "Member" : idStr;
       const fromBatch = results.find((r) => String(r?.member_id) === idStr)?.invite_url;
       const url = fromBatch || memberInviteLinks[idStr] || m?.invite_url || "";
       return url ? `${name}: ${url}` : `${name}: (invite pending)`;
@@ -2973,10 +2991,7 @@ export default function App() {
         (prev || []).filter((d) => String(d.department_id || d.id) !== String(deptId))
       );
 
-      const fullName =
-        `${member.first_name || ""} ${member.last_name || ""}`.trim() ||
-        member.full_name ||
-        "Member";
+      const fullName = formatMemberFullName(member) || "Member";
       setMemberMsg(
         `Unassigned ${fullName} from ${dept.department_name || "department"}.`
       );
@@ -3028,10 +3043,7 @@ export default function App() {
           inactive_reason: reason,
         });
       }
-      const fullName =
-        `${inactiveTargetMember.first_name || ""} ${inactiveTargetMember.last_name || ""}`.trim() ||
-        inactiveTargetMember.full_name ||
-        "Member";
+      const fullName = formatMemberFullName(inactiveTargetMember) || "Member";
       setMemberMsg(`Marked ${fullName} as inactive (${reason}).`);
       setInactiveTargetMember(null);
       setInactiveReasonInput("");
@@ -3044,10 +3056,7 @@ export default function App() {
   async function handleMarkMemberActive(member) {
     const memberIdStr = String(member?.member_id || member?.id || "");
     if (!memberIdStr) return;
-    const fullName =
-      `${member.first_name || ""} ${member.last_name || ""}`.trim() ||
-      member.full_name ||
-      "Member";
+    const fullName = formatMemberFullName(member) || "Member";
 
     setReactivatingMemberId(memberIdStr);
     setMemberMsg("");
@@ -3103,21 +3112,32 @@ export default function App() {
       getDefaultBranchForCreate() ||
       null;
 
+    const primaryCc = (memberForm.country_code || "+233").trim() || "+233";
+    const emergencyPhone = (memberForm.emergency_contact_phone || "").trim();
+    const emergencyCc = emergencyPhone
+      ? (memberForm.emergency_contact_country_code || primaryCc).trim() || primaryCc
+      : null;
+
     const payload = {
       branch_id: targetBranchId,
       user_id: isDependentChild ? null : memberForm.user_id || null,
       family_id: memberForm.family_id || null,
       family_role: normalizedFamilyRole,
-      first_name: memberForm.first_name.trim(),
-      last_name: memberForm.last_name.trim(),
-      phone: memberForm.phone.trim(),
-      email: memberForm.email.trim() || null,
-      gender: memberForm.gender.trim() || null,
+      first_name: (memberForm.first_name || "").trim(),
+      other_names: (memberForm.other_names || "").trim() || null,
+      last_name: (memberForm.last_name || "").trim(),
+      country_code: primaryCc,
+      phone: (memberForm.phone || "").trim(),
+      email: (memberForm.email || "").trim() || null,
+      gender: (memberForm.gender || "").trim() || null,
       date_of_birth: memberForm.date_of_birth || null,
-      address: memberForm.address.trim() || null,
+      address: (memberForm.address || "").trim() || null,
+      emergency_contact_name: (memberForm.emergency_contact_name || "").trim() || null,
+      emergency_contact_country_code: emergencyCc,
+      emergency_contact_phone: emergencyPhone || null,
       membership_status: memberForm.membership_status || "active",
-      ...(memberForm.membership_status === "inactive" && memberForm.inactive_reason.trim()
-        ? { inactive_reason: memberForm.inactive_reason.trim() }
+      ...(memberForm.membership_status === "inactive" && (memberForm.inactive_reason || "").trim()
+        ? { inactive_reason: (memberForm.inactive_reason || "").trim() }
         : {}),
     };
     try {
@@ -3126,10 +3146,10 @@ export default function App() {
           method: "PATCH",
           body: JSON.stringify(payload),
         });
-        if (memberForm.membership_status === "inactive" && memberForm.inactive_reason.trim()) {
+        if (memberForm.membership_status === "inactive" && (memberForm.inactive_reason || "").trim()) {
           setInactiveReasons((prev) => ({
             ...prev,
-            [String(editingMemberId)]: memberForm.inactive_reason.trim(),
+            [String(editingMemberId)]: (memberForm.inactive_reason || "").trim(),
           }));
         }
         setMemberMsg("Member information updated.");
@@ -3140,8 +3160,7 @@ export default function App() {
           body: JSON.stringify(payload),
         });
         const inviteLink = created?.invite_url || "";
-        const fullName =
-          `${created?.first_name || payload.first_name} ${created?.last_name || payload.last_name}`.trim();
+        const fullName = formatMemberFullName(created) || formatMemberFullName(payload);
         if (created?.id && inviteLink) {
           setMemberInviteLinks((prev) => ({ ...prev, [String(created.id)]: inviteLink }));
           setLatestCreatedInvite({ memberName: fullName, inviteUrl: inviteLink });
@@ -3934,7 +3953,7 @@ export default function App() {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-semibold text-base text-slate-900">
-                    {viewedMember.first_name || viewedMember.full_name} {viewedMember.last_name || ""}
+                    {formatMemberFullName(viewedMember)}
                   </h3>
                   {viewedMemberReadOnlyDept && viewedMember.dept_role && (
                     <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full border bg-slate-100 text-slate-800 border-slate-200">
@@ -3972,7 +3991,8 @@ export default function App() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700">
               <div>
-                <span className="font-medium text-slate-900">Phone:</span> {viewedMember.phone || "—"}
+                <span className="font-medium text-slate-900">Phone:</span>{" "}
+                {formatMemberPhone(viewedMember.country_code, viewedMember.phone)}
               </div>
               <div>
                 <span className="font-medium text-slate-900">Email:</span> {viewedMember.email || "—"}
@@ -3987,6 +4007,19 @@ export default function App() {
               <div className="sm:col-span-2">
                 <span className="font-medium text-slate-900">Address:</span>{" "}
                 {viewedMember.address || "—"}
+              </div>
+              <div className="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200/80 p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <span className="font-medium text-slate-900">Emergency Contact:</span>{" "}
+                  {viewedMember.emergency_contact_name || "—"}
+                </div>
+                <div>
+                  <span className="font-medium text-slate-900">Emergency Phone:</span>{" "}
+                  {formatMemberPhone(
+                    viewedMember.emergency_contact_country_code,
+                    viewedMember.emergency_contact_phone
+                  )}
+                </div>
               </div>
             </div>
 

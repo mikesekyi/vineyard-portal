@@ -111,9 +111,15 @@ def resolve_role_permissions(role: Role | None) -> list[str]:
     role_key = (role.name or "").strip().lower()
     if role_key == "super_admin":
         return list(ALL_PERMISSIONS)
-    stored = list(role.permissions or [])
+
+    raw = role.permissions
+    if isinstance(raw, dict):
+        stored = [str(k).strip() for k, enabled in raw.items() if enabled and str(k).strip()]
+    else:
+        stored = [str(p).strip() for p in (raw or []) if p and str(p).strip()]
+
     if stored:
-        return sorted({p.strip() for p in stored if p and p.strip()})
+        return sorted(set(stored))
     return list(DEFAULT_ROLE_PERMISSIONS.get(role_key, []))
 
 
@@ -144,7 +150,7 @@ def apply_rls_scope(
 ):
     if hasattr(model, "church_id"):
         query = query.filter(model.church_id == user.church_id)
-    elif model.__tablename__ == "churches" and hasattr(model, "id"):
+    elif getattr(model, "__tablename__", None) == "churches" and hasattr(model, "id"):
         query = query.filter(model.id == user.church_id)
 
     effective_branch = get_effective_branch_id(db, user)

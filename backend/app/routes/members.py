@@ -55,12 +55,17 @@ DEPARTMENT_VIEW_PERMISSIONS = {"departments.view", "department.view"}
 
 IMPORT_TEMPLATE_HEADERS = [
     "first_name",
+    "other_names",
     "last_name",
+    "country_code",
     "phone",
     "email",
     "gender",
     "date_of_birth",
     "address",
+    "emergency_contact_name",
+    "emergency_contact_country_code",
+    "emergency_contact_phone",
     "membership_status",
     "branch_name",
     "family_name",
@@ -69,17 +74,63 @@ IMPORT_TEMPLATE_HEADERS = [
 
 IMPORT_TEMPLATE_SAMPLE_ROW = [
     "Kwame",
+    "Kofi",
     "Mensah",
-    "+233240000000",
+    "+233",
+    "240000000",
     "kwame.mensah@example.com",
     "male",
     "1992-05-14",
     "12 Liberation Link, Accra",
+    "Ama Mensah (Spouse)",
+    "+233",
+    "209876543",
     "active",
     "Main Branch",
     "The Mensah Family",
     "head",
 ]
+
+
+def _format_full_name(
+    first_name: str | None,
+    other_names: str | None,
+    last_name: str | None,
+) -> str:
+    return " ".join(
+        part.strip()
+        for part in (first_name, other_names, last_name)
+        if part and part.strip()
+    )
+
+
+def _normalize_country_code(raw_code: str | None, default: str = "+233") -> str:
+    cleaned = (raw_code or "").strip()
+    if not cleaned:
+        return default
+    digits = re.sub(r"\D+", "", cleaned)
+    return f"+{digits}" if digits else default
+
+
+def _normalize_local_phone(raw_phone: str | None, country_code: str) -> str:
+    raw = (raw_phone or "").strip()
+    if not raw:
+        return ""
+    cc_digits = country_code.lstrip("+")
+    digits = re.sub(r"\D+", "", raw)
+    if cc_digits and digits.startswith(cc_digits) and len(digits) > len(cc_digits) + 5:
+        digits = digits[len(cc_digits) :]
+    return digits or raw
+
+
+def _format_e164_phone(country_code: str | None, phone: str | None) -> str | None:
+    if not phone or not phone.strip():
+        return None
+    cc = _normalize_country_code(country_code)
+    local = _normalize_local_phone(phone, cc).lstrip("0")
+    if not local:
+        return phone.strip()
+    return f"{cc}{local}"
 
 
 def _normalize_phone_digits(raw_phone: str) -> str:
@@ -235,13 +286,19 @@ def _serialize_member(member: Member) -> dict:
         "family_id": str(member.family_id) if getattr(member, "family_id", None) else None,
         "family_role": getattr(member, "family_role", None),
         "first_name": member.first_name,
+        "other_names": getattr(member, "other_names", None),
         "last_name": member.last_name,
+        "country_code": getattr(member, "country_code", None) or "+233",
         "phone": member.phone,
         "email": member.email,
         "gender": member.gender,
         "date_of_birth": member.date_of_birth.isoformat() if member.date_of_birth else None,
         "address": member.address,
+        "emergency_contact_name": getattr(member, "emergency_contact_name", None),
+        "emergency_contact_country_code": getattr(member, "emergency_contact_country_code", None),
+        "emergency_contact_phone": getattr(member, "emergency_contact_phone", None),
         "membership_status": member.membership_status,
+        "inactive_reason": getattr(member, "inactive_reason", None),
         "qr_token": member.qr_token,
         "qr_payload": f"VY-MEM:{member.id}:{member.qr_token}",
     }
@@ -277,11 +334,17 @@ def _attach_family_context(db: Session, member: Member, church_id: uuid.UUID) ->
         FamilyMemberSummary(
             id=rel.id,
             first_name=rel.first_name,
+            other_names=getattr(rel, "other_names", None),
             last_name=rel.last_name,
-            full_name=f"{rel.first_name} {rel.last_name}".strip(),
+            full_name=_format_full_name(
+                rel.first_name,
+                getattr(rel, "other_names", None),
+                rel.last_name,
+            ),
             family_role=getattr(rel, "family_role", None),
             date_of_birth=rel.date_of_birth,
             gender=rel.gender,
+            country_code=getattr(rel, "country_code", None) or "+233",
             phone=rel.phone,
             membership_status=rel.membership_status,
             has_login=rel.user_id is not None,
@@ -452,6 +515,13 @@ def _issue_and_send_member_invite(
     if member.membership_status != "active":
         raise ValueError("Member is inactive")
 
+    e164_phone = _format_e164_phone(getattr(member, "country_code", None), member.phone)
+    full_name = _format_full_name(
+        member.first_name,
+        getattr(member, "other_names", None),
+        member.last_name,
+    )
+
     linked_user: User | None = None
     if member.user_id is not None:
         linked_user = db.scalar(
@@ -461,16 +531,16 @@ def _issue_and_send_member_invite(
             )
         )
 
-    if linked_user is None and (member.email or member.phone):
+    if linked_user is None and (member.email or e164_phone or member.phone):
         linked_user = _find_active_church_user(
             db,
             church_id=actor_user.church_id,
             email=member.email,
-            phone=member.phone,
+            phone=e164_phone or member.phone,
         )
 
     if linked_user is None:
-        if not (member.email or member.phone):
+        if not (member.email or e164_phone or member.phone):
             raise ValueError("Member has neither email nor phone number")
 
         member_role = _get_global_member_role(db)
@@ -481,9 +551,9 @@ def _issue_and_send_member_invite(
             church_id=actor_user.church_id,
             branch_id=member.branch_id,
             role_id=member_role.id,
-            full_name=f"{member.first_name} {member.last_name}".strip(),
+            full_name=full_name,
             email=member.email.lower().strip() if member.email else None,
-            phone=member.phone.strip() if member.phone else None,
+            phone=e164_phone or (member.phone.strip() if member.phone else None),
             password_hash=hash_password(secrets.token_urlsafe(24)),
             status="active",
             must_change_password=True,
@@ -519,17 +589,17 @@ def _issue_and_send_member_invite(
         branch_id=member.branch_id,
     )
     delivery = _dispatch_member_invite(
-        member_name=f"{member.first_name} {member.last_name}".strip(),
+        member_name=full_name,
         invite_url=invite_url,
         email=member.email,
-        phone=member.phone,
+        phone=e164_phone or member.phone,
         church_name=church_name,
         branch_name=branch_name,
     )
 
     return {
         "member_id": str(member.id),
-        "member_name": f"{member.first_name} {member.last_name}".strip(),
+        "member_name": full_name,
         "invite_url": invite_url,
         "delivery": delivery,
     }
@@ -743,7 +813,7 @@ def download_member_import_template(
     writer = csv.writer(buf)
     writer.writerow(IMPORT_TEMPLATE_HEADERS)
     sample_row = list(IMPORT_TEMPLATE_SAMPLE_ROW)
-    sample_row[8] = branch_label
+    sample_row[13] = branch_label
     writer.writerow(sample_row)
 
     return Response(
@@ -836,7 +906,7 @@ def import_members_from_csv(
     branch_emails: dict[tuple[str, str], str] = {}
     for m in existing_members:
         b_key = str(m.branch_id)
-        owner_name = f"{m.first_name or ''} {m.last_name or ''}".strip() or "Existing Member"
+        owner_name = _format_full_name(m.first_name, getattr(m, "other_names", None), m.last_name) or "Existing Member"
         norm_p = _normalize_phone_digits(m.phone or "")
         if norm_p:
             branch_phones.setdefault((b_key, norm_p), owner_name)
@@ -858,8 +928,10 @@ def import_members_from_csv(
             continue
 
         first_name = row.get("first_name", "")
+        other_names = row.get("other_names", "") or None
         last_name = row.get("last_name", "")
-        phone = row.get("phone", "")
+        country_code = _normalize_country_code(row.get("country_code", ""))
+        phone = _normalize_local_phone(row.get("phone", ""), country_code)
         email_raw = row.get("email", "")
         clean_email = email_raw.lower() if email_raw else None
 
@@ -940,8 +1012,9 @@ def import_members_from_csv(
             target_family_id = fg.id
 
         b_key = str(target_branch.id)
-        norm_phone = _normalize_phone_digits(phone)
-        owner_label = f"{first_name} {last_name}".strip()
+        e164_phone = _format_e164_phone(country_code, phone) or phone
+        norm_phone = _normalize_phone_digits(e164_phone)
+        owner_label = _format_full_name(first_name, other_names, last_name)
 
         matched_phone_owner = branch_phones.get((b_key, norm_phone)) if norm_phone else None
         matched_email_owner = branch_emails.get((b_key, clean_email)) if clean_email else None
@@ -963,6 +1036,18 @@ def import_members_from_csv(
 
         clean_gender = (row.get("gender", "") or "").lower() or None
         clean_address = row.get("address", "") or None
+        ec_name = row.get("emergency_contact_name", "") or None
+        ec_phone_raw = row.get("emergency_contact_phone", "") or ""
+        ec_country_code = (
+            _normalize_country_code(row.get("emergency_contact_country_code", ""), country_code)
+            if ec_phone_raw
+            else None
+        )
+        ec_phone = (
+            _normalize_local_phone(ec_phone_raw, ec_country_code or country_code)
+            if ec_phone_raw
+            else None
+        )
 
         member = Member(
             church_id=current_user.church_id,
@@ -970,12 +1055,17 @@ def import_members_from_csv(
             family_id=target_family_id,
             family_role=clean_family_role,
             first_name=first_name,
+            other_names=other_names,
             last_name=last_name,
+            country_code=country_code,
             phone=phone,
             email=clean_email,
             gender=clean_gender,
             date_of_birth=dob_parsed,
             address=clean_address,
+            emergency_contact_name=ec_name,
+            emergency_contact_country_code=ec_country_code,
+            emergency_contact_phone=ec_phone,
             membership_status=status_raw,
             qr_token=secrets.token_urlsafe(12),
         )
@@ -1013,7 +1103,7 @@ def import_members_from_csv(
                 db,
                 church_id=current_user.church_id,
                 email=clean_email,
-                phone=phone,
+                phone=e164_phone,
             )
             if existing_user is None:
                 try:
@@ -1024,7 +1114,7 @@ def import_members_from_csv(
                             role_id=member_role.id,
                             full_name=owner_label,
                             email=clean_email,
-                            phone=phone,
+                            phone=e164_phone,
                             password_hash=hash_password(secrets.token_urlsafe(24)),
                             status="active",
                             must_change_password=True,
@@ -1051,7 +1141,7 @@ def import_members_from_csv(
                         member_name=owner_label,
                         invite_url=invite_url,
                         email=clean_email,
-                        phone=phone,
+                        phone=e164_phone,
                         church_name=church_name,
                         branch_name=target_branch.name,
                     )
@@ -1106,6 +1196,7 @@ def get_members_invite_status(
         stmt = stmt.where(
             or_(
                 Member.first_name.ilike(pattern),
+                Member.other_names.ilike(pattern),
                 Member.last_name.ilike(pattern),
                 Member.phone.ilike(pattern),
                 Member.email.ilike(pattern),
@@ -1127,8 +1218,13 @@ def get_members_invite_status(
                 "member_id": str(m.id),
                 "branch_id": str(m.branch_id),
                 "user_id": str(m.user_id) if m.user_id else None,
-                "full_name": f"{m.first_name} {m.last_name}".strip(),
+                "full_name": _format_full_name(
+                    m.first_name,
+                    getattr(m, "other_names", None),
+                    m.last_name,
+                ),
                 "email": m.email,
+                "country_code": getattr(m, "country_code", None) or "+233",
                 "phone": m.phone,
                 "membership_status": m.membership_status,
                 "invite_status": st,
@@ -1160,6 +1256,7 @@ def list_members(
         stmt = stmt.where(
             or_(
                 Member.first_name.ilike(pattern),
+                Member.other_names.ilike(pattern),
                 Member.last_name.ilike(pattern),
                 Member.phone.ilike(pattern),
                 Member.email.ilike(pattern),
@@ -1215,9 +1312,50 @@ def create_member(
         clean_family_role in DEPENDENT_FAMILY_ROLES and explicit_user is None
     )
 
+    clean_first_name = payload.first_name.strip()
+    clean_other_names = (
+        payload.other_names.strip()
+        if payload.other_names and payload.other_names.strip()
+        else None
+    )
+    clean_last_name = payload.last_name.strip()
+    full_name = _format_full_name(clean_first_name, clean_other_names, clean_last_name)
+
+    clean_country_code = _normalize_country_code(payload.country_code)
     clean_email = payload.email.lower().strip() if payload.email and payload.email.strip() else None
-    clean_phone = payload.phone.strip() if payload.phone and payload.phone.strip() else None
+    clean_phone = (
+        _normalize_local_phone(payload.phone, clean_country_code)
+        if payload.phone and payload.phone.strip()
+        else None
+    )
+    e164_phone = _format_e164_phone(clean_country_code, clean_phone)
     clean_status = payload.membership_status.strip().lower()
+    clean_inactive_reason = (
+        payload.inactive_reason.strip()
+        if getattr(payload, "inactive_reason", None) and payload.inactive_reason.strip()
+        else None
+    )
+
+    ec_phone_raw = (
+        payload.emergency_contact_phone.strip()
+        if payload.emergency_contact_phone and payload.emergency_contact_phone.strip()
+        else None
+    )
+    ec_country_code = (
+        _normalize_country_code(payload.emergency_contact_country_code, clean_country_code)
+        if ec_phone_raw
+        else None
+    )
+    ec_phone = (
+        _normalize_local_phone(ec_phone_raw, ec_country_code or clean_country_code)
+        if ec_phone_raw
+        else None
+    )
+    ec_name = (
+        payload.emergency_contact_name.strip()
+        if payload.emergency_contact_name and payload.emergency_contact_name.strip()
+        else None
+    )
 
     member = Member(
         church_id=current_user.church_id,
@@ -1225,14 +1363,20 @@ def create_member(
         user_id=explicit_user.id if explicit_user else None,
         family_id=raw_family_id,
         family_role=clean_family_role,
-        first_name=payload.first_name.strip(),
-        last_name=payload.last_name.strip(),
+        first_name=clean_first_name,
+        other_names=clean_other_names,
+        last_name=clean_last_name,
+        country_code=clean_country_code,
         phone=clean_phone,
         email=clean_email,
         gender=payload.gender.strip() if payload.gender else None,
         date_of_birth=payload.date_of_birth,
         address=payload.address.strip() if payload.address else None,
+        emergency_contact_name=ec_name,
+        emergency_contact_country_code=ec_country_code,
+        emergency_contact_phone=ec_phone,
         membership_status=clean_status,
+        inactive_reason=clean_inactive_reason if clean_status != "active" else None,
         qr_token=secrets.token_urlsafe(12),
     )
     db.add(member)
@@ -1254,14 +1398,14 @@ def create_member(
         not is_dependent_without_login
         and clean_status == "active"
         and member_role is not None
-        and (clean_email or clean_phone)
+        and (clean_email or e164_phone or clean_phone)
     ):
         if linked_user is None:
             linked_user = _find_active_church_user(
                 db,
                 church_id=current_user.church_id,
                 email=clean_email,
-                phone=clean_phone,
+                phone=e164_phone or clean_phone,
             )
 
         if linked_user is None:
@@ -1269,9 +1413,9 @@ def create_member(
                 church_id=current_user.church_id,
                 branch_id=member.branch_id,
                 role_id=member_role.id,
-                full_name=f"{member.first_name} {member.last_name}".strip(),
+                full_name=full_name,
                 email=clean_email,
-                phone=clean_phone,
+                phone=e164_phone or clean_phone,
                 password_hash=hash_password(secrets.token_urlsafe(24)),
                 status="active",
                 must_change_password=True,
@@ -1286,8 +1430,10 @@ def create_member(
                     detail="An active user account with this email or phone already exists in this church",
                 )
         elif explicit_user is None:
-            linked_user.role_id = member_role.id
-            linked_user.must_change_password = True
+            existing_role = db.scalar(select(Role).where(Role.id == linked_user.role_id))
+            if existing_role is None or (existing_role.name or "").strip().lower() == "member":
+                linked_user.role_id = member_role.id
+                linked_user.must_change_password = True
 
         member.user_id = linked_user.id
         try:
@@ -1335,10 +1481,10 @@ def create_member(
             branch_id=member.branch_id,
         )
         delivery = _dispatch_member_invite(
-            member_name=f"{member.first_name} {member.last_name}".strip(),
+            member_name=full_name,
             invite_url=invite_url,
             email=member.email,
-            phone=member.phone,
+            phone=e164_phone or member.phone,
             church_name=church_name,
             branch_name=branch_name,
         )
@@ -1365,35 +1511,66 @@ def update_member(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
 
     old_snapshot = _serialize_member(member)
+    fields_set = payload.model_fields_set
 
-    if payload.branch_id is not None:
+    if "branch_id" in fields_set and payload.branch_id is not None:
         _ensure_branch_in_church(db, payload.branch_id, current_user.church_id)
         member.branch_id = payload.branch_id
-    if getattr(payload, "family_id", None) is not None:
-        _ensure_family_group_in_church(db, payload.family_id, current_user.church_id)
+    if "family_id" in fields_set:
+        if payload.family_id is not None:
+            _ensure_family_group_in_church(db, payload.family_id, current_user.church_id)
         member.family_id = payload.family_id
-    if getattr(payload, "family_role", None) is not None:
-        member.family_role = payload.family_role.strip().lower() or None
-    if payload.user_id is not None:
+    if "family_role" in fields_set:
+        member.family_role = payload.family_role.strip().lower() if payload.family_role else None
+    if "user_id" in fields_set and payload.user_id is not None:
         _ensure_user_in_church(db, payload.user_id, current_user.church_id)
         member.user_id = payload.user_id
-    if payload.first_name is not None:
+    if "first_name" in fields_set and payload.first_name is not None:
         member.first_name = payload.first_name.strip()
-    if payload.last_name is not None:
+    if "other_names" in fields_set:
+        member.other_names = payload.other_names.strip() if payload.other_names else None
+    if "last_name" in fields_set and payload.last_name is not None:
         member.last_name = payload.last_name.strip()
-    if payload.phone is not None:
-        member.phone = payload.phone.strip() or None
-    if payload.email is not None:
-        member.email = payload.email.lower().strip() or None
-    if payload.gender is not None:
-        member.gender = payload.gender.strip() or None
-    if payload.date_of_birth is not None:
+    if "country_code" in fields_set and payload.country_code is not None:
+        member.country_code = _normalize_country_code(payload.country_code)
+    if "phone" in fields_set:
+        active_cc = member.country_code or "+233"
+        member.phone = _normalize_local_phone(payload.phone, active_cc) if payload.phone else None
+    if "email" in fields_set:
+        member.email = payload.email.lower().strip() if payload.email else None
+    if "gender" in fields_set:
+        member.gender = payload.gender.strip() if payload.gender else None
+    if "date_of_birth" in fields_set:
         member.date_of_birth = payload.date_of_birth
-    if payload.address is not None:
-        member.address = payload.address.strip() or None
-    if payload.membership_status is not None:
+    if "address" in fields_set:
+        member.address = payload.address.strip() if payload.address else None
+    if "emergency_contact_name" in fields_set:
+        member.emergency_contact_name = (
+            payload.emergency_contact_name.strip() if payload.emergency_contact_name else None
+        )
+    if "emergency_contact_country_code" in fields_set and payload.emergency_contact_country_code is not None:
+        member.emergency_contact_country_code = _normalize_country_code(
+            payload.emergency_contact_country_code, member.country_code or "+233"
+        )
+    if "emergency_contact_phone" in fields_set:
+        trimmed_ec = (payload.emergency_contact_phone or "").strip()
+        if trimmed_ec:
+            ec_cc = member.emergency_contact_country_code or member.country_code or "+233"
+            member.emergency_contact_country_code = ec_cc
+            member.emergency_contact_phone = _normalize_local_phone(trimmed_ec, ec_cc) or None
+        else:
+            member.emergency_contact_phone = None
+    if "inactive_reason" in fields_set:
+        member.inactive_reason = (
+            payload.inactive_reason.strip()
+            if payload.inactive_reason and payload.inactive_reason.strip()
+            else None
+        )
+    if "membership_status" in fields_set and payload.membership_status is not None:
         next_status = payload.membership_status.strip().lower()
         member.membership_status = next_status
+        if next_status == "active" and "inactive_reason" not in fields_set:
+            member.inactive_reason = None
         if next_status in ("inactive", "deactivated") and member.user_id is not None:
             linked_user = db.scalar(
                 select(User).where(
@@ -1453,10 +1630,11 @@ def deactivate_member(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
 
     old_snapshot = _serialize_member(member)
-    member.membership_status = "inactive"
-
     revoke_access = True if payload is None else payload.revoke_user_access
     reason = payload.reason.strip() if payload and payload.reason else None
+
+    member.membership_status = "inactive"
+    member.inactive_reason = reason
 
     if revoke_access and member.user_id is not None:
         linked_user = db.scalar(
@@ -1564,7 +1742,11 @@ def bulk_send_member_invites(
             failed_results.append(
                 {
                     "member_id": str(mid),
-                    "member_name": f"{member.first_name} {member.last_name}".strip(),
+                    "member_name": _format_full_name(
+                        member.first_name,
+                        getattr(member, "other_names", None),
+                        member.last_name,
+                    ),
                     "reason": "Account conflict with existing user email/phone",
                 }
             )
@@ -1572,7 +1754,11 @@ def bulk_send_member_invites(
             failed_results.append(
                 {
                     "member_id": str(mid),
-                    "member_name": f"{member.first_name} {member.last_name}".strip(),
+                    "member_name": _format_full_name(
+                        member.first_name,
+                        getattr(member, "other_names", None),
+                        member.last_name,
+                    ),
                     "reason": str(exc),
                 }
             )

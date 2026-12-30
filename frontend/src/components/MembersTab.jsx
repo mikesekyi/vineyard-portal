@@ -1,5 +1,75 @@
 import React, { useMemo, useState } from "react";
 
+const COUNTRY_CODE_OPTIONS = [
+  // Primary / Regional
+  { code: "+233", label: "GH (+233)" },
+  { code: "+234", label: "NG (+234)" },
+  { code: "+254", label: "KE (+254)" },
+  { code: "+27", label: "ZA (+27)" },
+  { code: "+225", label: "CI (+225)" },
+  { code: "+228", label: "TG (+228)" },
+  { code: "+229", label: "BJ (+229)" },
+  { code: "+226", label: "BF (+226)" },
+  { code: "+221", label: "SN (+221)" },
+  { code: "+237", label: "CM (+237)" },
+  { code: "+255", label: "TZ (+255)" },
+  { code: "+256", label: "UG (+256)" },
+  { code: "+250", label: "RW (+250)" },
+  { code: "+231", label: "LR (+231)" },
+  { code: "+232", label: "SL (+232)" },
+  { code: "+220", label: "GM (+220)" },
+  { code: "+20", label: "EG (+20)" },
+  { code: "+212", label: "MA (+212)" },
+  // Diaspora & International
+  { code: "+44", label: "UK (+44)" },
+  { code: "+1", label: "US/CA (+1)" },
+  { code: "+49", label: "DE (+49)" },
+  { code: "+33", label: "FR (+33)" },
+  { code: "+39", label: "IT (+39)" },
+  { code: "+34", label: "ES (+34)" },
+  { code: "+351", label: "PT (+351)" },
+  { code: "+31", label: "NL (+31)" },
+  { code: "+32", label: "BE (+32)" },
+  { code: "+41", label: "CH (+41)" },
+  { code: "+353", label: "IE (+353)" },
+  { code: "+46", label: "SE (+46)" },
+  { code: "+47", label: "NO (+47)" },
+  { code: "+45", label: "DK (+45)" },
+  { code: "+48", label: "PL (+48)" },
+  { code: "+61", label: "AU (+61)" },
+  { code: "+64", label: "NZ (+64)" },
+  { code: "+971", label: "AE (+971)" },
+  { code: "+966", label: "SA (+966)" },
+  { code: "+91", label: "IN (+91)" },
+  { code: "+86", label: "CN (+86)" },
+  { code: "+81", label: "JP (+81)" },
+  { code: "+82", label: "KR (+82)" },
+  { code: "+55", label: "BR (+55)" },
+];
+
+function buildCountryCodeOptions(currentCode) {
+  const normalized = String(currentCode || "").trim();
+  if (!normalized) return COUNTRY_CODE_OPTIONS;
+  const exists = COUNTRY_CODE_OPTIONS.some((opt) => opt.code === normalized);
+  if (exists) return COUNTRY_CODE_OPTIONS;
+  return [{ code: normalized, label: `Other (${normalized})` }, ...COUNTRY_CODE_OPTIONS];
+}
+
+function formatMemberFullName(member) {
+  if (!member) return "";
+  return [member.first_name, member.other_names, member.last_name]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+function formatMemberPhone(countryCode, phone) {
+  const num = String(phone || "").trim();
+  if (!num) return "—";
+  const cc = String(countryCode || "+233").trim();
+  return cc ? `${cc} ${num}` : num;
+}
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -13,6 +83,10 @@ function formatDateTimeShort(value) {
   if (!value) return "—";
   const str = String(value);
   return str.includes("T") ? str.slice(0, 16).replace("T", " ") : str;
+}
+
+function isMemberInactive(member) {
+  return String(member?.membership_status || "active").toLowerCase() === "inactive";
 }
 
 function resolveMemberInviteMeta(member, users = [], inviteLinks = {}) {
@@ -151,8 +225,9 @@ export default function MembersTab({
   const [localImportedFileName, setLocalImportedFileName] = useState("");
   const [localImporting, setLocalImporting] = useState(false);
 
-  // Bulk selection state
+  // Bulk selection & single-invite loading state
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
+  const [sendingInviteMemberId, setSendingInviteMemberId] = useState("");
   const [sendingBulkInvites, setSendingBulkInvites] = useState(false);
   const [sharingBulkInvites, setSharingBulkInvites] = useState(false);
   const [bulkInviteFeedback, setBulkInviteFeedback] = useState(null);
@@ -178,6 +253,16 @@ export default function MembersTab({
       await onSubmitImportMembers(e);
     } finally {
       setLocalImporting(false);
+    }
+  }
+
+  async function handleSingleInviteClick(member) {
+    if (!member || typeof onGenerateInviteLink !== "function" || sendingInviteMemberId) return;
+    setSendingInviteMemberId(String(member.id));
+    try {
+      await onGenerateInviteLink(member);
+    } finally {
+      setSendingInviteMemberId("");
     }
   }
 
@@ -219,11 +304,13 @@ export default function MembersTab({
         return false;
       }
       if (!q) return true;
-      const fullName = `${member.first_name || ""} ${member.last_name || ""}`.toLowerCase();
+      const fullName = formatMemberFullName(member).toLowerCase();
+      const formattedPhone = formatMemberPhone(member.country_code, member.phone).toLowerCase();
       return (
         fullName.includes(q) ||
         String(member.email || "").toLowerCase().includes(q) ||
-        String(member.phone || "").toLowerCase().includes(q)
+        String(member.phone || "").toLowerCase().includes(q) ||
+        formattedPhone.includes(q)
       );
     });
   }, [inviteRows, inviteStatusFilter, inviteSearch]);
@@ -304,13 +391,21 @@ export default function MembersTab({
         for (const idStr of selectedMemberIds) {
           const memberObj = (members || []).find((m) => String(m.id) === idStr);
           if (!memberObj) continue;
+          if (isMemberInactive(memberObj)) {
+            errors.push({
+              member_id: idStr,
+              member_name: formatMemberFullName(memberObj),
+              reason: "Member is inactive",
+            });
+            continue;
+          }
           try {
             await onGenerateInviteLink(memberObj);
             sentCount += 1;
           } catch (err) {
             errors.push({
               member_id: idStr,
-              member_name: `${memberObj.first_name || ""} ${memberObj.last_name || ""}`.trim(),
+              member_name: formatMemberFullName(memberObj),
               reason: err?.message || "Failed to send invite",
             });
           }
@@ -355,9 +450,7 @@ export default function MembersTab({
 
       const lines = selectedMemberIds.map((idStr) => {
         const m = (members || []).find((item) => String(item.id) === idStr);
-        const name = m
-          ? `${m.first_name || ""} ${m.last_name || ""}`.trim() || m.full_name || "Member"
-          : idStr;
+        const name = m ? formatMemberFullName(m) || m.full_name || "Member" : idStr;
         const url = memberInviteLinks?.[idStr] || m?.invite_url || "";
         return url ? `${name}: ${url}` : `${name}: (invite pending)`;
       });
@@ -409,7 +502,7 @@ export default function MembersTab({
     return printPoolMembers.filter((m) => {
       const hasQr = Boolean(m?.qr_payload || m?.qr_token);
       if (!hasQr) return false;
-      if (bulkActiveOnly && String(m?.membership_status || "active").toLowerCase() !== "active") {
+      if (bulkActiveOnly && isMemberInactive(m)) {
         return false;
       }
       return true;
@@ -438,12 +531,27 @@ export default function MembersTab({
     ? resolveMemberInviteMeta(viewedMember, users, memberInviteLinks)
     : null;
 
+  const viewedIsInactive = viewedMember ? isMemberInactive(viewedMember) : false;
+
   const lockedBranchId = isBranchScopedUser && scopedBranchId ? String(scopedBranchId) : "";
   const lockedBranchDisplayName = lockedBranchId
     ? branchNameById?.[lockedBranchId] ||
       (branches || []).find((b) => String(b.id) === lockedBranchId)?.name ||
       lockedBranchId
     : "";
+
+  const memberCountryOptions = useMemo(
+    () => buildCountryCodeOptions(memberForm?.country_code),
+    [memberForm?.country_code]
+  );
+
+  const emergencyCountryOptions = useMemo(
+    () =>
+      buildCountryCodeOptions(
+        memberForm?.emergency_contact_country_code || memberForm?.country_code || "+233"
+      ),
+    [memberForm?.emergency_contact_country_code, memberForm?.country_code]
+  );
 
   function handleFamilyRoleChange(nextRole) {
     const normalized = nextRole;
@@ -483,12 +591,13 @@ export default function MembersTab({
       return;
     }
 
-    if (
-      bulkPrintScope === "selected" &&
-      typeof onBulkPrintMemberPasses === "function" &&
-      bulkActiveOnly
-    ) {
-      // Also allow the shared utility if caller overrides; otherwise generate the packed ID sheet below.
+    if (typeof onBulkPrintMemberPasses === "function") {
+      onBulkPrintMemberPasses(printableMembers, {
+        cardsPerSheet: Number(cardsPerSheet) === 8 ? 8 : 10,
+        activeOnly: bulkActiveOnly,
+      });
+      setBulkPrintModalOpen(false);
+      return;
     }
 
     const perPage = Number(cardsPerSheet) === 8 ? 8 : 10;
@@ -504,8 +613,7 @@ export default function MembersTab({
       .map((pageMembers, pageIdx) => {
         const cardsHtml = pageMembers
           .map((m) => {
-            const fullName =
-              `${m.first_name || ""} ${m.last_name || ""}`.trim() || "Church Member";
+            const fullName = formatMemberFullName(m) || "Church Member";
             const qrPayload =
               m.qr_payload || (m.qr_token ? `VY-MEM:${m.id}:${m.qr_token}` : "");
             const branchLabel = branchNameById?.[String(m.branch_id)] || "Main Branch";
@@ -778,7 +886,7 @@ export default function MembersTab({
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Members & Directory</h2>
+          <h2 className="text-xl font-bold text-slate-900">Members &amp; Directory</h2>
           <p className="text-sm text-slate-600">
             Member directory (A–Z) and portal invite / password-activation tracking.
           </p>
@@ -1132,20 +1240,31 @@ export default function MembersTab({
                 ) : (
                   filteredInviteRows.map(({ member, invite }) => {
                     const idStr = String(member.id);
+                    const inactive = isMemberInactive(member);
+                    const isSending = sendingInviteMemberId === idStr;
                     const badge =
                       INVITE_STATUS_BADGES[invite.status] || INVITE_STATUS_BADGES.no_account;
-                    const fullName =
-                      `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Member";
+                    const fullName = formatMemberFullName(member) || "Member";
                     const link = memberInviteLinks?.[idStr] || member.invite_url || "";
                     const lastActivity =
                       invite.acceptedAt || invite.invitedAt || invite.expiresAt;
+                    const displayPhone = member.phone
+                      ? formatMemberPhone(member.country_code, member.phone)
+                      : "";
 
                     return (
                       <tr key={idStr} className="hover:bg-slate-50/80">
                         <td className="py-2 px-3.5 border-r border-slate-100">
-                          <div className="font-medium text-slate-900">{fullName}</div>
+                          <div className="font-medium text-slate-900">
+                            {fullName}
+                            {inactive && (
+                              <span className="ml-2 inline-block text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                Inactive
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-slate-500">
-                            {member.email || member.phone || "No contact"}
+                            {member.email || displayPhone || "No contact"}
                           </div>
                         </td>
                         <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
@@ -1169,7 +1288,7 @@ export default function MembersTab({
                           {formatDateTimeShort(lastActivity)}
                         </td>
                         <td className="py-2 px-3.5 text-right whitespace-nowrap space-x-2">
-                          {link && (
+                          {link && !inactive && (
                             <button
                               type="button"
                               onClick={() => onCopyText?.(link, "Invite link")}
@@ -1178,13 +1297,18 @@ export default function MembersTab({
                               Copy Link
                             </button>
                           )}
-                          {canWriteMembers && invite.status !== "activated" && (
+                          {canWriteMembers && !inactive && invite.status !== "activated" && (
                             <button
                               type="button"
-                              onClick={() => onGenerateInviteLink?.(member)}
-                              className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                              disabled={isSending}
+                              onClick={() => handleSingleInviteClick(member)}
+                              className="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
                             >
-                              {invite.status === "no_account" ? "Send Invite" : "Resend"}
+                              {isSending
+                                ? "Sending..."
+                                : invite.status === "no_account"
+                                ? "Send Invite"
+                                : "Resend"}
                             </button>
                           )}
                           <button
@@ -1232,7 +1356,7 @@ export default function MembersTab({
               </div>
             ) : (
               members.map((m) => {
-                const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
+                const fullName = formatMemberFullName(m);
                 const branchLabel = branchNameById[String(m.branch_id)] || "—";
                 const isChecked = selectedIdSet.has(String(m.id));
                 const inviteMeta = resolveMemberInviteMeta(m, users, memberInviteLinks);
@@ -1266,7 +1390,7 @@ export default function MembersTab({
                       <div className="flex flex-col items-end gap-1 shrink-0">
                         <span
                           className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded capitalize ${
-                            m.membership_status === "inactive"
+                            isMemberInactive(m)
                               ? "bg-amber-100 text-amber-800"
                               : "bg-emerald-100 text-emerald-800"
                           }`}
@@ -1284,7 +1408,9 @@ export default function MembersTab({
                     <div className="grid grid-cols-1 gap-1 text-xs text-slate-700 pt-1 border-t border-slate-100">
                       <div>
                         <span className="text-slate-500">Phone: </span>
-                        <span className="font-medium">{m.phone || "—"}</span>
+                        <span className="font-medium">
+                          {formatMemberPhone(m.country_code, m.phone)}
+                        </span>
                       </div>
                       {m.email && (
                         <div className="truncate">
@@ -1306,7 +1432,7 @@ export default function MembersTab({
                         onClick={() => onViewMemberDetails(m)}
                         className="w-full py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-semibold hover:bg-slate-100"
                       >
-                        View Details & Actions
+                        View Details &amp; Actions
                       </button>
                     </div>
                   </div>
@@ -1364,7 +1490,7 @@ export default function MembersTab({
                   </tr>
                 ) : (
                   members.map((m) => {
-                    const fullName = `${m.first_name || ""} ${m.last_name || ""}`.trim();
+                    const fullName = formatMemberFullName(m);
                     const isChecked = selectedIdSet.has(String(m.id));
                     const inviteMeta = resolveMemberInviteMeta(m, users, memberInviteLinks);
                     const badge =
@@ -1389,11 +1515,11 @@ export default function MembersTab({
                             />
                           </td>
                         )}
-                        <td className="py-2 px-3.5 border-r border-slate-100 font-medium text-slate-900 whitespace-nowrap max-w-[200px] truncate">
+                        <td className="py-2 px-3.5 border-r border-slate-100 font-medium text-slate-900 whitespace-nowrap max-w-[240px] truncate">
                           {fullName}
                         </td>
                         <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap">
-                          {m.phone || "—"}
+                          {formatMemberPhone(m.country_code, m.phone)}
                         </td>
                         <td className="py-2 px-3.5 border-r border-slate-100 text-slate-600 whitespace-nowrap max-w-[210px] truncate">
                           {m.email || "—"}
@@ -1410,13 +1536,13 @@ export default function MembersTab({
                         </td>
                         <td className="py-2 px-3.5 border-r border-slate-100 whitespace-nowrap">
                           <span
-                            className={`inline-block text-xs font-medium px-2 py-0.5 rounded ${
-                              m.membership_status === "inactive"
+                            className={`inline-block text-xs font-medium px-2 py-0.5 rounded capitalize ${
+                              isMemberInactive(m)
                                 ? "bg-amber-100 text-amber-800"
                                 : "bg-emerald-100 text-emerald-800"
                             }`}
                           >
-                            {m.membership_status}
+                            {m.membership_status || "active"}
                           </span>
                         </td>
                         <td className="py-2 px-3.5 text-right whitespace-nowrap">
@@ -1552,9 +1678,9 @@ export default function MembersTab({
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  {viewedMember.first_name} {viewedMember.last_name}
+                  {formatMemberFullName(viewedMember)}
                 </h3>
-                <p className="text-xs text-slate-500">Member Details & Vital Information</p>
+                <p className="text-xs text-slate-500">Member Details &amp; Vital Information</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {canViewAllContributions && (
@@ -1575,18 +1701,20 @@ export default function MembersTab({
                     Print QR Pass
                   </button>
                 )}
-                {canWriteMembers && (
+                {canWriteMembers && !viewedIsInactive && (
                   <button
                     type="button"
-                    onClick={() => onGenerateInviteLink(viewedMember)}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-medium hover:bg-slate-100"
+                    disabled={sendingInviteMemberId === String(viewedMember.id)}
+                    onClick={() => handleSingleInviteClick(viewedMember)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-xs font-medium hover:bg-slate-100 disabled:opacity-50"
                   >
-                    Resend Invite Link
+                    {sendingInviteMemberId === String(viewedMember.id)
+                      ? "Sending..."
+                      : "Resend Invite Link"}
                   </button>
                 )}
                 {canWriteMembers &&
-                  (String(viewedMember.membership_status || "active").toLowerCase() ===
-                  "inactive" ? (
+                  (viewedIsInactive ? (
                     <button
                       type="button"
                       disabled={String(reactivatingMemberId) === String(viewedMember.id)}
@@ -1637,7 +1765,7 @@ export default function MembersTab({
               <div>
                 <span className="text-xs text-slate-500 block">Phone</span>
                 <span className="font-medium text-slate-900">
-                  {viewedMember.phone || "—"}
+                  {formatMemberPhone(viewedMember.country_code, viewedMember.phone)}
                 </span>
               </div>
               <div>
@@ -1648,7 +1776,7 @@ export default function MembersTab({
               </div>
               <div>
                 <span className="text-xs text-slate-500 block">Gender</span>
-                <span className="font-medium text-slate-900">
+                <span className="font-medium text-slate-900 capitalize">
                   {viewedMember.gender || "—"}
                 </span>
               </div>
@@ -1660,7 +1788,7 @@ export default function MembersTab({
               </div>
               <div>
                 <span className="text-xs text-slate-500 block">Membership Status</span>
-                <span className="font-medium text-slate-900">
+                <span className="font-medium text-slate-900 capitalize">
                   {viewedMember.membership_status || "active"}
                 </span>
               </div>
@@ -1727,6 +1855,26 @@ export default function MembersTab({
                   {viewedMember.address || "—"}
                 </span>
               </div>
+
+              {/* Emergency Contact Details */}
+              <div className="sm:col-span-2 md:col-span-3 rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <span className="text-xs text-slate-500 block">Emergency Contact Name</span>
+                  <span className="font-medium text-slate-900">
+                    {viewedMember.emergency_contact_name || "—"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-xs text-slate-500 block">Emergency Contact Phone</span>
+                  <span className="font-medium text-slate-900">
+                    {formatMemberPhone(
+                      viewedMember.emergency_contact_country_code,
+                      viewedMember.emergency_contact_phone
+                    )}
+                  </span>
+                </div>
+              </div>
+
               <div className="sm:col-span-2 md:col-span-3 space-y-1.5">
                 <span className="text-xs text-slate-500 block">Departments</span>
                 {(viewedMemberDepts || []).length > 0 ? (
@@ -1767,7 +1915,7 @@ export default function MembersTab({
               <div className="sm:col-span-2 md:col-span-3 pt-2 border-t border-slate-100 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-900">
-                    Family & Dependents ({relatedFamilyMembers.length})
+                    Family &amp; Dependents ({relatedFamilyMembers.length})
                   </span>
                 </div>
                 {relatedFamilyMembers.length === 0 ? (
@@ -1779,9 +1927,7 @@ export default function MembersTab({
                 ) : (
                   <div className="divide-y divide-slate-100 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3">
                     {relatedFamilyMembers.map((rel) => {
-                      const relName =
-                        rel.full_name ||
-                        `${rel.first_name || ""} ${rel.last_name || ""}`.trim();
+                      const relName = rel.full_name || formatMemberFullName(rel);
                       const fullMemberObj =
                         (members || []).find((m) => String(m.id) === String(rel.id)) || rel;
                       return (
@@ -1823,7 +1969,7 @@ export default function MembersTab({
                       viewedMember.qr_payload ||
                         `VY-MEM:${viewedMember.id}:${viewedMember.qr_token}`
                     )}`}
-                    alt={`QR pass for ${viewedMember.first_name} ${viewedMember.last_name}`}
+                    alt={`QR pass for ${formatMemberFullName(viewedMember)}`}
                     className="w-36 h-36 rounded-lg border border-slate-200 bg-white p-1.5 shrink-0"
                   />
                 )}
@@ -1967,8 +2113,9 @@ export default function MembersTab({
 
             <div>
               <label className="block text-xs font-medium text-slate-700">
-                CSV Rows (first_name, last_name, phone, email, gender, date_of_birth, address,
-                membership_status, branch_name, family_name, family_role)
+                CSV Rows (first_name, other_names, last_name, country_code, phone, email, gender,
+                date_of_birth, address, emergency_contact_name, emergency_contact_country_code,
+                emergency_contact_phone, membership_status, branch_name, family_name, family_role)
               </label>
               <textarea
                 rows={6}
@@ -1976,7 +2123,7 @@ export default function MembersTab({
                 disabled={isImporting}
                 value={importCsvText}
                 onChange={(e) => onChangeImportCsvText(e.target.value)}
-                placeholder="first_name,last_name,phone,email,gender,date_of_birth,address,membership_status,branch_name,family_name,family_role"
+                placeholder="first_name,other_names,last_name,country_code,phone,email,gender,date_of_birth,address,emergency_contact_name,emergency_contact_country_code,emergency_contact_phone,membership_status,branch_name,family_name,family_role"
                 className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono bg-white disabled:bg-slate-50"
               />
             </div>
@@ -1989,7 +2136,7 @@ export default function MembersTab({
                 onChange={(e) => onChangeImportCreateInvites(e.target.checked)}
               />
               <span>
-                Create member portal accounts & send/generate invite links (skips child/dependent
+                Create member portal accounts &amp; send/generate invite links (skips child/dependent
                 roles)
               </span>
             </label>
@@ -2054,7 +2201,7 @@ export default function MembersTab({
               <p className="text-xs text-slate-600 mt-1">
                 Member:{" "}
                 <span className="font-semibold text-slate-900">
-                  {inactiveTargetMember.first_name} {inactiveTargetMember.last_name}
+                  {formatMemberFullName(inactiveTargetMember)}
                 </span>
               </p>
             </div>
@@ -2120,10 +2267,24 @@ export default function MembersTab({
                 <input
                   type="text"
                   required
-                  value={memberForm.first_name}
+                  value={memberForm.first_name || ""}
                   onChange={(e) =>
                     onChangeMemberForm((p) => ({ ...p, first_name: e.target.value }))
                   }
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Other Names (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={memberForm.other_names || ""}
+                  onChange={(e) =>
+                    onChangeMemberForm((p) => ({ ...p, other_names: e.target.value }))
+                  }
+                  placeholder="Middle / other names"
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
@@ -2132,13 +2293,16 @@ export default function MembersTab({
                 <input
                   type="text"
                   required
-                  value={memberForm.last_name}
+                  value={memberForm.last_name || ""}
                   onChange={(e) =>
                     onChangeMemberForm((p) => ({ ...p, last_name: e.target.value }))
                   }
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {lockedBranchId ? (
                 <div>
                   <label className="block text-xs font-medium text-slate-700">Branch</label>
@@ -2155,7 +2319,7 @@ export default function MembersTab({
                   <label className="block text-xs font-medium text-slate-700">Branch</label>
                   <select
                     required
-                    value={memberForm.branch_id}
+                    value={memberForm.branch_id || ""}
                     onChange={(e) =>
                       onChangeMemberForm((p) => ({ ...p, branch_id: e.target.value }))
                     }
@@ -2169,27 +2333,68 @@ export default function MembersTab({
                   </select>
                 </div>
               )}
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700">
                   Phone (Optional)
                 </label>
-                <input
-                  type="text"
-                  value={memberForm.phone}
-                  onChange={(e) => onChangeMemberForm((p) => ({ ...p, phone: e.target.value }))}
-                  placeholder="Optional"
-                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
-                />
+                <div className="mt-1 flex gap-1.5">
+                  <select
+                    aria-label="Country code"
+                    value={memberForm.country_code || "+233"}
+                    onChange={(e) =>
+                      onChangeMemberForm((p) => ({ ...p, country_code: e.target.value }))
+                    }
+                    className="w-28 shrink-0 border border-slate-200 rounded-lg px-2 py-2 text-sm bg-white"
+                  >
+                    {memberCountryOptions.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="tel"
+                    value={memberForm.phone || ""}
+                    onChange={(e) => onChangeMemberForm((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="240000000"
+                    className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
               </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700">Email</label>
                 <input
                   type="email"
-                  value={memberForm.email}
+                  value={memberForm.email || ""}
                   onChange={(e) => onChangeMemberForm((p) => ({ ...p, email: e.target.value }))}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Gender</label>
+                <select
+                  value={memberForm.gender || ""}
+                  onChange={(e) => onChangeMemberForm((p) => ({ ...p, gender: e.target.value }))}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Select gender</option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Date of Birth</label>
+                <input
+                  type="date"
+                  value={memberForm.date_of_birth || ""}
+                  onChange={(e) =>
+                    onChangeMemberForm((p) => ({ ...p, date_of_birth: e.target.value }))
+                  }
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
@@ -2198,10 +2403,15 @@ export default function MembersTab({
                   Membership Status
                 </label>
                 <select
-                  value={memberForm.membership_status}
-                  onChange={(e) =>
-                    onChangeMemberForm((p) => ({ ...p, membership_status: e.target.value }))
-                  }
+                  value={memberForm.membership_status || "active"}
+                  onChange={(e) => {
+                    const nextStatus = e.target.value;
+                    onChangeMemberForm((p) => ({
+                      ...p,
+                      membership_status: nextStatus,
+                      inactive_reason: nextStatus === "active" ? "" : p.inactive_reason || "",
+                    }));
+                  }}
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
                   <option value="active">Active</option>
@@ -2217,7 +2427,7 @@ export default function MembersTab({
                 </label>
                 <input
                   type="text"
-                  value={memberForm.inactive_reason}
+                  value={memberForm.inactive_reason || ""}
                   onChange={(e) =>
                     onChangeMemberForm((p) => ({ ...p, inactive_reason: e.target.value }))
                   }
@@ -2226,6 +2436,67 @@ export default function MembersTab({
                 />
               </div>
             )}
+
+            {/* Emergency Contact */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Emergency Contact Name (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={memberForm.emergency_contact_name || ""}
+                  onChange={(e) =>
+                    onChangeMemberForm((p) => ({
+                      ...p,
+                      emergency_contact_name: e.target.value,
+                    }))
+                  }
+                  placeholder="e.g., Ama Mensah (Spouse)"
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Emergency Contact Phone (Optional)
+                </label>
+                <div className="mt-1 flex gap-1.5">
+                  <select
+                    aria-label="Emergency contact country code"
+                    value={
+                      memberForm.emergency_contact_country_code ||
+                      memberForm.country_code ||
+                      "+233"
+                    }
+                    onChange={(e) =>
+                      onChangeMemberForm((p) => ({
+                        ...p,
+                        emergency_contact_country_code: e.target.value,
+                      }))
+                    }
+                    className="w-28 shrink-0 border border-slate-200 rounded-lg px-2 py-2 text-sm bg-white"
+                  >
+                    {emergencyCountryOptions.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="tel"
+                    value={memberForm.emergency_contact_phone || ""}
+                    onChange={(e) =>
+                      onChangeMemberForm((p) => ({
+                        ...p,
+                        emergency_contact_phone: e.target.value,
+                      }))
+                    }
+                    placeholder="209876543"
+                    className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+              </div>
+            </div>
 
             {/* Family Group & Household Role */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200/80">
@@ -2287,27 +2558,16 @@ export default function MembersTab({
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Gender</label>
-                <select
-                  value={memberForm.gender}
-                  onChange={(e) => onChangeMemberForm((p) => ({ ...p, gender: e.target.value }))}
-                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
-                >
-                  <option value="">Select gender</option>
-                  <option value="male">Male</option>
-                  <option value="female">Female</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Date of Birth</label>
+                <label className="block text-xs font-medium text-slate-700">
+                  Residential Address
+                </label>
                 <input
-                  type="date"
-                  value={memberForm.date_of_birth}
-                  onChange={(e) =>
-                    onChangeMemberForm((p) => ({ ...p, date_of_birth: e.target.value }))
-                  }
+                  type="text"
+                  value={memberForm.address || ""}
+                  onChange={(e) => onChangeMemberForm((p) => ({ ...p, address: e.target.value }))}
+                  placeholder="Street, house/GPS, suburb, city"
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
@@ -2316,7 +2576,7 @@ export default function MembersTab({
                   Link User Account (Optional)
                 </label>
                 <select
-                  value={memberForm.user_id}
+                  value={memberForm.user_id || ""}
                   onChange={(e) => onChangeMemberForm((p) => ({ ...p, user_id: e.target.value }))}
                   className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
@@ -2328,19 +2588,6 @@ export default function MembersTab({
                   ))}
                 </select>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700">
-                Residential Address
-              </label>
-              <input
-                type="text"
-                value={memberForm.address}
-                onChange={(e) => onChangeMemberForm((p) => ({ ...p, address: e.target.value }))}
-                placeholder="Street, house/GPS, suburb, city"
-                className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
-              />
             </div>
 
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2">

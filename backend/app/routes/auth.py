@@ -130,6 +130,20 @@ def _generate_numeric_otp(length: int = 6) -> str:
     return f"{secrets.randbelow(upper):0{length}d}"
 
 
+def _get_global_role(db: Session, *role_names: str) -> Optional[Role]:
+    for role_name in role_names:
+        role = db.scalar(
+            select(Role).where(Role.name == role_name, Role.church_id.is_(None))
+        )
+        if role is not None:
+            return role
+    for role_name in role_names:
+        role = db.scalar(select(Role).where(Role.name == role_name))
+        if role is not None:
+            return role
+    return None
+
+
 def create_member_invite_link(
     db: Session,
     *,
@@ -138,13 +152,26 @@ def create_member_invite_link(
     member_id: uuid.UUID,
     expires_hours: int = 48,
 ) -> str:
+    now = datetime.now(timezone.utc)
+    existing_invites = db.scalars(
+        select(MemberInvite).where(
+            MemberInvite.church_id == church_id,
+            MemberInvite.user_id == user_id,
+            MemberInvite.member_id == member_id,
+            MemberInvite.used_at.is_(None),
+            MemberInvite.expires_at > now,
+        )
+    ).all()
+    for old_invite in existing_invites:
+        old_invite.expires_at = now
+
     raw_token = secrets.token_urlsafe(32)
     invite = MemberInvite(
         church_id=church_id,
         user_id=user_id,
         member_id=member_id,
         token_hash=_hash_invite_token(raw_token),
-        expires_at=datetime.now(timezone.utc) + timedelta(hours=expires_hours),
+        expires_at=now + timedelta(hours=expires_hours),
     )
     db.add(invite)
     db.flush()
@@ -499,7 +526,7 @@ def member_self_signup(payload: MemberSelfSignupRequest, db: Session = Depends(g
             detail="An account with this email or phone already exists in this church",
         )
 
-    member_role = db.scalar(select(Role).where(Role.name == "member"))
+    member_role = _get_global_role(db, "member")
     if member_role is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -621,9 +648,7 @@ def signup_church(
         ],
     )
 
-    admin_role = db.scalar(
-        select(Role).where(Role.name.in_(["church_admin", "super_admin"]))
-    )
+    admin_role = _get_global_role(db, "church_admin", "super_admin")
     if admin_role is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

@@ -104,17 +104,31 @@ class Member(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     family_role: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     first_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    other_names: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    country_code: Mapped[str] = mapped_column(
+        String(8),
+        nullable=False,
+        default="+233",
+        server_default="+233",
+    )
     phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     gender: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     date_of_birth: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    emergency_contact_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    emergency_contact_country_code: Mapped[Optional[str]] = mapped_column(
+        String(8),
+        nullable=True,
+        default="+233",
+    )
+    emergency_contact_phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     membership_status: Mapped[str] = mapped_column(String(50), nullable=False, default="active")
+    inactive_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     qr_token: Mapped[str] = mapped_column(
         String(128),
         nullable=False,
-        unique=True,
         index=True,
         default=lambda: secrets.token_urlsafe(12),
     )

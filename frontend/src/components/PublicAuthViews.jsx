@@ -250,7 +250,7 @@ export default function PublicAuthViews({
   const [signupSubmitting, setSignupSubmitting] = useState(false);
   const [passkeyLoading, setPasskeyLoading] = useState(false);
 
-  // Forgot & Reset Password state (Brevo link token OR Arkesel SMS OTP)
+  // Forgot & Reset Password state (Email link token OR Arkesel SMS OTP)
   const [forgotIdentifier, setForgotIdentifier] = useState("");
   const [forgotChannel, setForgotChannel] = useState("auto"); // "auto" | "email" | "sms"
   const [forgotChurchSlug, setForgotChurchSlug] = useState(initialSlug);
@@ -508,7 +508,9 @@ export default function PublicAuthViews({
       completeLoginWithData(verifyData);
     } catch (err) {
       if (err?.name === "NotAllowedError") {
-        setAuthError("Biometric prompt was canceled or timed out. You can try again or sign in with password.");
+        setAuthError(
+          "Biometric prompt was canceled or timed out. You can try again or sign in with password."
+        );
       } else {
         setAuthError(err?.message || "Passkey sign-in failed.");
       }
@@ -862,7 +864,7 @@ export default function PublicAuthViews({
                     href={safeInviteUrl}
                     className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
                   >
-                    Set Password & Open Profile
+                    Set Password &amp; Open Profile
                   </a>
                 )}
                 <button
@@ -1537,7 +1539,10 @@ export default function PublicAuthViews({
               <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-xs">
                 <button
                   type="button"
-                  onClick={() => setResetMethod("sms")}
+                  onClick={() => {
+                    setResetMethod("sms");
+                    setAuthError("");
+                  }}
                   className={`rounded-md py-1.5 font-medium ${
                     resetMethod === "sms"
                       ? "bg-white text-slate-900 shadow-sm"
@@ -1548,7 +1553,10 @@ export default function PublicAuthViews({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setResetMethod("token")}
+                  onClick={() => {
+                    setResetMethod("token");
+                    setAuthError("");
+                  }}
                   className={`rounded-md py-1.5 font-medium ${
                     resetMethod === "token"
                       ? "bg-white text-slate-900 shadow-sm"
