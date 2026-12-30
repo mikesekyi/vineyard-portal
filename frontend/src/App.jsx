@@ -998,23 +998,6 @@ export default function App() {
     );
   }
 
-  const fetchAnnouncements = useCallback(
-    async (cat = categoryFilter, scope = announcementScopeFilter) => {
-      const cleanCat = cat || "all";
-      const cleanScope = scope || "all";
-      if (cleanScope && cleanScope !== "all") {
-        const qs = `?category=${encodeURIComponent(cleanCat)}&scope=${encodeURIComponent(cleanScope)}`;
-        const scopedRows = await apiFetch(`/api/announcements${qs}`).catch(() => null);
-        if (Array.isArray(scopedRows)) return scopedRows;
-      }
-      const fallbackRows = await apiFetch(
-        `/api/announcements?category=${encodeURIComponent(cleanCat)}`
-      ).catch(() => []);
-      return Array.isArray(fallbackRows) ? fallbackRows : [];
-    },
-    [apiFetch, categoryFilter, announcementScopeFilter]
-  );
-
   const clearSessionState = useCallback(async ({ notice = "" } = {}) => {
     try {
       await fetch(`${API_BASE}/api/auth/logout`, {
@@ -1160,6 +1143,23 @@ export default function App() {
       return data;
     },
     [token, clearSessionState, getFreshAccessToken]
+  );
+
+  const fetchAnnouncements = useCallback(
+    async (cat = categoryFilter, scope = announcementScopeFilter) => {
+      const cleanCat = cat || "all";
+      const cleanScope = scope || "all";
+      if (cleanScope && cleanScope !== "all") {
+        const qs = `?category=${encodeURIComponent(cleanCat)}&scope=${encodeURIComponent(cleanScope)}`;
+        const scopedRows = await apiFetch(`/api/announcements${qs}`).catch(() => null);
+        if (Array.isArray(scopedRows)) return scopedRows;
+      }
+      const fallbackRows = await apiFetch(
+        `/api/announcements?category=${encodeURIComponent(cleanCat)}`
+      ).catch(() => []);
+      return Array.isArray(fallbackRows) ? fallbackRows : [];
+    },
+    [apiFetch, categoryFilter, announcementScopeFilter]
   );
 
   useEffect(() => {
