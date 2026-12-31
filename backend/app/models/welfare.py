@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, ForeignKey, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.database.connection import Base
@@ -12,17 +12,19 @@ class WelfareReport(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     church_id = Column(UUID(as_uuid=True), ForeignKey("churches.id", ondelete="CASCADE"), nullable=False, index=True)
     branch_id = Column(UUID(as_uuid=True), ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, index=True)
-    department_id = Column(UUID(as_uuid=True), ForeignKey("departments.id", ondelete="CASCADE"), nullable=False, index=True)
+    department_id = Column(UUID(as_uuid=True), ForeignKey("departments.id", ondelete="CASCADE"), nullable=True, index=True)
     member_id = Column(UUID(as_uuid=True), ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)
 
-    wellbeing_status = Column(String(30), nullable=False, default="needs_support")  # okay | needs_support | urgent
-    category = Column(String(50), nullable=False, default="pastoral")  # health | financial | bereavement | pastoral | other
+    recipient_type = Column(String(30), nullable=False, default="welfare_officer", index=True)
+    escalated_from_hod = Column(Boolean, nullable=False, default=False, index=True)
+
+    wellbeing_status = Column(String(30), nullable=False, default="needs_support")
+    category = Column(String(50), nullable=False, default="pastoral")
     summary = Column(String(250), nullable=False)
     details = Column(Text, nullable=True)
 
-    # Escalation pipeline: hod -> welfare_admin -> church_admin -> resolved
     stage = Column(String(30), nullable=False, default="hod", index=True)
-    status = Column(String(30), nullable=False, default="open", index=True)  # open | escalated | resolved
+    status = Column(String(30), nullable=False, default="open", index=True)
 
     hod_notes = Column(Text, nullable=True)
     hod_reviewed_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -37,4 +39,9 @@ class WelfareReport(Base):
     church_admin_reviewed_at = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )

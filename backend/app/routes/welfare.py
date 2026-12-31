@@ -1,10 +1,10 @@
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
@@ -25,6 +25,12 @@ router = APIRouter(
     dependencies=[Depends(require_writable_church_subscription)],
 )
 
+GLOBAL_ADMIN_ROLES = {
+    "super_admin",
+    "church_admin",
+    "branch_admin",
+}
+
 WELFARE_OFFICER_ROLES = (
     "super_admin",
     "church_admin",
@@ -33,9 +39,15 @@ WELFARE_OFFICER_ROLES = (
     "welfare_officer",
 )
 
+WELFARE_ONLY_ROLES = {
+    "welfare_admin",
+    "welfare_officer",
+}
+
 DEPT_LEADER_ROLES = {"hod", "assistant_hod"}
 
 ALLOWED_CASE_STATUSES = {"open", "no_response", "closed"}
+ALLOWED_STAGES = {"hod", "welfare_officer", "escalated_welfare", "church_admin", "closed"}
 
 
 def _get_user_role_name(db: Session, user: User) -> str:
@@ -120,15 +132,53 @@ def _is_dept_leader_for_report(db: Session, user: User, report: WelfareReport) -
     return any(str(r.role or "").strip().lower() in DEPT_LEADER_ROLES for r in rows)
 
 
-def _enforce_case_update_permission(db: Session, user: User, report: WelfareReport) -> bool:
-    role_name = _get_user_role_name(db, user)
-    if role_name in WELFARE_OFFICER_ROLES:
-        _enforce_user_branch_access(db, user, report.branch_id)
-        return False
-
-    if _is_dept_leader_for_report(db, user, report):
-        _enforce_user_branch_access(db, user, report.branch_id)
+def _is_escalated_from_hod(report: WelfareReport) -> bool:
+    if bool(getattr(report, "escalated_from_hod", False)):
         return True
+    return str(getattr(report, "stage", "") or "").strip().lower() == "escalated_welfare"
+
+
+def _enforce_case_update_permission(
+    db: Session,
+    user: User,
+    report: WelfareReport,
+    *,
+    requesting_escalation: bool = False,
+) -> tuple[bool, bool]:
+    """
+    Returns (is_dept_hod_actor, is_read_only_hod_observer).
+    Raises 403 if the user is not allowed to mutate the case at its current stage.
+    """
+    role_name = _get_user_role_name(db, user)
+    stage = str(getattr(report, "stage", "") or "").strip().lower()
+    is_hod_for_dept = _is_dept_leader_for_report(db, user, report)
+
+    if role_name in GLOBAL_ADMIN_ROLES:
+        _enforce_user_branch_access(db, user, report.branch_id)
+        return False, False
+
+    if role_name in WELFARE_ONLY_ROLES:
+        _enforce_user_branch_access(db, user, report.branch_id)
+        if stage == "hod":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This report is currently with the Department HOD and has not been escalated to Welfare.",
+            )
+        return False, False
+
+    if is_hod_for_dept:
+        _enforce_user_branch_access(db, user, report.branch_id)
+        if stage == "hod":
+            return True, False
+        if _is_escalated_from_hod(report) and not requesting_escalation:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This report has been escalated to Welfare; HOD access is read-only for status tracking.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to modify this welfare report.",
+        )
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -157,12 +207,20 @@ def _append_feedback_log(existing_notes: str | None, feedback_text: str, actor_l
 
 
 class WelfareCreate(BaseModel):
-    department_id: UUID
+    recipient_type: Literal["hod", "welfare_officer"] = "welfare_officer"
+    department_id: UUID | None = None
+    branch_id: UUID | None = None
     member_id: UUID | None = None
     wellbeing_status: str = Field(default="needs_support", pattern="^(okay|needs_support|urgent)$")
     category: str = Field(default="pastoral", max_length=50)
     summary: str = Field(..., min_length=3, max_length=250)
     details: str | None = None
+
+    @model_validator(mode="after")
+    def validate_department_for_hod(self):
+        if self.recipient_type == "hod" and self.department_id is None:
+            raise ValueError("department_id is required when recipient_type is 'hod'.")
+        return self
 
 
 class WelfareReviewRequest(BaseModel):
@@ -173,6 +231,7 @@ class WelfareReviewRequest(BaseModel):
 
 class WelfareCaseUpdateRequest(BaseModel):
     take_up: bool = False
+    escalate_to_welfare: bool = False
     feedback: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=2000)
     status: str | None = Field(default=None, max_length=30)
@@ -183,6 +242,10 @@ def _serialize_welfare(
     member: Member | None = None,
     dept: Department | None = None,
 ) -> dict:
+    escalated_from_hod = _is_escalated_from_hod(w)
+    recipient_type = getattr(w, "recipient_type", None) or (
+        "hod" if str(w.stage or "").lower() == "hod" else "welfare_officer"
+    )
     return {
         "id": str(w.id),
         "church_id": str(w.church_id),
@@ -191,6 +254,8 @@ def _serialize_welfare(
         "department_name": dept.name if dept else None,
         "member_id": str(w.member_id) if w.member_id else None,
         "member_name": f"{member.first_name} {member.last_name}".strip() if member else None,
+        "recipient_type": recipient_type,
+        "escalated_from_hod": escalated_from_hod,
         "wellbeing_status": w.wellbeing_status,
         "category": w.category,
         "summary": w.summary,
@@ -220,25 +285,42 @@ def list_welfare_reports(
         q = q.filter(WelfareReport.branch_id == target_branch)
 
     role_name = _get_user_role_name(db, current_user)
-    if role_name not in WELFARE_OFFICER_ROLES:
+
+    if role_name in GLOBAL_ADMIN_ROLES:
+        pass
+    elif role_name in WELFARE_ONLY_ROLES:
+        # Welfare officers never see direct-to-HOD reports prior to escalation.
+        q = q.filter(WelfareReport.stage != "hod")
+    else:
         led_dept_ids = _get_led_department_ids(db, current_user)
         linked_member = _get_linked_member(db, current_user)
 
+        clauses = []
         if led_dept_ids:
-            if linked_member is not None:
-                q = q.filter(
-                    (WelfareReport.department_id.in_(led_dept_ids))
-                    | (WelfareReport.member_id == linked_member.id)
+            # HOD sees reports sent to HOD or escalated from HOD in their departments;
+            # direct-to-welfare reports are hidden from HOD.
+            hod_dept_clause = (WelfareReport.department_id.in_(led_dept_ids)) & (
+                WelfareReport.stage.in_(("hod", "escalated_welfare", "church_admin", "closed"))
+            )
+            if hasattr(WelfareReport, "escalated_from_hod"):
+                hod_dept_clause = (WelfareReport.department_id.in_(led_dept_ids)) & (
+                    (WelfareReport.stage == "hod")
+                    | (WelfareReport.escalated_from_hod.is_(True))
                 )
-            else:
-                q = q.filter(WelfareReport.department_id.in_(led_dept_ids))
-        elif linked_member is not None:
-            q = q.filter(WelfareReport.member_id == linked_member.id)
-        else:
+            clauses.append(hod_dept_clause)
+
+        if linked_member is not None:
+            clauses.append(WelfareReport.member_id == linked_member.id)
+
+        if not clauses:
             return []
+        q = q.filter(or_(*clauses))
 
     if stage:
-        q = q.filter(WelfareReport.stage == stage.strip().lower())
+        normalized_stage = stage.strip().lower()
+        if normalized_stage not in ALLOWED_STAGES:
+            raise HTTPException(status_code=400, detail="Invalid stage filter.")
+        q = q.filter(WelfareReport.stage == normalized_stage)
     if department_id:
         q = q.filter(WelfareReport.department_id == department_id)
 
@@ -269,15 +351,27 @@ def submit_welfare_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    dept = (
-        db.query(Department)
-        .filter(Department.id == payload.department_id, Department.church_id == current_user.church_id)
-        .first()
-    )
-    if not dept:
-        raise HTTPException(status_code=404, detail="Department not found.")
+    dept = None
+    if payload.department_id is not None:
+        dept = (
+            db.query(Department)
+            .filter(
+                Department.id == payload.department_id,
+                Department.church_id == current_user.church_id,
+            )
+            .first()
+        )
+        if not dept:
+            raise HTTPException(status_code=404, detail="Department not found.")
 
-    _enforce_user_branch_access(db, current_user, dept.branch_id)
+    target_branch_id = dept.branch_id if dept is not None else payload.branch_id
+    if target_branch_id is None:
+        linked_self = _get_linked_member(db, current_user)
+        target_branch_id = linked_self.branch_id if linked_self else get_effective_branch_id(db, current_user)
+    if target_branch_id is None:
+        raise HTTPException(status_code=400, detail="Branch is required to submit a welfare report.")
+
+    _enforce_user_branch_access(db, current_user, target_branch_id)
 
     mem = None
     if payload.member_id:
@@ -286,14 +380,14 @@ def submit_welfare_report(
             .filter(
                 Member.id == payload.member_id,
                 Member.church_id == current_user.church_id,
-                Member.branch_id == dept.branch_id,
+                Member.branch_id == target_branch_id,
             )
             .first()
         )
         if not mem:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Member does not belong to this department's branch.",
+                detail="Member does not belong to this branch.",
             )
     else:
         mem = (
@@ -301,7 +395,7 @@ def submit_welfare_report(
             .filter(
                 Member.user_id == current_user.id,
                 Member.church_id == current_user.church_id,
-                Member.branch_id == dept.branch_id,
+                Member.branch_id == target_branch_id,
             )
             .first()
         )
@@ -311,18 +405,30 @@ def submit_welfare_report(
             detail="Member profile in this branch is required to submit a welfare report.",
         )
 
+    effective_recipient = (
+        "welfare_officer"
+        if payload.category == "truancy_followup"
+        else payload.recipient_type
+    )
+    initial_stage = "hod" if effective_recipient == "hod" else "welfare_officer"
+
     w = WelfareReport(
         church_id=current_user.church_id,
-        branch_id=dept.branch_id,
-        department_id=dept.id,
+        branch_id=target_branch_id,
+        department_id=dept.id if dept is not None else None,
         member_id=mem.id,
         wellbeing_status=payload.wellbeing_status,
         category=payload.category,
         summary=payload.summary.strip(),
         details=payload.details,
-        stage="welfare_officer" if payload.category == "truancy_followup" else "hod",
+        stage=initial_stage,
         status="open",
     )
+    if hasattr(w, "recipient_type"):
+        w.recipient_type = effective_recipient
+    if hasattr(w, "escalated_from_hod"):
+        w.escalated_from_hod = False
+
     db.add(w)
     db.commit()
     db.refresh(w)
@@ -345,7 +451,12 @@ def update_welfare_case(
     if not w:
         raise HTTPException(status_code=404, detail="Welfare report not found.")
 
-    is_dept_hod_actor = _enforce_case_update_permission(db, current_user, w)
+    is_dept_hod_actor, _ = _enforce_case_update_permission(
+        db,
+        current_user,
+        w,
+        requesting_escalation=bool(payload.escalate_to_welfare),
+    )
 
     now = datetime.now(timezone.utc)
     actor_name = (
@@ -355,12 +466,6 @@ def update_welfare_case(
     )
     feedback_text = (payload.feedback or payload.notes or "").strip()
 
-    if payload.take_up:
-        if not is_dept_hod_actor:
-            w.stage = "welfare_officer"
-        if not w.status or w.status == "escalated":
-            w.status = "open"
-
     if feedback_text:
         if is_dept_hod_actor:
             w.hod_notes = _append_feedback_log(w.hod_notes, feedback_text, actor_name)
@@ -368,15 +473,36 @@ def update_welfare_case(
             w.welfare_admin_notes = _append_feedback_log(
                 w.welfare_admin_notes, feedback_text, actor_name
             )
-            w.stage = "welfare_officer"
 
-    normalized_status = _normalize_case_status(payload.status)
-    if normalized_status:
-        w.status = normalized_status
-        if normalized_status == "closed":
-            w.stage = "closed"
-        elif w.stage == "closed":
-            w.stage = "hod" if is_dept_hod_actor else "welfare_officer"
+    if payload.escalate_to_welfare:
+        w.stage = "escalated_welfare"
+        w.status = "escalated" if not payload.status else _normalize_case_status(payload.status)
+        if hasattr(w, "escalated_from_hod"):
+            w.escalated_from_hod = True
+    else:
+        if payload.take_up and not is_dept_hod_actor:
+            w.stage = (
+                "escalated_welfare"
+                if _is_escalated_from_hod(w)
+                else "welfare_officer"
+            )
+            if not w.status or w.status == "escalated":
+                w.status = "open"
+
+        normalized_status = _normalize_case_status(payload.status)
+        if normalized_status:
+            w.status = normalized_status
+            if normalized_status == "closed":
+                w.stage = "closed"
+            elif w.stage == "closed":
+                if is_dept_hod_actor:
+                    w.stage = "hod"
+                else:
+                    w.stage = (
+                        "escalated_welfare"
+                        if _is_escalated_from_hod(w)
+                        else "welfare_officer"
+                    )
 
     if is_dept_hod_actor:
         w.hod_reviewed_by = current_user.id
@@ -411,7 +537,9 @@ def hod_review_report(
     report_id: UUID,
     payload: WelfareReviewRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("super_admin", "church_admin", "branch_admin", "hod")),
+    current_user: User = Depends(
+        require_roles("super_admin", "church_admin", "branch_admin", "hod", "assistant_hod")
+    ),
 ):
     w = (
         db.query(WelfareReport)
@@ -421,6 +549,13 @@ def hod_review_report(
     if not w:
         raise HTTPException(status_code=404, detail="Welfare report not found.")
 
+    role_name = _get_user_role_name(db, current_user)
+    if role_name not in GLOBAL_ADMIN_ROLES and not _is_dept_leader_for_report(db, current_user, w):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not the HOD/Assistant HOD for this report's department.",
+        )
+
     _enforce_user_branch_access(db, current_user, w.branch_id)
 
     w.hod_notes = payload.notes
@@ -428,8 +563,10 @@ def hod_review_report(
     w.hod_reviewed_at = datetime.now(timezone.utc)
 
     if payload.escalate:
-        w.stage = "welfare_admin"
+        w.stage = "escalated_welfare"
         w.status = "escalated"
+        if hasattr(w, "escalated_from_hod"):
+            w.escalated_from_hod = True
     elif payload.resolve:
         w.stage = "closed"
         w.status = "closed"

@@ -555,6 +555,7 @@ export default function App() {
   const [welfareReports, setWelfareReports] = useState([]);
   const [welfareModalOpen, setWelfareModalOpen] = useState(false);
   const [welfareBranchId, setWelfareBranchId] = useState("");
+  const [welfareRecipientType, setWelfareRecipientType] = useState("welfare_officer");
   const [welfareDeptId, setWelfareDeptId] = useState("");
   const [welfareMemberId, setWelfareMemberId] = useState("");
   const [welfareSummary, setWelfareSummary] = useState("");
@@ -1038,6 +1039,7 @@ export default function App() {
     setAnnouncementScopeFilter("all");
     setEvents([]);
     setWelfareReports([]);
+    setWelfareRecipientType("welfare_officer");
     setAuditLogs([]);
     setLeaderDeptIds(new Set());
     setAssignedDeptIds(new Set());
@@ -3714,17 +3716,30 @@ export default function App() {
     await submitScannedQrPayload(memberQrPayloadInput.trim());
   }
 
-  async function handleCreateWelfareReport(e) {
+  async function handleCreateWelfareReport(e, overrides = null) {
     e.preventDefault();
     setWelfareMsg("");
+
+    const recipientType =
+      overrides?.recipient_type || welfareRecipientType || "welfare_officer";
+    const selectedDeptId =
+      overrides?.department_id !== undefined ? overrides.department_id : welfareDeptId;
+
+    if (recipientType === "hod" && !selectedDeptId) {
+      setWelfareMsg("Please select a department when sending a report to the Department HOD.");
+      return;
+    }
+
     const targetBranch =
       (isBranchScopedUser && scopedBranchId) || welfareBranchId || getDefaultBranchForCreate();
+
     try {
       await apiFetch("/api/welfare/reports", {
         method: "POST",
         body: JSON.stringify({
+          recipient_type: recipientType,
           branch_id: targetBranch,
-          department_id: welfareDeptId || null,
+          department_id: selectedDeptId || null,
           member_id: welfareMemberId || null,
           summary: welfareSummary.trim(),
           category: welfareCategory,
@@ -3734,6 +3749,7 @@ export default function App() {
       });
       setWelfareSummary("");
       setWelfareDetails("");
+      setWelfareRecipientType("welfare_officer");
       setWelfareModalOpen(false);
       setWelfareMsg("Welfare report submitted.");
       await loadWelfare(effectiveSelectedBranchId);
@@ -5463,12 +5479,17 @@ export default function App() {
               onCloseWelfareModal={() => setWelfareModalOpen(false)}
               onCreateWelfareReport={handleCreateWelfareReport}
               branches={branches}
+              departments={departments}
               isBranchScopedUser={isBranchScopedUser}
               scopedBranchId={scopedBranchId}
               canSwitchBranches={canSwitchDashboardBranches}
               activeBranchId={effectiveSelectedBranchId}
               welfareBranchId={welfareBranchId}
               onChangeWelfareBranchId={setWelfareBranchId}
+              welfareRecipientType={welfareRecipientType}
+              onChangeWelfareRecipientType={setWelfareRecipientType}
+              welfareDepartmentId={welfareDeptId}
+              onChangeWelfareDepartmentId={setWelfareDeptId}
               members={members}
               welfareMemberId={welfareMemberId}
               onChangeWelfareMemberId={setWelfareMemberId}
@@ -5480,6 +5501,12 @@ export default function App() {
               onChangeWelfareDetails={setWelfareDetails}
               onTakeUpWelfareCase={(report) =>
                 handleUpdateWelfareCase(report.id, { take_up: true, status: "open" })
+              }
+              onEscalateWelfareCase={(report) =>
+                handleUpdateWelfareCase(report.id, {
+                  escalate_to_welfare: true,
+                  status: "escalated",
+                })
               }
               onLogWelfareFeedback={(report, feedbackText, nextStatus) =>
                 handleUpdateWelfareCase(report.id, {
@@ -5506,6 +5533,8 @@ export default function App() {
                 roleName !== "welfare_admin" &&
                 roleName !== "welfare_officer"
               }
+              currentUserRole={roleName}
+              ledDepartmentIds={Array.from(leaderDeptIds)}
               authToken={token}
               apiBaseUrl={API_BASE}
             />

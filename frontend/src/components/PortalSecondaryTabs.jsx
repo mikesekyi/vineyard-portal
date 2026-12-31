@@ -325,12 +325,17 @@ export function WelfareTab({
   onCloseWelfareModal,
   onCreateWelfareReport,
   branches,
+  departments = [],
   isBranchScopedUser = false,
   scopedBranchId = "",
   canSwitchBranches = false,
   activeBranchId = "",
   welfareBranchId,
   onChangeWelfareBranchId,
+  welfareRecipientType,
+  onChangeWelfareRecipientType,
+  welfareDepartmentId,
+  onChangeWelfareDepartmentId,
   members,
   welfareMemberId,
   onChangeWelfareMemberId,
@@ -341,6 +346,7 @@ export function WelfareTab({
   welfareDetails,
   onChangeWelfareDetails,
   onTakeUpWelfareCase,
+  onEscalateWelfareCase,
   onLogWelfareFeedback,
   onChangeWelfareStatus,
   onUpdateWelfareCase,
@@ -349,8 +355,38 @@ export function WelfareTab({
   onFetchMemberById,
   canManageWelfareCases = true,
   isMemberOnly = false,
+  currentUserRole = "",
+  ledDepartmentIds = [],
 }) {
+  const normalizedRole = String(currentUserRole || "").trim().toLowerCase();
+  const isGlobalAdmin = ["super_admin", "church_admin", "branch_admin"].includes(normalizedRole);
+  const isWelfareStaff = ["welfare_admin", "welfare_officer"].includes(normalizedRole);
+  const ledDeptSet = useMemo(
+    () => new Set((ledDepartmentIds || []).map((id) => String(id))),
+    [ledDepartmentIds]
+  );
+  const isHodOnly =
+    !isGlobalAdmin &&
+    !isWelfareStaff &&
+    (ledDeptSet.size > 0 || ["hod", "assistant_hod"].includes(normalizedRole));
+
   const showOfficerCaseControls = Boolean(canManageWelfareCases && !isMemberOnly);
+
+  const [localRecipientType, setLocalRecipientType] = useState("welfare_officer");
+  const [localDepartmentId, setLocalDepartmentId] = useState("");
+  const effectiveRecipientType =
+    welfareRecipientType !== undefined ? welfareRecipientType : localRecipientType;
+  const effectiveDepartmentId =
+    welfareDepartmentId !== undefined ? welfareDepartmentId : localDepartmentId;
+
+  const handleRecipientTypeChange = (val) => {
+    setLocalRecipientType(val);
+    onChangeWelfareRecipientType?.(val);
+  };
+  const handleDepartmentIdChange = (val) => {
+    setLocalDepartmentId(val);
+    onChangeWelfareDepartmentId?.(val);
+  };
 
   const [feedbackReportId, setFeedbackReportId] = useState(null);
   const [feedbackInput, setFeedbackInput] = useState("");
@@ -381,7 +417,7 @@ export function WelfareTab({
       .trim()
       .toLowerCase()
       .replace(/[\s-]+/g, "_");
-    if (cleaned === "no_response" || cleaned === "closed" || cleaned === "open") {
+    if (cleaned === "no_response" || cleaned === "closed" || cleaned === "escalated" || cleaned === "open") {
       return cleaned;
     }
     return "open";
@@ -391,13 +427,25 @@ export function WelfareTab({
     const norm = normalizeStatusValue(raw);
     if (norm === "no_response") return "No Response";
     if (norm === "closed") return "Closed";
+    if (norm === "escalated") return "Escalated";
     return "Open";
   };
 
   const statusBadgeClasses = (norm) => {
     if (norm === "closed") return "bg-slate-100 text-slate-700 border-slate-200";
     if (norm === "no_response") return "bg-amber-50 text-amber-800 border-amber-200";
+    if (norm === "escalated") return "bg-indigo-50 text-indigo-800 border-indigo-200";
     return "bg-emerald-50 text-emerald-800 border-emerald-200";
+  };
+
+  const formatStageLabel = (w) => {
+    const stage = String(w?.stage || "").trim().toLowerCase();
+    if (stage === "hod") return "With Dept HOD";
+    if (stage === "escalated_welfare") return "Escalated to Welfare";
+    if (stage === "church_admin") return "With Church Admin";
+    if (stage === "closed") return "Closed";
+    if (w?.escalated_from_hod) return "Escalated to Welfare";
+    return "With Welfare Officer";
   };
 
   const branchNameById = useMemo(() => {
@@ -420,6 +468,13 @@ export function WelfareTab({
       (branches || []).find((b) => String(b.id) === lockedBranchId)?.name ||
       lockedBranchId
     : "";
+
+  const filteredDepartments = useMemo(() => {
+    const list = Array.isArray(departments) ? departments : [];
+    const targetBranch = lockedBranchId || String(welfareBranchId || "");
+    if (!targetBranch) return list;
+    return list.filter((d) => !d.branch_id || String(d.branch_id) === targetBranch);
+  }, [departments, lockedBranchId, welfareBranchId]);
 
   const memberById = useMemo(() => {
     const map = {};
@@ -459,8 +514,10 @@ export function WelfareTab({
       const haystack = [
         w.summary,
         w.details,
+        w.hod_notes,
         w.welfare_admin_notes,
         w.department_name,
+        w.stage,
         memberFullName,
         linked?.phone,
         linked?.email,
@@ -597,6 +654,15 @@ export function WelfareTab({
     }
   };
 
+  const handleEscalateClick = async (report) => {
+    if (!showOfficerCaseControls) return;
+    if (typeof onEscalateWelfareCase === "function") {
+      await onEscalateWelfareCase(report);
+    } else if (typeof onUpdateWelfareCase === "function") {
+      await onUpdateWelfareCase(report.id, { escalate_to_welfare: true, status: "escalated" });
+    }
+  };
+
   const handleStatusChangeClick = async (report, nextStatus) => {
     if (!showOfficerCaseControls) return;
     const normalized = normalizeStatusValue(nextStatus);
@@ -629,6 +695,17 @@ export function WelfareTab({
     }
   };
 
+  const handleCreateSubmit = (e) => {
+    if (effectiveRecipientType === "hod" && !effectiveDepartmentId) {
+      e.preventDefault();
+      return;
+    }
+    onCreateWelfareReport?.(e, {
+      recipient_type: effectiveRecipientType,
+      department_id: effectiveRecipientType === "hod" ? effectiveDepartmentId : effectiveDepartmentId || null,
+    });
+  };
+
   const telHref = sanitizeTelHref(contactModalData?.phone);
 
   return (
@@ -640,8 +717,8 @@ export function WelfareTab({
           </h2>
           <p className="text-sm text-slate-600">
             {showOfficerCaseControls
-              ? "Manage welfare cases and truancy follow-ups, view member contact info, and log follow-up notes."
-              : "Submit a wellbeing or care report and view updates on your own submissions."}
+              ? "Manage welfare cases by stage, escalate HOD reports to Welfare, view contact info, and log follow-up notes."
+              : "Submit a wellbeing report to your Department HOD or Welfare Officer and track updates."}
           </p>
         </div>
         <button
@@ -665,6 +742,7 @@ export function WelfareTab({
             {[
               { key: "all", label: "All" },
               { key: "open", label: "Open" },
+              { key: "escalated", label: "Escalated" },
               { key: "no_response", label: "No Response" },
               { key: "closed", label: "Closed" },
             ].map((tab) => {
@@ -708,7 +786,18 @@ export function WelfareTab({
         ) : (
           filteredReports.map((w) => {
             const currentStatus = normalizeStatusValue(w.status);
-            const isTakenUp = String(w.stage || "").toLowerCase() === "welfare_officer";
+            const stageLower = String(w.stage || "").toLowerCase();
+            const isHodStage = stageLower === "hod";
+            const isEscalatedFromHod =
+              Boolean(w.escalated_from_hod) || stageLower === "escalated_welfare";
+            const isTakenUp = stageLower === "welfare_officer" || stageLower === "escalated_welfare";
+
+            const isReportDeptLed = w.department_id && ledDeptSet.has(String(w.department_id));
+            const isReadOnlyHodTracking =
+              !isGlobalAdmin && !isWelfareStaff && isHodOnly && isReportDeptLed && isEscalatedFromHod;
+            const canEscalateThisReport =
+              isGlobalAdmin || (isHodOnly && isReportDeptLed && isHodStage);
+
             const linkedMember = w.member_id ? memberById[String(w.member_id)] : null;
             const displayMemberName = linkedMember
               ? `${linkedMember.first_name || ""} ${linkedMember.last_name || ""}`.trim()
@@ -747,7 +836,7 @@ export function WelfareTab({
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <span className="text-[11px] font-mono uppercase px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
-                      {(w.stage || "welfare_officer").replace(/_/g, " ")}
+                      {formatStageLabel(w)}
                     </span>
                     <span
                       className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${statusBadgeClasses(
@@ -759,20 +848,32 @@ export function WelfareTab({
                   </div>
                 </div>
 
-                {(w.details || w.welfare_admin_notes) && (
+                {isReadOnlyHodTracking && (
+                  <div className="rounded-lg bg-indigo-50 border border-indigo-200 px-3 py-2 text-xs text-indigo-900">
+                    Escalated to Welfare Officer — read-only status tracking for Department HOD.
+                  </div>
+                )}
+
+                {(w.details || w.hod_notes || w.welfare_admin_notes) && (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 pt-1">
                     {w.details && (
                       <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-800">
-                        <span className="font-semibold text-slate-900 block mb-0.5">
-                          Details
-                        </span>
+                        <span className="font-semibold text-slate-900 block mb-0.5">Details</span>
                         {w.details}
                       </div>
                     )}
-                    {w.welfare_admin_notes && (
+                    {w.hod_notes && (
                       <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-700 whitespace-pre-line">
                         <span className="font-semibold text-slate-900 block mb-0.5">
-                          Follow-Up / Feedback Log
+                          HOD Notes
+                        </span>
+                        {w.hod_notes}
+                      </div>
+                    )}
+                    {w.welfare_admin_notes && (
+                      <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-700 whitespace-pre-line lg:col-span-2">
+                        <span className="font-semibold text-slate-900 block mb-0.5">
+                          Welfare Follow-Up / Feedback Log
                         </span>
                         {w.welfare_admin_notes}
                       </div>
@@ -790,38 +891,57 @@ export function WelfareTab({
                       View Contact
                     </button>
 
-                    <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleTakeUpClick(w)}
-                        className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-xs font-medium ${
-                          isTakenUp
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/60"
-                            : "border-slate-200 bg-white text-slate-900 hover:bg-slate-50"
-                        }`}
-                      >
-                        {isTakenUp ? "Case Taken Up" : "Take Up Case"}
-                      </button>
+                    {isReadOnlyHodTracking ? (
+                      <span className="text-xs text-slate-500 italic">
+                        Read-only tracking (Welfare owns actions)
+                      </span>
+                    ) : (
+                      <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
+                        {canEscalateThisReport && (
+                          <button
+                            type="button"
+                            onClick={() => handleEscalateClick(w)}
+                            className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-medium hover:bg-indigo-100"
+                          >
+                            Escalate to Welfare
+                          </button>
+                        )}
 
-                      <button
-                        type="button"
-                        onClick={() => openFeedbackModal(w)}
-                        className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                      >
-                        Log Feedback
-                      </button>
+                        {!isHodOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleTakeUpClick(w)}
+                            className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                              isTakenUp
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/60"
+                                : "border-slate-200 bg-white text-slate-900 hover:bg-slate-50"
+                            }`}
+                          >
+                            {isTakenUp ? "Case Taken Up" : "Take Up Case"}
+                          </button>
+                        )}
 
-                      <select
-                        aria-label={`Status for ${w.summary}`}
-                        value={currentStatus}
-                        onChange={(e) => handleStatusChangeClick(w, e.target.value)}
-                        className="w-full sm:w-auto border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 font-medium"
-                      >
-                        <option value="open">Open</option>
-                        <option value="no_response">No Response</option>
-                        <option value="closed">Closed</option>
-                      </select>
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => openFeedbackModal(w)}
+                          className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                        >
+                          Log Feedback
+                        </button>
+
+                        <select
+                          aria-label={`Status for ${w.summary}`}
+                          value={currentStatus}
+                          onChange={(e) => handleStatusChangeClick(w, e.target.value)}
+                          className="w-full sm:w-auto border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-900 font-medium"
+                        >
+                          <option value="open">Open</option>
+                          <option value="escalated">Escalated</option>
+                          <option value="no_response">No Response</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -830,6 +950,7 @@ export function WelfareTab({
         )}
       </div>
 
+      {/* Contact Modal, Feedback Modal, and Submit Welfare Report Modal */}
       {showOfficerCaseControls && contactModalData && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-4 sm:p-6 space-y-4">
@@ -961,6 +1082,7 @@ export function WelfareTab({
                 className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
               >
                 <option value="open">Open</option>
+                <option value="escalated">Escalated</option>
                 <option value="no_response">No Response</option>
                 <option value="closed">Closed</option>
               </select>
@@ -1003,7 +1125,7 @@ export function WelfareTab({
       {welfareModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-3 sm:p-4">
           <form
-            onSubmit={onCreateWelfareReport}
+            onSubmit={handleCreateSubmit}
             className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-xl w-full p-4 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
@@ -1016,6 +1138,44 @@ export function WelfareTab({
                 Cancel
               </button>
             </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Send Report To</label>
+                <select
+                  value={effectiveRecipientType}
+                  onChange={(e) => handleRecipientTypeChange(e.target.value)}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="welfare_officer">Welfare Officer (HOD cannot view)</option>
+                  <option value="hod">Department HOD (Welfare hidden unless escalated)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Department {effectiveRecipientType === "hod" ? "(Required)" : "(Optional)"}
+                </label>
+                <select
+                  required={effectiveRecipientType === "hod"}
+                  value={effectiveDepartmentId}
+                  onChange={(e) => handleDepartmentIdChange(e.target.value)}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">
+                    {effectiveRecipientType === "hod"
+                      ? "Select department..."
+                      : "No department"}
+                  </option>
+                  {filteredDepartments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {lockedBranchId ? (
                 <div>
