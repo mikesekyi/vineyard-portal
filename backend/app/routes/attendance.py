@@ -931,22 +931,37 @@ def get_department_workspace(
         for ev in ev_list
     ]
 
-    w_list = (
-        db.query(WelfareReport)
-        .filter(
-            WelfareReport.church_id == current_user.church_id,
-            WelfareReport.branch_id == dept.branch_id,
-            WelfareReport.department_id == department_id,
-        )
-        .order_by(WelfareReport.created_at.desc())
-        .all()
+    role_name = _get_user_role_name(db, current_user)
+    w_q = db.query(WelfareReport).filter(
+        WelfareReport.church_id == current_user.church_id,
+        WelfareReport.branch_id == dept.branch_id,
+        WelfareReport.department_id == department_id,
     )
+    if role_name not in ADMIN_ROLES:
+        hod_stage_or_esc = (WelfareReport.stage == "hod") | (
+            WelfareReport.stage == "escalated_welfare"
+        )
+        if hasattr(WelfareReport, "escalated_from_hod"):
+            hod_stage_or_esc = hod_stage_or_esc | (WelfareReport.escalated_from_hod.is_(True))
+        if hasattr(WelfareReport, "recipient_type"):
+            w_q = w_q.filter(
+                WelfareReport.recipient_type == "hod",
+                hod_stage_or_esc,
+            )
+        else:
+            w_q = w_q.filter(hod_stage_or_esc)
+
+    w_list = w_q.order_by(WelfareReport.created_at.desc()).all()
     welfare_data = [
         {
             "id": str(w.id),
             "summary": w.summary,
             "wellbeing_status": w.wellbeing_status,
             "category": w.category,
+            "recipient_type": getattr(w, "recipient_type", None)
+            or ("hod" if str(w.stage or "").lower() == "hod" else "welfare_officer"),
+            "escalated_from_hod": bool(getattr(w, "escalated_from_hod", False))
+            or str(w.stage or "").strip().lower() == "escalated_welfare",
             "stage": w.stage,
             "status": w.status,
             "details": w.details,
