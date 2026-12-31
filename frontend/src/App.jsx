@@ -20,6 +20,7 @@ import {
   ReportsTab,
   AnnouncementsTab,
   RolesTab,
+  WELLBEING_STATUS_LABELS,
 } from "./components/PortalSecondaryTabs";
 import {
   bulkPrintMemberPassesWindow,
@@ -40,6 +41,10 @@ const VINEYARD_BG_URL =
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const WELLBEING_STATUS_OPTIONS = Object.entries(WELLBEING_STATUS_LABELS).map(
+  ([value, label]) => ({ value, label })
+);
 
 function formatApiErrorDetail(detail, status) {
   if (typeof detail === "string" && detail.trim()) return detail;
@@ -1040,6 +1045,8 @@ export default function App() {
     setEvents([]);
     setWelfareReports([]);
     setWelfareRecipientType("welfare_officer");
+    setWelfareDeptId("");
+    setWellbeingStatus("needs_support");
     setAuditLogs([]);
     setLeaderDeptIds(new Set());
     setAssignedDeptIds(new Set());
@@ -3716,16 +3723,20 @@ export default function App() {
     await submitScannedQrPayload(memberQrPayloadInput.trim());
   }
 
-  async function handleCreateWelfareReport(e, overrides = null) {
-    e.preventDefault();
+  async function handleCreateWelfareReport(e, override = null) {
+    e?.preventDefault?.();
     setWelfareMsg("");
 
     const recipientType =
-      overrides?.recipient_type || welfareRecipientType || "welfare_officer";
-    const selectedDeptId =
-      overrides?.department_id !== undefined ? overrides.department_id : welfareDeptId;
+      override?.recipient_type === "hod" ? "hod" : "welfare_officer";
+    const resolvedDeptId =
+      recipientType === "hod"
+        ? override?.department_id !== undefined
+          ? override.department_id
+          : welfareDeptId || null
+        : null;
 
-    if (recipientType === "hod" && !selectedDeptId) {
+    if (recipientType === "hod" && !resolvedDeptId) {
       setWelfareMsg("Please select a department when sending a report to the Department HOD.");
       return;
     }
@@ -3739,17 +3750,19 @@ export default function App() {
         body: JSON.stringify({
           recipient_type: recipientType,
           branch_id: targetBranch,
-          department_id: selectedDeptId || null,
+          department_id: resolvedDeptId,
           member_id: welfareMemberId || null,
           summary: welfareSummary.trim(),
           category: welfareCategory,
-          wellbeing_status: wellbeingStatus,
+          wellbeing_status: wellbeingStatus || "needs_support",
           details: welfareDetails.trim() || null,
         }),
       });
       setWelfareSummary("");
       setWelfareDetails("");
+      setWelfareDeptId("");
       setWelfareRecipientType("welfare_officer");
+      setWellbeingStatus("needs_support");
       setWelfareModalOpen(false);
       setWelfareMsg("Welfare report submitted.");
       await loadWelfare(effectiveSelectedBranchId);

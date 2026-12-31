@@ -3,7 +3,7 @@ from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,62 @@ DEPT_LEADER_ROLES = {"hod", "assistant_hod"}
 
 ALLOWED_CASE_STATUSES = {"open", "no_response", "closed"}
 ALLOWED_STAGES = {"hod", "welfare_officer", "escalated_welfare", "church_admin", "closed"}
+
+ALLOWED_WELLBEING_STATUSES = {
+    "okay",
+    "needs_support",
+    "urgent",
+    "unwell_sick",
+    "travelled",
+    "work",
+    "hospitalized",
+    "bereavement",
+    "family_emergency",
+    "financial_strain",
+    "relocated",
+    "other",
+}
+
+WELLBEING_STATUS_ALIASES = {
+    "sick": "unwell_sick",
+    "unwell": "unwell_sick",
+    "unwell_sick": "unwell_sick",
+    "unwell/sick": "unwell_sick",
+    "traveled": "travelled",
+    "travelled": "travelled",
+    "travel": "travelled",
+    "work": "work",
+    "work_shift": "work",
+    "shift_duty": "work",
+    "hospitalized": "hospitalized",
+    "hospitalised": "hospitalized",
+    "bereavement": "bereavement",
+    "family_emergency": "family_emergency",
+    "financial_strain": "financial_strain",
+    "relocated": "relocated",
+    "away": "relocated",
+    "needs_support": "needs_support",
+    "okay": "okay",
+    "urgent": "urgent",
+    "other": "other",
+}
+
+
+def _normalize_wellbeing_status(raw_status: str | None) -> str:
+    cleaned = (
+        str(raw_status or "needs_support")
+        .strip()
+        .lower()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
+    mapped = WELLBEING_STATUS_ALIASES.get(cleaned, cleaned)
+    if mapped not in ALLOWED_WELLBEING_STATUSES:
+        raise ValueError(
+            f"Invalid wellbeing_status '{raw_status}'. Allowed values: "
+            + ", ".join(sorted(ALLOWED_WELLBEING_STATUSES))
+        )
+    return mapped
 
 
 def _get_user_role_name(db: Session, user: User) -> str:
@@ -145,10 +201,6 @@ def _enforce_case_update_permission(
     *,
     requesting_escalation: bool = False,
 ) -> tuple[bool, bool]:
-    """
-    Returns (is_dept_hod_actor, is_read_only_hod_observer).
-    Raises 403 if the user is not allowed to mutate the case at its current stage.
-    """
     role_name = _get_user_role_name(db, user)
     stage = str(getattr(report, "stage", "") or "").strip().lower()
     is_hod_for_dept = _is_dept_leader_for_report(db, user, report)
@@ -211,10 +263,15 @@ class WelfareCreate(BaseModel):
     department_id: UUID | None = None
     branch_id: UUID | None = None
     member_id: UUID | None = None
-    wellbeing_status: str = Field(default="needs_support", pattern="^(okay|needs_support|urgent)$")
+    wellbeing_status: str = Field(default="needs_support", max_length=30)
     category: str = Field(default="pastoral", max_length=50)
     summary: str = Field(..., min_length=3, max_length=250)
     details: str | None = None
+
+    @field_validator("wellbeing_status")
+    @classmethod
+    def validate_wellbeing_status(cls, value: str) -> str:
+        return _normalize_wellbeing_status(value)
 
     @model_validator(mode="after")
     def validate_department_for_hod(self):
@@ -270,6 +327,29 @@ def _serialize_welfare(
     }
 
 
+def _load_report_relations(
+    db: Session, church_id: UUID, reports: list[WelfareReport]
+) -> tuple[dict[UUID, Member], dict[UUID, Department]]:
+    member_ids = {w.member_id for w in reports if w.member_id}
+    dept_ids = {w.department_id for w in reports if w.department_id}
+
+    members_by_id: dict[UUID, Member] = {}
+    if member_ids:
+        rows = db.scalars(
+            select(Member).where(Member.church_id == church_id, Member.id.in_(member_ids))
+        ).all()
+        members_by_id = {m.id: m for m in rows}
+
+    depts_by_id: dict[UUID, Department] = {}
+    if dept_ids:
+        rows = db.scalars(
+            select(Department).where(Department.church_id == church_id, Department.id.in_(dept_ids))
+        ).all()
+        depts_by_id = {d.id: d for d in rows}
+
+    return members_by_id, depts_by_id
+
+
 @router.get("/reports")
 def list_welfare_reports(
     stage: str | None = Query(default=None),
@@ -297,16 +377,15 @@ def list_welfare_reports(
 
         clauses = []
         if led_dept_ids:
-            # HOD sees reports sent to HOD or escalated from HOD in their departments;
-            # direct-to-welfare reports are hidden from HOD.
-            hod_dept_clause = (WelfareReport.department_id.in_(led_dept_ids)) & (
-                WelfareReport.stage.in_(("hod", "escalated_welfare", "church_admin", "closed"))
+            hod_stage_or_esc = (WelfareReport.stage == "hod") | (
+                WelfareReport.stage == "escalated_welfare"
             )
             if hasattr(WelfareReport, "escalated_from_hod"):
-                hod_dept_clause = (WelfareReport.department_id.in_(led_dept_ids)) & (
-                    (WelfareReport.stage == "hod")
-                    | (WelfareReport.escalated_from_hod.is_(True))
-                )
+                hod_stage_or_esc = hod_stage_or_esc | (WelfareReport.escalated_from_hod.is_(True))
+
+            hod_dept_clause = WelfareReport.department_id.in_(led_dept_ids) & hod_stage_or_esc
+            if hasattr(WelfareReport, "recipient_type"):
+                hod_dept_clause = hod_dept_clause & (WelfareReport.recipient_type == "hod")
             clauses.append(hod_dept_clause)
 
         if linked_member is not None:
@@ -325,24 +404,15 @@ def list_welfare_reports(
         q = q.filter(WelfareReport.department_id == department_id)
 
     reports = q.order_by(WelfareReport.created_at.desc()).all()
-    out = []
-    for w in reports:
-        mem = (
-            db.query(Member)
-            .filter(Member.id == w.member_id, Member.church_id == current_user.church_id)
-            .first()
-            if w.member_id
-            else None
+    members_by_id, depts_by_id = _load_report_relations(db, current_user.church_id, reports)
+    return [
+        _serialize_welfare(
+            w,
+            members_by_id.get(w.member_id) if w.member_id else None,
+            depts_by_id.get(w.department_id) if w.department_id else None,
         )
-        dept = (
-            db.query(Department)
-            .filter(Department.id == w.department_id, Department.church_id == current_user.church_id)
-            .first()
-            if w.department_id
-            else None
-        )
-        out.append(_serialize_welfare(w, mem, dept))
-    return out
+        for w in reports
+    ]
 
 
 @router.post("/reports", status_code=status.HTTP_201_CREATED)
@@ -367,7 +437,9 @@ def submit_welfare_report(
     target_branch_id = dept.branch_id if dept is not None else payload.branch_id
     if target_branch_id is None:
         linked_self = _get_linked_member(db, current_user)
-        target_branch_id = linked_self.branch_id if linked_self else get_effective_branch_id(db, current_user)
+        target_branch_id = (
+            linked_self.branch_id if linked_self else get_effective_branch_id(db, current_user)
+        )
     if target_branch_id is None:
         raise HTTPException(status_code=400, detail="Branch is required to submit a welfare report.")
 
@@ -515,21 +587,12 @@ def update_welfare_case(
 
     db.commit()
     db.refresh(w)
-    mem = (
-        db.query(Member)
-        .filter(Member.id == w.member_id, Member.church_id == current_user.church_id)
-        .first()
-        if w.member_id
-        else None
+    members_by_id, depts_by_id = _load_report_relations(db, current_user.church_id, [w])
+    return _serialize_welfare(
+        w,
+        members_by_id.get(w.member_id) if w.member_id else None,
+        depts_by_id.get(w.department_id) if w.department_id else None,
     )
-    dept = (
-        db.query(Department)
-        .filter(Department.id == w.department_id, Department.church_id == current_user.church_id)
-        .first()
-        if w.department_id
-        else None
-    )
-    return _serialize_welfare(w, mem, dept)
 
 
 @router.post("/reports/{report_id}/hod-review")
@@ -573,21 +636,12 @@ def hod_review_report(
 
     db.commit()
     db.refresh(w)
-    mem = (
-        db.query(Member)
-        .filter(Member.id == w.member_id, Member.church_id == current_user.church_id)
-        .first()
-        if w.member_id
-        else None
+    members_by_id, depts_by_id = _load_report_relations(db, current_user.church_id, [w])
+    return _serialize_welfare(
+        w,
+        members_by_id.get(w.member_id) if w.member_id else None,
+        depts_by_id.get(w.department_id) if w.department_id else None,
     )
-    dept = (
-        db.query(Department)
-        .filter(Department.id == w.department_id, Department.church_id == current_user.church_id)
-        .first()
-        if w.department_id
-        else None
-    )
-    return _serialize_welfare(w, mem, dept)
 
 
 @router.post("/reports/{report_id}/welfare-admin-review")
@@ -605,6 +659,13 @@ def welfare_admin_review_report(
     if not w:
         raise HTTPException(status_code=404, detail="Welfare report not found.")
 
+    role_name = _get_user_role_name(db, current_user)
+    if role_name in WELFARE_ONLY_ROLES and str(w.stage or "").strip().lower() == "hod":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This report is currently with the Department HOD and has not been escalated to Welfare.",
+        )
+
     _enforce_user_branch_access(db, current_user, w.branch_id)
 
     w.welfare_admin_notes = payload.notes
@@ -620,21 +681,12 @@ def welfare_admin_review_report(
 
     db.commit()
     db.refresh(w)
-    mem = (
-        db.query(Member)
-        .filter(Member.id == w.member_id, Member.church_id == current_user.church_id)
-        .first()
-        if w.member_id
-        else None
+    members_by_id, depts_by_id = _load_report_relations(db, current_user.church_id, [w])
+    return _serialize_welfare(
+        w,
+        members_by_id.get(w.member_id) if w.member_id else None,
+        depts_by_id.get(w.department_id) if w.department_id else None,
     )
-    dept = (
-        db.query(Department)
-        .filter(Department.id == w.department_id, Department.church_id == current_user.church_id)
-        .first()
-        if w.department_id
-        else None
-    )
-    return _serialize_welfare(w, mem, dept)
 
 
 @router.post("/reports/{report_id}/church-admin-review")
@@ -662,18 +714,9 @@ def church_admin_review_report(
 
     db.commit()
     db.refresh(w)
-    mem = (
-        db.query(Member)
-        .filter(Member.id == w.member_id, Member.church_id == current_user.church_id)
-        .first()
-        if w.member_id
-        else None
+    members_by_id, depts_by_id = _load_report_relations(db, current_user.church_id, [w])
+    return _serialize_welfare(
+        w,
+        members_by_id.get(w.member_id) if w.member_id else None,
+        depts_by_id.get(w.department_id) if w.department_id else None,
     )
-    dept = (
-        db.query(Department)
-        .filter(Department.id == w.department_id, Department.church_id == current_user.church_id)
-        .first()
-        if w.department_id
-        else None
-    )
-    return _serialize_welfare(w, mem, dept)

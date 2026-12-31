@@ -1,6 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatMoney } from "./FinanceTab";
 
+export const WELLBEING_STATUS_LABELS = {
+  needs_support: "Needs Support",
+  okay: "Okay",
+  urgent: "Urgent",
+  unwell_sick: "Unwell / Sick",
+  travelled: "Travelled",
+  work: "Work / Shift Duty",
+  hospitalized: "Hospitalized",
+  bereavement: "Bereavement",
+  family_emergency: "Family Emergency",
+  financial_strain: "Financial Strain",
+  relocated: "Relocated / Away",
+  other: "Other",
+};
+
 const FALLBACK_TIMEZONES = [
   "Africa/Accra",
   "Africa/Lagos",
@@ -382,6 +397,10 @@ export function WelfareTab({
   const handleRecipientTypeChange = (val) => {
     setLocalRecipientType(val);
     onChangeWelfareRecipientType?.(val);
+    if (val === "welfare_officer") {
+      setLocalDepartmentId("");
+      onChangeWelfareDepartmentId?.("");
+    }
   };
   const handleDepartmentIdChange = (val) => {
     setLocalDepartmentId(val);
@@ -417,7 +436,12 @@ export function WelfareTab({
       .trim()
       .toLowerCase()
       .replace(/[\s-]+/g, "_");
-    if (cleaned === "no_response" || cleaned === "closed" || cleaned === "escalated" || cleaned === "open") {
+    if (
+      cleaned === "no_response" ||
+      cleaned === "closed" ||
+      cleaned === "escalated" ||
+      cleaned === "open"
+    ) {
       return cleaned;
     }
     return "open";
@@ -429,6 +453,33 @@ export function WelfareTab({
     if (norm === "closed") return "Closed";
     if (norm === "escalated") return "Escalated";
     return "Open";
+  };
+
+  const formatWellbeingLabel = (raw) => {
+    const cleaned = String(raw || "needs_support")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s/-]+/g, "_");
+    if (cleaned === "sick" || cleaned === "unwell") return "Unwell / Sick";
+    if (cleaned === "traveled") return "Travelled";
+    return WELLBEING_STATUS_LABELS[cleaned] || "Needs Support";
+  };
+
+  const wellbeingBadgeClasses = (raw) => {
+    const cleaned = String(raw || "needs_support")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s/-]+/g, "_");
+    if (cleaned === "urgent" || cleaned === "hospitalized" || cleaned === "bereavement") {
+      return "bg-rose-50 text-rose-800 border-rose-200";
+    }
+    if (cleaned === "okay") {
+      return "bg-emerald-50 text-emerald-800 border-emerald-200";
+    }
+    if (cleaned === "travelled" || cleaned === "work" || cleaned === "relocated") {
+      return "bg-sky-50 text-sky-800 border-sky-200";
+    }
+    return "bg-amber-50 text-amber-800 border-amber-200";
   };
 
   const statusBadgeClasses = (norm) => {
@@ -518,6 +569,8 @@ export function WelfareTab({
         w.welfare_admin_notes,
         w.department_name,
         w.stage,
+        w.wellbeing_status,
+        formatWellbeingLabel(w.wellbeing_status),
         memberFullName,
         linked?.phone,
         linked?.email,
@@ -700,9 +753,11 @@ export function WelfareTab({
       e.preventDefault();
       return;
     }
+    const normalizedRecipient =
+      effectiveRecipientType === "hod" ? "hod" : "welfare_officer";
     onCreateWelfareReport?.(e, {
-      recipient_type: effectiveRecipientType,
-      department_id: effectiveRecipientType === "hod" ? effectiveDepartmentId : effectiveDepartmentId || null,
+      recipient_type: normalizedRecipient,
+      department_id: normalizedRecipient === "hod" ? effectiveDepartmentId : null,
     });
   };
 
@@ -768,7 +823,7 @@ export function WelfareTab({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search member, summary, phone, or department..."
+            placeholder="Search member, status, summary, phone, or department..."
             className="w-full sm:w-72 border border-slate-200 rounded-lg px-3 py-2 sm:py-1.5 text-xs bg-white text-slate-900"
           />
         </div>
@@ -835,6 +890,13 @@ export function WelfareTab({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <span
+                      className={`text-[11px] font-medium px-2.5 py-1 rounded-full border ${wellbeingBadgeClasses(
+                        w.wellbeing_status
+                      )}`}
+                    >
+                      {formatWellbeingLabel(w.wellbeing_status)}
+                    </span>
                     <span className="text-[11px] font-mono uppercase px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
                       {formatStageLabel(w)}
                     </span>
@@ -1234,6 +1296,15 @@ export function WelfareTab({
                   <option value="needs_support">Needs Support</option>
                   <option value="okay">Okay</option>
                   <option value="urgent">Urgent</option>
+                  <option value="unwell_sick">Unwell / Sick</option>
+                  <option value="travelled">Travelled</option>
+                  <option value="work">Work / Shift Duty</option>
+                  <option value="hospitalized">Hospitalized</option>
+                  <option value="bereavement">Bereavement</option>
+                  <option value="family_emergency">Family Emergency</option>
+                  <option value="financial_strain">Financial Strain</option>
+                  <option value="relocated">Relocated / Away</option>
+                  <option value="other">Other</option>
                 </select>
               </div>
             </div>
