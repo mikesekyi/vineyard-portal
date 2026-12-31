@@ -46,7 +46,7 @@ WELFARE_ONLY_ROLES = {
 
 DEPT_LEADER_ROLES = {"hod", "assistant_hod"}
 
-ALLOWED_CASE_STATUSES = {"open", "no_response", "closed"}
+ALLOWED_CASE_STATUSES = {"open", "no_response", "escalated", "closed"}
 ALLOWED_STAGES = {"hod", "welfare_officer", "escalated_welfare", "church_admin", "closed"}
 
 ALLOWED_WELLBEING_STATUSES = {
@@ -245,7 +245,7 @@ def _normalize_case_status(raw_status: str | None) -> str | None:
     if cleaned not in ALLOWED_CASE_STATUSES:
         raise HTTPException(
             status_code=400,
-            detail="Invalid status. Allowed values: open, no_response, closed.",
+            detail="Invalid status. Allowed values: open, no_response, escalated, closed.",
         )
     return cleaned
 
@@ -369,7 +369,6 @@ def list_welfare_reports(
     if role_name in GLOBAL_ADMIN_ROLES:
         pass
     elif role_name in WELFARE_ONLY_ROLES:
-        # Welfare officers never see direct-to-HOD reports prior to escalation.
         q = q.filter(WelfareReport.stage != "hod")
     else:
         led_dept_ids = _get_led_department_ids(db, current_user)
@@ -548,7 +547,8 @@ def update_welfare_case(
 
     if payload.escalate_to_welfare:
         w.stage = "escalated_welfare"
-        w.status = "escalated" if not payload.status else _normalize_case_status(payload.status)
+        normalized_status = _normalize_case_status(payload.status)
+        w.status = normalized_status or "escalated"
         if hasattr(w, "escalated_from_hod"):
             w.escalated_from_hod = True
     else:
