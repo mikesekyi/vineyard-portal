@@ -223,9 +223,17 @@ export default function PublicAuthViews({
 
   // Provisioned Usher Gate Check-In state
   const [usherEventInfo, setUsherEventInfo] = useState(null);
+  const [usherTabMode, setUsherTabMode] = useState("qr"); // "qr" | "manual"
+  const [usherManualType, setUsherManualType] = useState("member"); // "member" | "guest"
   const [usherCameraOpen, setUsherCameraOpen] = useState(Boolean(usherParams));
   const [usherQrInput, setUsherQrInput] = useState("");
   const [usherStatus, setUsherStatus] = useState("present");
+  const [usherMemberSearch, setUsherMemberSearch] = useState("");
+  const [usherMembers, setUsherMembers] = useState([]);
+  const [usherMembersLoading, setUsherMembersLoading] = useState(false);
+  const [usherSelectedMemberId, setUsherSelectedMemberId] = useState("");
+  const [usherGuestName, setUsherGuestName] = useState("");
+  const [usherGuestPhone, setUsherGuestPhone] = useState("");
   const [usherMsg, setUsherMsg] = useState("");
   const [usherError, setUsherError] = useState("");
   const [usherSubmitting, setUsherSubmitting] = useState(false);
@@ -336,6 +344,78 @@ export default function PublicAuthViews({
     };
   }, [apiBaseUrl, usherParams]);
 
+  useEffect(() => {
+    if (!usherParams || usherTabMode !== "manual" || usherManualType !== "member") {
+      return;
+    }
+    let active = true;
+    async function loadUsherMembers() {
+      setUsherMembersLoading(true);
+      try {
+        const qs = new URLSearchParams({
+          event_id: usherParams.eventId,
+          event_qr_token: usherParams.eventToken,
+        });
+        if (usherMemberSearch.trim()) {
+          qs.set("q", usherMemberSearch.trim());
+        }
+        const res = await fetch(
+          `${apiBaseUrl}/api/attendance/usher-members?${qs.toString()}`,
+          { credentials: "include" }
+        );
+        if (res.ok) {
+          const data = await res.json().catch(() => []);
+          if (active && Array.isArray(data)) {
+            setUsherMembers(data);
+            setUsherSelectedMemberId((prev) =>
+              prev && data.some((m) => String(m.id) === String(prev))
+                ? prev
+                : data[0]
+                ? String(data[0].id)
+                : ""
+            );
+          }
+          return;
+        }
+        const savedToken = window.localStorage.getItem("vy_access_token") || "";
+        if (savedToken) {
+          const fallbackRes = await fetch(
+            `${apiBaseUrl}/api/members${
+              usherMemberSearch.trim()
+                ? `?q=${encodeURIComponent(usherMemberSearch.trim())}`
+                : ""
+            }`,
+            {
+              credentials: "include",
+              headers: { Authorization: `Bearer ${savedToken}` },
+            }
+          );
+          if (fallbackRes.ok) {
+            const data = await fallbackRes.json().catch(() => []);
+            if (active && Array.isArray(data)) {
+              setUsherMembers(data);
+              setUsherSelectedMemberId((prev) =>
+                prev && data.some((m) => String(m.id) === String(prev))
+                  ? prev
+                  : data[0]
+                  ? String(data[0].id)
+                  : ""
+              );
+            }
+          }
+        }
+      } catch {
+        // Keep existing list on transient error
+      } finally {
+        if (active) setUsherMembersLoading(false);
+      }
+    }
+    loadUsherMembers();
+    return () => {
+      active = false;
+    };
+  }, [apiBaseUrl, usherParams, usherTabMode, usherManualType, usherMemberSearch]);
+
   async function submitUsherQrPayload(rawPayload) {
     const cleanPayload = String(rawPayload || "").trim();
     if (!usherParams || !cleanPayload || usherInFlightRef.current) return;
@@ -365,6 +445,90 @@ export default function PublicAuthViews({
           ? `${res.member_name} is already checked in (${res.status}).`
           : `Checked in ${res.member_name} (${res.status}).`
       );
+      setUsherEventInfo((prev) => {
+        if (!prev) return prev;
+        if (typeof res.attendance_count === "number") {
+          return { ...prev, attendance_count: res.attendance_count };
+        }
+        return res.already_checked_in
+          ? prev
+          : { ...prev, attendance_count: (prev.attendance_count ?? 0) + 1 };
+      });
+    } catch (err) {
+      setUsherError(err.message);
+    } finally {
+      usherInFlightRef.current = false;
+      setUsherSubmitting(false);
+    }
+  }
+
+  async function submitUsherManualCheckIn(e) {
+    e.preventDefault();
+    if (!usherParams || usherInFlightRef.current) return;
+
+    const isGuest = usherManualType === "guest";
+    const trimmedGuestName = usherGuestName.trim();
+    if (isGuest && !trimmedGuestName) {
+      setUsherError("Please enter the guest's full name.");
+      return;
+    }
+    if (!isGuest && !usherSelectedMemberId) {
+      setUsherError("Please select a member to check in.");
+      return;
+    }
+
+    usherInFlightRef.current = true;
+    setUsherSubmitting(true);
+    setUsherError("");
+    setUsherMsg("");
+
+    const payload = isGuest
+      ? {
+          event_id: usherParams.eventId,
+          event_qr_token: usherParams.eventToken,
+          attendee_type: "guest",
+          guest_name: trimmedGuestName,
+          guest_phone: usherGuestPhone.trim() || null,
+          status: usherStatus,
+        }
+      : {
+          event_id: usherParams.eventId,
+          event_qr_token: usherParams.eventToken,
+          attendee_type: "member",
+          member_id: usherSelectedMemberId,
+          status: usherStatus,
+        };
+
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/attendance/usher-manual-check-in`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          throw new Error(
+            d.detail ||
+              (r.status === 404
+                ? "Manual usher check-in endpoint is not enabled on the server yet."
+                : "Manual check-in failed")
+          );
+        }
+        return d;
+      });
+
+      const attendeeLabel =
+        res.member_name || res.guest_name || trimmedGuestName || "Attendee";
+      setUsherMsg(
+        res.already_checked_in
+          ? `${attendeeLabel} is already checked in (${res.status}).`
+          : `Checked in ${attendeeLabel} (${res.status}) manually.`
+      );
+      if (isGuest) {
+        setUsherGuestName("");
+        setUsherGuestPhone("");
+      }
       setUsherEventInfo((prev) => {
         if (!prev) return prev;
         if (typeof res.attendance_count === "number") {
@@ -1083,9 +1247,40 @@ export default function PublicAuthViews({
 
           {!usherError && (
             <>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-lg bg-slate-100 p-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setUsherTabMode("qr")}
+                    className={`px-3 py-1 rounded-md font-medium ${
+                      usherTabMode === "qr"
+                        ? "bg-white text-slate-900 shadow-2xs"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    QR Scan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUsherTabMode("manual");
+                      setUsherCameraOpen(false);
+                    }}
+                    className={`px-3 py-1 rounded-md font-medium ${
+                      usherTabMode === "manual"
+                        ? "bg-white text-slate-900 shadow-2xs"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    Manual (No QR / Guest)
+                  </button>
+                </div>
+
                 <div className="flex items-center gap-2">
-                  <label htmlFor="usher-status-select" className="text-xs font-medium text-slate-700">
+                  <label
+                    htmlFor="usher-status-select"
+                    className="text-xs font-medium text-slate-700"
+                  >
                     Status:
                   </label>
                   <select
@@ -1099,45 +1294,146 @@ export default function PublicAuthViews({
                     <option value="excused">Excused</option>
                   </select>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setUsherCameraOpen((v) => !v)}
-                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-                >
-                  {usherCameraOpen ? "Camera Active" : "Open Camera"}
-                </button>
               </div>
 
-              <CameraQrScanner
-                active={usherCameraOpen}
-                onDetected={submitUsherQrPayload}
-                onStop={() => setUsherCameraOpen(false)}
-              />
+              {usherTabMode === "qr" ? (
+                <>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setUsherCameraOpen((v) => !v)}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+                    >
+                      {usherCameraOpen ? "Close Camera" : "Open Camera"}
+                    </button>
+                  </div>
 
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  submitUsherQrPayload(usherQrInput);
-                }}
-                className="flex gap-2 pt-1"
-              >
-                <input
-                  type="text"
-                  disabled={usherSubmitting}
-                  value={usherQrInput}
-                  onChange={(e) => setUsherQrInput(e.target.value)}
-                  placeholder="Scan with camera or hardware scanner..."
-                  className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-xs"
-                />
-                <button
-                  type="submit"
-                  disabled={usherSubmitting}
-                  className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 disabled:opacity-60 shrink-0"
-                >
-                  {usherSubmitting ? "Checking..." : "Check In"}
-                </button>
-              </form>
+                  <CameraQrScanner
+                    active={usherCameraOpen}
+                    onDetected={submitUsherQrPayload}
+                    onStop={() => setUsherCameraOpen(false)}
+                  />
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      submitUsherQrPayload(usherQrInput);
+                    }}
+                    className="flex gap-2 pt-1"
+                  >
+                    <input
+                      type="text"
+                      disabled={usherSubmitting}
+                      value={usherQrInput}
+                      onChange={(e) => setUsherQrInput(e.target.value)}
+                      placeholder="Scan with camera or hardware scanner..."
+                      className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={usherSubmitting}
+                      className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 disabled:opacity-60 shrink-0"
+                    >
+                      {usherSubmitting ? "Checking..." : "Check In"}
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <form onSubmit={submitUsherManualCheckIn} className="space-y-3">
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setUsherManualType("member")}
+                      className={`px-3 py-1 rounded-md font-medium ${
+                        usherManualType === "member"
+                          ? "bg-emerald-700 text-white"
+                          : "text-slate-700"
+                      }`}
+                    >
+                      Member (No QR)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUsherManualType("guest")}
+                      className={`px-3 py-1 rounded-md font-medium ${
+                        usherManualType === "guest"
+                          ? "bg-sky-700 text-white"
+                          : "text-slate-700"
+                      }`}
+                    >
+                      Guest
+                    </button>
+                  </div>
+
+                  {usherManualType === "member" ? (
+                    <div className="space-y-2.5">
+                      <input
+                        type="text"
+                        value={usherMemberSearch}
+                        onChange={(e) => setUsherMemberSearch(e.target.value)}
+                        placeholder="Search member by name or phone..."
+                        className="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs bg-white"
+                      />
+                      <select
+                        required
+                        disabled={usherSubmitting || usherMembersLoading}
+                        value={usherSelectedMemberId}
+                        onChange={(e) => setUsherSelectedMemberId(e.target.value)}
+                        className="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs bg-white"
+                      >
+                        {usherMembers.length === 0 ? (
+                          <option value="">
+                            {usherMembersLoading
+                              ? "Loading members..."
+                              : "No members found (sign in for full directory)"}
+                          </option>
+                        ) : (
+                          usherMembers.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.full_name || `${m.first_name || ""} ${m.last_name || ""}`.trim()}
+                              {m.phone ? ` (${m.phone})` : ""}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={usherSubmitting || !usherSelectedMemberId}
+                        className="w-full py-2.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 disabled:opacity-60"
+                      >
+                        {usherSubmitting ? "Checking In..." : "Check In Member Manually"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <input
+                        type="text"
+                        required
+                        disabled={usherSubmitting}
+                        value={usherGuestName}
+                        onChange={(e) => setUsherGuestName(e.target.value)}
+                        placeholder="Guest full name *"
+                        className="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs bg-white"
+                      />
+                      <input
+                        type="tel"
+                        disabled={usherSubmitting}
+                        value={usherGuestPhone}
+                        onChange={(e) => setUsherGuestPhone(e.target.value)}
+                        placeholder="Guest phone (optional)"
+                        className="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs bg-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={usherSubmitting}
+                        className="w-full py-2.5 rounded-lg bg-sky-700 text-white text-xs font-medium hover:bg-sky-800 disabled:opacity-60"
+                      >
+                        {usherSubmitting ? "Checking In..." : "Check In Guest"}
+                      </button>
+                    </div>
+                  )}
+                </form>
+              )}
             </>
           )}
         </div>
