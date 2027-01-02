@@ -97,6 +97,28 @@ class UsherQrCheckInRequest(BaseModel):
     status: str = Field(default="present", pattern="^(present|late|excused)$")
 
 
+class UsherManualCheckInRequest(BaseModel):
+    event_id: UUID
+    event_qr_token: str = Field(..., min_length=4)
+    attendee_type: str = Field(default="member", pattern="^(member|guest)$")
+    member_id: UUID | None = None
+    guest_name: str | None = Field(default=None, max_length=200)
+    guest_phone: str | None = Field(default=None, max_length=30)
+    status: str = Field(default="present", pattern="^(present|late|excused)$")
+
+    @model_validator(mode="after")
+    def validate_attendee(self) -> "UsherManualCheckInRequest":
+        if self.attendee_type == "guest":
+            cleaned = (self.guest_name or "").strip()
+            if not cleaned:
+                raise ValueError("guest_name is required for guest check-in.")
+            self.guest_name = cleaned
+            self.guest_phone = (self.guest_phone or "").strip() or None
+        elif self.member_id is None:
+            raise ValueError("member_id is required for member check-in.")
+        return self
+
+
 class TruancyFollowUpRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=1000)
     missed_streak: int | None = Field(default=None, ge=1)
@@ -428,6 +450,60 @@ def get_usher_event(
     }
 
 
+@router.get("/attendance/usher-members")
+def list_usher_event_members(
+    event_id: UUID = Query(...),
+    event_qr_token: str = Query(..., min_length=4),
+    q: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    ev = _verify_usher_event(db, event_id, event_qr_token)
+
+    checked_in_member_ids = [
+        row[0]
+        for row in db.query(AttendanceRecord.member_id)
+        .filter(
+            AttendanceRecord.event_id == ev.id,
+            AttendanceRecord.member_id.isnot(None),
+        )
+        .all()
+    ]
+
+    query = db.query(Member).filter(
+        Member.church_id == ev.church_id,
+        Member.branch_id == ev.branch_id,
+        Member.membership_status == "active",
+    )
+    if ev.department_id:
+        query = query.join(
+            MemberDepartment,
+            (MemberDepartment.member_id == Member.id)
+            & (MemberDepartment.department_id == ev.department_id)
+            & (MemberDepartment.church_id == ev.church_id),
+        )
+    if checked_in_member_ids:
+        query = query.filter(Member.id.notin_(checked_in_member_ids))
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                Member.first_name.ilike(term),
+                Member.last_name.ilike(term),
+                Member.phone.ilike(term),
+            )
+        )
+
+    rows = query.order_by(Member.first_name.asc(), Member.last_name.asc()).limit(100).all()
+    return [
+        {
+            "id": str(m.id),
+            "full_name": f"{m.first_name} {m.last_name}".strip(),
+            "phone": m.phone,
+        }
+        for m in rows
+    ]
+
+
 @router.post("/attendance/usher-check-in", status_code=status.HTTP_201_CREATED)
 def usher_qr_check_in(
     payload: UsherQrCheckInRequest,
@@ -455,6 +531,7 @@ def usher_qr_check_in(
         .filter(AttendanceRecord.event_id == ev.id, AttendanceRecord.member_id == mem.id)
         .first()
     )
+    already = bool(existing)
     now = datetime.now(timezone.utc)
     if existing:
         existing.check_in_method = "qr"
@@ -469,6 +546,7 @@ def usher_qr_check_in(
             branch_id=ev.branch_id,
             event_id=ev.id,
             member_id=mem.id,
+            attendee_type="member",
             check_in_method="qr",
             status=payload.status,
             recorded_by=ev.created_by,
@@ -483,9 +561,105 @@ def usher_qr_check_in(
         "event_id": str(ev.id),
         "event_title": ev.title,
         "member_id": str(mem.id),
-        "member_name": f"{mem.first_name} {mem.last_name}",
+        "member_name": f"{mem.first_name} {mem.last_name}".strip(),
         "check_in_method": rec.check_in_method,
         "status": rec.status,
+        "already_checked_in": already,
+        "checked_in_at": rec.checked_in_at.isoformat(),
+        "attendance_count": total_count,
+    }
+
+
+@router.post("/attendance/usher-manual-check-in", status_code=status.HTTP_201_CREATED)
+def usher_manual_check_in(
+    payload: UsherManualCheckInRequest,
+    db: Session = Depends(get_db),
+):
+    ev = _verify_usher_event(db, payload.event_id, payload.event_qr_token)
+    now = datetime.now(timezone.utc)
+
+    if payload.attendee_type == "guest":
+        rec = AttendanceRecord(
+            church_id=ev.church_id,
+            branch_id=ev.branch_id,
+            event_id=ev.id,
+            member_id=None,
+            attendee_type="guest",
+            guest_name=payload.guest_name,
+            guest_phone=payload.guest_phone,
+            check_in_method="manual",
+            status=payload.status,
+            checked_in_at=now,
+            recorded_by=ev.created_by,
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+        total_count = db.query(AttendanceRecord).filter(AttendanceRecord.event_id == ev.id).count()
+        return {
+            "id": str(rec.id),
+            "event_id": str(ev.id),
+            "attendee_type": "guest",
+            "guest_name": rec.guest_name,
+            "status": rec.status,
+            "already_checked_in": False,
+            "checked_in_at": rec.checked_in_at.isoformat(),
+            "attendance_count": total_count,
+        }
+
+    mem = (
+        db.query(Member)
+        .filter(
+            Member.id == payload.member_id,
+            Member.church_id == ev.church_id,
+            Member.branch_id == ev.branch_id,
+        )
+        .first()
+    )
+    if not mem:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Member not found in this event's branch.",
+        )
+
+    existing = (
+        db.query(AttendanceRecord)
+        .filter(AttendanceRecord.event_id == ev.id, AttendanceRecord.member_id == mem.id)
+        .first()
+    )
+    already = bool(existing)
+    if existing:
+        existing.attendee_type = "member"
+        existing.status = payload.status
+        existing.checked_in_at = now
+        db.commit()
+        db.refresh(existing)
+        rec = existing
+    else:
+        rec = AttendanceRecord(
+            church_id=ev.church_id,
+            branch_id=ev.branch_id,
+            event_id=ev.id,
+            member_id=mem.id,
+            attendee_type="member",
+            check_in_method="manual",
+            status=payload.status,
+            checked_in_at=now,
+            recorded_by=ev.created_by,
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+
+    total_count = db.query(AttendanceRecord).filter(AttendanceRecord.event_id == ev.id).count()
+    return {
+        "id": str(rec.id),
+        "event_id": str(ev.id),
+        "attendee_type": "member",
+        "member_id": str(mem.id),
+        "member_name": f"{mem.first_name} {mem.last_name}".strip(),
+        "status": rec.status,
+        "already_checked_in": already,
         "checked_in_at": rec.checked_in_at.isoformat(),
         "attendance_count": total_count,
     }
@@ -500,7 +674,6 @@ def list_truant_members(
 ):
     target_branch = _resolve_branch_filter(db, current_user, branch_id)
 
-    # General branch events only so departmental rehearsals/events do not skew branch truancy
     ev_q = db.query(ChurchEvent).filter(
         ChurchEvent.church_id == current_user.church_id,
         ChurchEvent.department_id.is_(None),
@@ -571,7 +744,6 @@ def list_truant_members(
                 if last_attended is None or ev.event_date > last_attended:
                     last_attended = ev.event_date
 
-        # Only evaluate members who have at least one prior attendance record
         if last_attended is None:
             continue
 
@@ -1118,7 +1290,7 @@ def create_event(
             tag=f"event-{ev.id}",
             branch_id=ev.branch_id,
             department_id=ev.department_id,
-            include_user_id=current_user.id,  # temporary for testing
+            include_user_id=current_user.id,
             exclude_user_id=None,
         )
     except Exception:
@@ -1295,6 +1467,7 @@ def scan_member_for_event(
         .filter(AttendanceRecord.event_id == ev.id, AttendanceRecord.member_id == mem.id)
         .first()
     )
+    already = bool(existing)
     if existing:
         existing.check_in_method = "qr"
         existing.status = payload.status
@@ -1322,10 +1495,11 @@ def scan_member_for_event(
         "event_id": str(ev.id),
         "event_title": ev.title,
         "member_id": str(mem.id),
-        "member_name": f"{mem.first_name} {mem.last_name}",
+        "member_name": f"{mem.first_name} {mem.last_name}".strip(),
         "member_qr_payload": f"VY-MEM:{mem.id}:{mem.qr_token}",
         "check_in_method": rec.check_in_method,
         "status": rec.status,
+        "already_checked_in": already,
         "checked_in_at": rec.checked_in_at.isoformat(),
     }
 
@@ -1385,6 +1559,7 @@ def qr_check_in(
         .filter(AttendanceRecord.event_id == ev.id, AttendanceRecord.member_id == mem.id)
         .first()
     )
+    already = bool(existing)
     if existing:
         existing.check_in_method = "qr"
         existing.status = payload.status
@@ -1411,9 +1586,10 @@ def qr_check_in(
         "event_id": str(ev.id),
         "event_title": ev.title,
         "member_id": str(mem.id),
-        "member_name": f"{mem.first_name} {mem.last_name}",
+        "member_name": f"{mem.first_name} {mem.last_name}".strip(),
         "check_in_method": rec.check_in_method,
         "status": rec.status,
+        "already_checked_in": already,
         "checked_in_at": rec.checked_in_at.isoformat(),
     }
 

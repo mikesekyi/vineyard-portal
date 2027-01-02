@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import CameraQrScanner from "./CameraQrScanner";
 import PasswordInput from "./PasswordInput";
 import PasswordStrengthChecklist from "./PasswordStrengthChecklist";
@@ -194,6 +194,7 @@ export default function PublicAuthViews({
   apiBaseUrl,
   bgImageUrl,
   usherParams,
+  onClearUsherParams,
   memberJoinParams,
   inviteToken,
   onClearInviteToken,
@@ -230,14 +231,17 @@ export default function PublicAuthViews({
   const [usherStatus, setUsherStatus] = useState("present");
   const [usherMemberSearch, setUsherMemberSearch] = useState("");
   const [usherMembers, setUsherMembers] = useState([]);
+  const [usherCheckedInIds, setUsherCheckedInIds] = useState(() => new Set());
   const [usherMembersLoading, setUsherMembersLoading] = useState(false);
   const [usherSelectedMemberId, setUsherSelectedMemberId] = useState("");
   const [usherGuestName, setUsherGuestName] = useState("");
   const [usherGuestPhone, setUsherGuestPhone] = useState("");
   const [usherMsg, setUsherMsg] = useState("");
+  const [usherAlreadyMsg, setUsherAlreadyMsg] = useState("");
   const [usherError, setUsherError] = useState("");
   const [usherSubmitting, setUsherSubmitting] = useState(false);
   const usherInFlightRef = useRef(false);
+  const alreadyTimerRef = useRef(null);
 
   // Invite password setup state
   const [invitePassword, setInvitePassword] = useState("");
@@ -276,6 +280,38 @@ export default function PublicAuthViews({
 
   const churchSlugInputRef = useRef(null);
   const authBusy = isLoggingIn || passkeyLoading;
+
+  const showTimedAlreadyCheckedIn = useCallback((text) => {
+    setUsherAlreadyMsg(text);
+    if (alreadyTimerRef.current) {
+      window.clearTimeout(alreadyTimerRef.current);
+    }
+    alreadyTimerRef.current = window.setTimeout(() => {
+      setUsherAlreadyMsg("");
+      alreadyTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  const markMemberCheckedIn = useCallback((memberId) => {
+    if (!memberId) return;
+    const key = String(memberId);
+    setUsherCheckedInIds((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    setUsherMembers((prev) => prev.filter((m) => String(m.id) !== key));
+    setUsherSelectedMemberId((prev) => (String(prev) === key ? "" : prev));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (alreadyTimerRef.current) {
+        window.clearTimeout(alreadyTimerRef.current);
+      }
+    };
+  }, []);
 
   function clearTransientNotices() {
     setAuthError("");
@@ -322,6 +358,7 @@ export default function PublicAuthViews({
   useEffect(() => {
     if (!usherParams) return;
     let active = true;
+    setUsherCheckedInIds(new Set());
     async function loadUsherEvent() {
       setUsherError("");
       try {
@@ -363,49 +400,26 @@ export default function PublicAuthViews({
           `${apiBaseUrl}/api/attendance/usher-members?${qs.toString()}`,
           { credentials: "include" }
         );
-        if (res.ok) {
-          const data = await res.json().catch(() => []);
-          if (active && Array.isArray(data)) {
-            setUsherMembers(data);
-            setUsherSelectedMemberId((prev) =>
-              prev && data.some((m) => String(m.id) === String(prev))
-                ? prev
-                : data[0]
-                ? String(data[0].id)
-                : ""
-            );
-          }
-          return;
+        const data = await res.json().catch(() => []);
+        if (!res.ok) {
+          throw new Error(data.detail || "Could not load members for this event.");
         }
-        const savedToken = window.localStorage.getItem("vy_access_token") || "";
-        if (savedToken) {
-          const fallbackRes = await fetch(
-            `${apiBaseUrl}/api/members${
-              usherMemberSearch.trim()
-                ? `?q=${encodeURIComponent(usherMemberSearch.trim())}`
-                : ""
-            }`,
-            {
-              credentials: "include",
-              headers: { Authorization: `Bearer ${savedToken}` },
-            }
+        if (active && Array.isArray(data)) {
+          const filtered = data.filter((m) => !usherCheckedInIds.has(String(m.id)));
+          setUsherMembers(filtered);
+          setUsherSelectedMemberId((prev) =>
+            prev && filtered.some((m) => String(m.id) === String(prev))
+              ? prev
+              : filtered[0]
+              ? String(filtered[0].id)
+              : ""
           );
-          if (fallbackRes.ok) {
-            const data = await fallbackRes.json().catch(() => []);
-            if (active && Array.isArray(data)) {
-              setUsherMembers(data);
-              setUsherSelectedMemberId((prev) =>
-                prev && data.some((m) => String(m.id) === String(prev))
-                  ? prev
-                  : data[0]
-                  ? String(data[0].id)
-                  : ""
-              );
-            }
-          }
         }
-      } catch {
-        // Keep existing list on transient error
+      } catch (err) {
+        if (active) {
+          setUsherMembers([]);
+          setUsherError(err.message || "Could not load members.");
+        }
       } finally {
         if (active) setUsherMembersLoading(false);
       }
@@ -414,7 +428,14 @@ export default function PublicAuthViews({
     return () => {
       active = false;
     };
-  }, [apiBaseUrl, usherParams, usherTabMode, usherManualType, usherMemberSearch]);
+  }, [
+    apiBaseUrl,
+    usherParams,
+    usherTabMode,
+    usherManualType,
+    usherMemberSearch,
+    usherCheckedInIds,
+  ]);
 
   async function submitUsherQrPayload(rawPayload) {
     const cleanPayload = String(rawPayload || "").trim();
@@ -440,11 +461,17 @@ export default function PublicAuthViews({
         return d;
       });
       setUsherQrInput("");
-      setUsherMsg(
-        res.already_checked_in
-          ? `${res.member_name} is already checked in (${res.status}).`
-          : `Checked in ${res.member_name} (${res.status}).`
-      );
+      if (res.member_id) {
+        markMemberCheckedIn(res.member_id);
+      }
+      if (res.already_checked_in) {
+        showTimedAlreadyCheckedIn(
+          `${res.member_name} has already been checked in (${res.status}).`
+        );
+      } else {
+        setUsherAlreadyMsg("");
+        setUsherMsg(`Checked in ${res.member_name} (${res.status}).`);
+      }
       setUsherEventInfo((prev) => {
         if (!prev) return prev;
         if (typeof res.attendance_count === "number") {
@@ -508,23 +535,24 @@ export default function PublicAuthViews({
       }).then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) {
-          throw new Error(
-            d.detail ||
-              (r.status === 404
-                ? "Manual usher check-in endpoint is not enabled on the server yet."
-                : "Manual check-in failed")
-          );
+          throw new Error(d.detail || "Manual check-in failed");
         }
         return d;
       });
 
       const attendeeLabel =
         res.member_name || res.guest_name || trimmedGuestName || "Attendee";
-      setUsherMsg(
-        res.already_checked_in
-          ? `${attendeeLabel} is already checked in (${res.status}).`
-          : `Checked in ${attendeeLabel} (${res.status}) manually.`
-      );
+      if (!isGuest && res.member_id) {
+        markMemberCheckedIn(res.member_id);
+      }
+      if (res.already_checked_in) {
+        showTimedAlreadyCheckedIn(
+          `${attendeeLabel} has already been checked in (${res.status}).`
+        );
+      } else {
+        setUsherAlreadyMsg("");
+        setUsherMsg(`Checked in ${attendeeLabel} (${res.status}) manually.`);
+      }
       if (isGuest) {
         setUsherGuestName("");
         setUsherGuestPhone("");
@@ -1227,6 +1255,12 @@ export default function PublicAuthViews({
             </div>
             <a
               href={`${window.location.origin}${window.location.pathname}`}
+              onClick={(e) => {
+                if (onClearUsherParams) {
+                  e.preventDefault();
+                  onClearUsherParams();
+                }
+              }}
               className="text-xs text-slate-600 underline hover:text-slate-900 shrink-0"
             >
               Portal Login
@@ -1236,6 +1270,16 @@ export default function PublicAuthViews({
           {usherError && (
             <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm">
               {usherError}
+            </div>
+          )}
+
+          {usherAlreadyMsg && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-sm font-semibold"
+            >
+              {usherAlreadyMsg}
             </div>
           )}
 
@@ -1385,7 +1429,7 @@ export default function PublicAuthViews({
                           <option value="">
                             {usherMembersLoading
                               ? "Loading members..."
-                              : "No members found (sign in for full directory)"}
+                              : "No unchecked-in members remaining"}
                           </option>
                         ) : (
                           usherMembers.map((m) => (

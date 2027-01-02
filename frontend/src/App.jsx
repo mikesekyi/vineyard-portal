@@ -400,8 +400,6 @@ function sortMembersAlphabetically(list) {
 
 export default function App() {
   const [usherParams, setUsherParams] = useState(() => getUsherParamsFromUrl());
-  const [usherEventInfo, setUsherEventInfo] = useState(null);
-  const [usherEventError, setUsherEventError] = useState("");
   const memberJoinParams = useMemo(() => getMemberJoinParamsFromUrl(), []);
   const initialResetToken = useMemo(() => getResetTokenFromUrl(), []);
   const initialInviteToken = useMemo(
@@ -444,8 +442,6 @@ export default function App() {
 
   const clearUsherParamsFromUrl = useCallback(() => {
     setUsherParams(null);
-    setUsherEventInfo(null);
-    setUsherEventError("");
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete("checkin_event");
@@ -708,41 +704,6 @@ export default function App() {
       localStorage.setItem("vy_active_tab", activeTab);
     }
   }, [activeTab]);
-
-  useEffect(() => {
-    if (!token || !usherParams?.eventId || !usherParams?.eventToken) return;
-    let cancelled = false;
-    setUsherEventError("");
-    fetch(
-      `${API_BASE}/api/attendance/usher-event?event_id=${encodeURIComponent(
-        usherParams.eventId
-      )}&event_qr_token=${encodeURIComponent(usherParams.eventToken)}`
-    )
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(formatApiErrorDetail(data.detail, res.status));
-        }
-        return data;
-      })
-      .then((data) => {
-        if (!cancelled) {
-          setUsherEventInfo(data);
-          if (data?.event_id) {
-            setSelectedEventId(String(data.event_id));
-            setOpenAttendanceSheetEventId(String(data.event_id));
-          }
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setUsherEventError(err.message || "Unable to load usher check-in event.");
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [token, usherParams]);
 
   useEffect(() => {
     if (!token) return undefined;
@@ -4200,6 +4161,28 @@ export default function App() {
     );
   }
 
+  if (usherParams) {
+    return (
+      <PublicAuthViews
+        apiBaseUrl={API_BASE}
+        bgImageUrl={VINEYARD_BG_URL}
+        usherParams={usherParams}
+        onClearUsherParams={clearUsherParamsFromUrl}
+        memberJoinParams={memberJoinParams}
+        inviteToken={inviteToken}
+        onClearInviteToken={() => setInviteToken("")}
+        resetToken={resetToken}
+        onClearResetToken={clearResetTokenFromUrl}
+        onApplySessionTokens={applySessionTokens}
+        sessionNotice={sessionNotice}
+        onClearSessionNotice={() => setSessionNotice("")}
+        statusBanner={memberMsg}
+        onSetStatusBanner={setMemberMsg}
+        onRecordActivity={recordUserActivity}
+      />
+    );
+  }
+
   if (!token) {
     return (
       <PublicAuthViews
@@ -4319,48 +4302,6 @@ export default function App() {
           )}
         </div>
       </header>
-
-      {usherParams && (
-        <div className="no-print bg-emerald-50 border-b border-emerald-200 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-emerald-950">
-          <div className="min-w-0">
-            <span className="font-semibold">Usher Check-In Link Active:</span>{" "}
-            {usherEventInfo ? (
-              <span>
-                {usherEventInfo.title} ({usherEventInfo.event_date}) •{" "}
-                {usherEventInfo.attendance_count ?? 0} checked in
-              </span>
-            ) : usherEventError ? (
-              <span className="text-rose-700">{usherEventError}</span>
-            ) : (
-              <span>Verifying check-in link...</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {isStaffCheckInOperator && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab("events");
-                  if (usherParams.eventId) {
-                    setSelectedEventId(String(usherParams.eventId));
-                    setOpenAttendanceSheetEventId(String(usherParams.eventId));
-                  }
-                }}
-                className="px-3 py-1 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800"
-              >
-                Open Check-In Sheet
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={clearUsherParamsFromUrl}
-              className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-white text-emerald-900 text-xs font-medium hover:bg-emerald-100"
-            >
-              Clear Link
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Member Details Modal (accessible from Departmental Workspace & any tab) */}
       {canShowViewedMemberModal && (
