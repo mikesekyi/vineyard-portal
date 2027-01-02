@@ -10,6 +10,19 @@ import CameraQrScanner from "./CameraQrScanner";
 const RECENT_EVENTS_LIMIT = 8;
 const PERSONAL_ATTENDANCE_PAGE_SIZE = 10;
 
+function formatMemberFullName(member) {
+  if (!member) return "";
+  const parts = [
+    member.first_name,
+    member.other_names ?? member.middle_name,
+    member.last_name,
+  ]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean);
+  if (parts.length > 0) return parts.join(" ");
+  return String(member.full_name || "").trim();
+}
+
 function formatCheckInTime(isoStr) {
   if (!isoStr) return "—";
   const parsed = new Date(isoStr);
@@ -1571,7 +1584,7 @@ export default function EventsTab({
                   >
                     {(members || []).map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.first_name} {m.last_name}
+                        {formatMemberFullName(m)}
                       </option>
                     ))}
                   </select>

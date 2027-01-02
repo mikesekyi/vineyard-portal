@@ -27,6 +27,19 @@ const EMPTY_MEMBER_SIGNUP_FORM = {
   address: "",
 };
 
+function formatMemberFullName(member) {
+  if (!member) return "";
+  const parts = [
+    member.first_name,
+    member.other_names ?? member.middle_name,
+    member.last_name,
+  ]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean);
+  if (parts.length > 0) return parts.join(" ");
+  return String(member.full_name || "").trim();
+}
+
 function normalizeChurchSlug(raw) {
   return String(raw || "")
     .trim()
@@ -1434,8 +1447,7 @@ export default function PublicAuthViews({
                         ) : (
                           usherMembers.map((m) => (
                             <option key={m.id} value={m.id}>
-                              {m.full_name || `${m.first_name || ""} ${m.last_name || ""}`.trim()}
-                              {m.phone ? ` (${m.phone})` : ""}
+                              {formatMemberFullName(m)}
                             </option>
                           ))
                         )}
