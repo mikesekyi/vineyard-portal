@@ -429,6 +429,7 @@ export default function App() {
   const initialBranchInitializedRef = useRef(false);
   const sessionBootstrapKeyRef = useRef("");
   const lastTabLoadKeyRef = useRef("");
+  const tabLoadRunIdRef = useRef(0);
 
   const recordUserActivity = useCallback(() => {
     const now = Date.now();
@@ -1042,6 +1043,7 @@ export default function App() {
     initialBranchInitializedRef.current = false;
     sessionBootstrapKeyRef.current = "";
     lastTabLoadKeyRef.current = "";
+    tabLoadRunIdRef.current += 1;
     setToken("");
     setMe(null);
     setMyProfile(null);
@@ -1085,6 +1087,7 @@ export default function App() {
     setNewExpenseCategoryDesc("");
     setViewedMemberReadOnlyDept(false);
     setCommentDrafts({});
+    setIsTabLoading(false);
     setActiveTab("overview");
     if (notice) {
       setSessionNotice(notice);
@@ -1239,6 +1242,7 @@ export default function App() {
     initialBranchInitializedRef.current = false;
     sessionBootstrapKeyRef.current = "";
     lastTabLoadKeyRef.current = "";
+    tabLoadRunIdRef.current += 1;
     recordUserActivity();
 
     const incomingChurchId = data?.user?.church_id ? String(data.user.church_id) : "";
@@ -1528,6 +1532,7 @@ export default function App() {
     setAssignDeptId(idStr);
     setProjectDeptId(idStr);
     if (!isBranchScopedUser && dept.branch_id) setProjectBranchId(String(dept.branch_id));
+    const runId = ++tabLoadRunIdRef.current;
     setIsTabLoading(true);
     try {
       const [ws, contribRows] = await Promise.all([
@@ -1545,7 +1550,9 @@ export default function App() {
     } catch (err) {
       setDeptMsg(err.message);
     } finally {
-      setIsTabLoading(false);
+      if (tabLoadRunIdRef.current === runId) {
+        setIsTabLoading(false);
+      }
     }
   }
 
@@ -2737,23 +2744,31 @@ export default function App() {
     const meId = me?.id || me?.user_id || jwtClaims.sub || "";
     lastTabLoadKeyRef.current = `${token}::${meId}::${activeTab}::${activeBrKey}`;
 
-    const tasks = [loadTruancyMembers(null, cleanBranch)];
-    if (activeTab === "overview") {
-      tasks.push(loadOverviewData(cleanBranch));
-    } else if (activeTab === "members") {
-      tasks.push(loadMembers(cleanBranch));
-    } else if (activeTab === "departments") {
-      tasks.push(loadDepartmentsAndWorkspace(null, false, cleanBranch));
-    } else if (activeTab === "events") {
-      tasks.push(loadEventsAndAttendance(null, cleanBranch));
-    } else if (activeTab === "welfare") {
-      tasks.push(loadWelfare(cleanBranch));
-    } else if (activeTab === "finance" || activeTab === "expenses") {
-      tasks.push(loadFinanceData(cleanBranch, financeStatusFilter));
-    } else if (activeTab === "reports") {
-      tasks.push(loadReportsAndAudits(cleanBranch, reportType));
+    const runId = ++tabLoadRunIdRef.current;
+    setIsTabLoading(true);
+    try {
+      const tasks = [loadTruancyMembers(null, cleanBranch)];
+      if (activeTab === "overview") {
+        tasks.push(loadOverviewData(cleanBranch));
+      } else if (activeTab === "members") {
+        tasks.push(loadMembers(cleanBranch));
+      } else if (activeTab === "departments") {
+        tasks.push(loadDepartmentsAndWorkspace(null, false, cleanBranch));
+      } else if (activeTab === "events") {
+        tasks.push(loadEventsAndAttendance(null, cleanBranch));
+      } else if (activeTab === "welfare") {
+        tasks.push(loadWelfare(cleanBranch));
+      } else if (activeTab === "finance" || activeTab === "expenses") {
+        tasks.push(loadFinanceData(cleanBranch, financeStatusFilter));
+      } else if (activeTab === "reports") {
+        tasks.push(loadReportsAndAudits(cleanBranch, reportType));
+      }
+      await Promise.all(tasks);
+    } finally {
+      if (tabLoadRunIdRef.current === runId) {
+        setIsTabLoading(false);
+      }
     }
-    await Promise.all(tasks);
   }
 
   function onSelectUserToAssign(userIdStr) {
@@ -2817,10 +2832,10 @@ export default function App() {
     if (!token || !meId) return;
     const loadKey = `${token}::${meId}::${activeTab}::${effectiveSelectedBranchId}`;
     if (lastTabLoadKeyRef.current === loadKey) return;
-    lastTabLoadKeyRef.current = loadKey;
 
-    let cancelled = false;
+    const runId = ++tabLoadRunIdRef.current;
     async function runTabLoad() {
+      lastTabLoadKeyRef.current = loadKey;
       setIsTabLoading(true);
       try {
         const activeBr = effectiveSelectedBranchId;
@@ -2862,13 +2877,12 @@ export default function App() {
         else if (activeTab === "reports") await loadReportsAndAudits(activeBr, reportType);
         else if (activeTab === "roles") await loadUsers();
       } finally {
-        if (!cancelled) setIsTabLoading(false);
+        if (tabLoadRunIdRef.current === runId) {
+          setIsTabLoading(false);
+        }
       }
     }
     runTabLoad();
-    return () => {
-      cancelled = true;
-    };
   }, [
     token,
     meId,
